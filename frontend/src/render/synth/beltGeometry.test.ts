@@ -56,6 +56,8 @@ import {
   resyncLurchPx,
   straightCommands,
   straightTickCommands,
+  treadBandAt,
+  TICK_HALF,
   worstCaseQuantizationPx,
   type BeltPathCommand,
 } from './beltGeometry.ts';
@@ -260,7 +262,7 @@ describe('the device-quantum rail rule (plan 61-09)', () => {
     // THE SPLIT, GATED BEHAVIOURALLY RATHER THAN BY GREP. The rails now live in their
     // own asset family with its own LIFETIME, so a tread emitter that still carried
     // one would put a quantum-free rail back inside the scale-free cache.
-    for (const cmds of [straightCommands(0, 12), straightTickCommands()]) {
+    for (const cmds of [straightCommands(0, 12, 1), straightTickCommands(1)]) {
       expect(cmds.length).toBeGreaterThan(0);
       for (const c of cmds) expect(c.role).toBe('tread');
     }
@@ -360,7 +362,7 @@ describe('the device-quantum rail rule (plan 61-09)', () => {
 
   it('leaves the CORNER tread emitters carrying no rail path at all', () => {
     for (const chirality of CHIRALITIES) {
-      for (const cmds of [cornerCommands(0, 12, chirality), cornerTickCommands(chirality)]) {
+      for (const cmds of [cornerCommands(0, 12, chirality, 1), cornerTickCommands(chirality, 1)]) {
         expect(cmds.length).toBeGreaterThan(0);
         for (const c of cmds) expect(c.role).toBe('tread');
       }
@@ -389,7 +391,7 @@ describe('the straight tile lane (BELT-05)', () => {
       // claim "the lane does not move as the tread marches" is still exactly the claim,
       // and it is now true by construction rather than by inspection.
       const rails = railCommands(1);
-      expect(railsOf(straightCommands(bucket, K)), `bucket ${bucket} tread is rail-free`)
+      expect(railsOf(straightCommands(bucket, K, 1)), `bucket ${bucket} tread is rail-free`)
         .toHaveLength(0);
       expect(rails, `bucket ${bucket} emits both side rails`).toHaveLength(2);
       const edges = rails.map(extentOf);
@@ -430,8 +432,8 @@ describe('the straight tile sits on the device-pixel grid', () => {
   // Test 3 - the property that lets `antialias: false` stay honest at zoom 1 / DPR 1.
   it('emits none but integer coordinates, on every path of every bucket', () => {
     for (const cmds of [
-      ...BUCKETS.map((b) => straightCommands(b, K)),
-      straightTickCommands(),
+      ...BUCKETS.map((b) => straightCommands(b, K, 1)),
+      straightTickCommands(1),
       // The rail family AT THE IDENTITY QUANTUM. It is integer-coordinate there and
       // deliberately NOT at a fractional quantum: the whole point of the device rule is
       // that a fractional quantum moves the band to whatever WORLD coordinate lands on
@@ -450,7 +452,7 @@ describe('the straight tile sits on the device-pixel grid', () => {
   it('keeps every emitted point inside its own tile, so no tile overhangs its neighbour', () => {
     const half = CELL / 2;
     for (const bucket of BUCKETS) {
-      for (const c of straightCommands(bucket, K)) {
+      for (const c of straightCommands(bucket, K, 1)) {
         const e = extentOf(c);
         expect(e.x0, `bucket ${bucket} ${c.role} left edge`).toBeGreaterThanOrEqual(-half);
         expect(e.x1, `bucket ${bucket} ${c.role} right edge`).toBeLessThanOrEqual(half);
@@ -484,7 +486,7 @@ describe('the straight-to-straight seam is 0px exactly (61-UI-SPEC A1 row 2)', (
 describe('dashes are clipped to the tile, never dropped and never overhanging', () => {
   /** Total inked length along flow in one tile, summed off the emitted tread paths. */
   const inkedLength = (bucket: number): number =>
-    treadsOf(straightCommands(bucket, K))
+    treadsOf(straightCommands(bucket, K, 1))
       .map(extentOf)
       .reduce((sum, e) => sum + (e.x1 - e.x0), 0);
 
@@ -506,7 +508,7 @@ describe('dashes are clipped to the tile, never dropped and never overhanging', 
     // 6px stub entering and a 4px stub leaving. Because every straight tile is
     // identical, the entering stub of the next tile IS this tile's own, so the two
     // parts belong to one dash and must sum to `dash`.
-    const parts = treadsOf(straightCommands(1, K)).map(extentOf);
+    const parts = treadsOf(straightCommands(1, K, 1)).map(extentOf);
     const entry = parts.find((e) => e.x0 === -half);
     const exit = parts.find((e) => e.x1 === half);
     expect(entry, 'bucket 1 straddles the entry edge').toBeDefined();
@@ -521,7 +523,7 @@ describe('dashes are clipped to the tile, never dropped and never overhanging', 
   it('inks each interior dash at its full locked run of 10px', () => {
     const half = CELL / 2;
     for (const bucket of BUCKETS) {
-      const interior = treadsOf(straightCommands(bucket, K))
+      const interior = treadsOf(straightCommands(bucket, K, 1))
         .map(extentOf)
         .filter((e) => e.x0 > -half && e.x1 < half);
       expect(interior.length, `bucket ${bucket} has at least one whole dash`).toBeGreaterThan(0);
@@ -532,7 +534,7 @@ describe('dashes are clipped to the tile, never dropped and never overhanging', 
 
 describe('the dash band across flow', () => {
   it('is 2.00px centred on the true tile centre, on the tread and on the LOD tick', () => {
-    for (const cmds of [...BUCKETS.map((b) => straightCommands(b, K)), straightTickCommands()]) {
+    for (const cmds of [...BUCKETS.map((b) => straightCommands(b, K, 1)), straightTickCommands(1)]) {
       for (const e of treadsOf(cmds).map(extentOf)) {
         expect(e.y1 - e.y0).toBe(BELT_GEOM.band);
         // Centred: the two edges are equal and opposite about the tile centre.
@@ -542,12 +544,12 @@ describe('the dash band across flow', () => {
   });
 
   it('marches: a bucket change moves the dashes and nothing else', () => {
-    const treadsAt = (b: number): string => JSON.stringify(treadsOf(straightCommands(b, K)));
+    const treadsAt = (b: number): string => JSON.stringify(treadsOf(straightCommands(b, K, 1)));
     // THE RAILS CANNOT MOVE WITH THE BUCKET ANY MORE, because the bucket is not an
     // argument of the rail emitter at all (plan 61-09). The case is kept and restated
     // rather than deleted: "the march moves the dashes and nothing else" is still the
     // property, and it is now enforced by the SIGNATURE rather than by a comparison.
-    for (const b of BUCKETS) expect(railsOf(straightCommands(b, K))).toHaveLength(0);
+    for (const b of BUCKETS) expect(railsOf(straightCommands(b, K, 1))).toHaveLength(0);
     // Non-vacuity for the line above: the treads really do differ, so "unchanged
     // rails" is a statement about the rails and not about a static tile.
     expect(treadsAt(1)).not.toBe(treadsAt(0));
@@ -556,16 +558,16 @@ describe('the dash band across flow', () => {
 
 describe('the low-zoom LOD tick (61-UI-SPEC A10)', () => {
   it('is phase-INDEPENDENT: one mark, the same at every bucket', () => {
-    const a = JSON.stringify(straightTickCommands());
-    const b = JSON.stringify(straightTickCommands());
+    const a = JSON.stringify(straightTickCommands(1));
+    const b = JSON.stringify(straightTickCommands(1));
     expect(a).toBe(b);
     // And it is a DIFFERENT mark from the full tread, not the tread at lower detail -
     // it exists to survive where a 1px rail and a marching 10/6 rhythm cannot.
-    expect(a).not.toBe(JSON.stringify(straightCommands(0, K)));
+    expect(a).not.toBe(JSON.stringify(straightCommands(0, K, 1)));
   });
 
   it('keeps the same two rails and one centred mark of CELL/2 along flow', () => {
-    const cmds = straightTickCommands();
+    const cmds = straightTickCommands(1);
     // The tick and the full tread SHARE the one rail family (plan 61-09) - the rails
     // are drawn by a separate child object that the LOD cut does not switch, so "the
     // same two rails" is now true by there being exactly one straight rail asset.
@@ -709,7 +711,7 @@ describe('R = 16 puts the arc centre on the tile corner and the tangents ON the 
   it('keeps every drawn point inside the tile at 16, so the old ceiling lifts cleanly', () => {
     const half = CELL / 2;
     for (const chirality of CHIRALITIES) {
-      for (const cmds of [...[0, 1, 2, 3].map((b) => cornerCommands(b, 4, chirality)), cornerTickCommands(chirality)]) {
+      for (const cmds of [...[0, 1, 2, 3].map((b) => cornerCommands(b, 4, chirality, 1)), cornerTickCommands(chirality, 1)]) {
         for (const c of cmds) {
           for (const p of pointsOf(c)) {
             expect(Math.abs(p.x), `${chirality} ${c.role} x=${p.x}`).toBeLessThanOrEqual(half + 1e-9);
@@ -754,7 +756,7 @@ describe('the along-flow parameter is arc length on the CENTRELINE radius (BELT-
     const ro = R + BELT_GEOM.band / 2; // 17
     let checked = 0;
     for (let bucket = 0; bucket < 12; bucket++) {
-      for (const c of treadsOf(cornerCommands(bucket, 12, 'cw'))) {
+      for (const c of treadsOf(cornerCommands(bucket, 12, 'cw', 1))) {
         const { outer, inner } = edgesOf(c);
         expect(chordSum(inner) / chordSum(outer)).toBeCloseTo(ri / ro, 12);
         checked++;
@@ -769,7 +771,7 @@ describe('the along-flow parameter is arc length on the CENTRELINE radius (BELT-
   // against 10.625px at the outer, an exact +/- 6.25% about the centreline's 10.000.
   it('measures the drawn dash at 9.375 / 10.000 / 10.625 px across its own 2px band', () => {
     // A whole interior dash, taken at a bucket where nothing is clipped.
-    const whole = treadsOf(cornerCommands(0, 4, 'cw')).find((c) => {
+    const whole = treadsOf(cornerCommands(0, 4, 'cw', 1)).find((c) => {
       const { outer } = edgesOf(c);
       const t0 = thetaOf(outer[0], R);
       const t1 = thetaOf(outer[outer.length - 1], R);
@@ -797,7 +799,7 @@ describe('the tread paces at 1.000x through the bend (BELT-01, 61-UI-SPEC A1 row
   const leadingEdges = (): number[] => {
     const seen = new Set<number>();
     for (let bucket = 0; bucket < 32; bucket++) {
-      for (const c of treadsOf(cornerCommands(bucket, 32, 'cw'))) {
+      for (const c of treadsOf(cornerCommands(bucket, 32, 'cw', 1))) {
         const s = R * thetaOf(edgesOf(c).outer[0], R);
         if (s <= 1e-9) continue;
         seen.add(Number(s.toFixed(9)));
@@ -885,14 +887,14 @@ describe('the corner tread marches ALONG FLOW, not against it (BELT-01 direction
    */
   const lowestInteriorCornerStart = (bucket: number): number =>
     Math.min(
-      ...treadsOf(cornerCommands(bucket, K_DIR, 'cw'))
+      ...treadsOf(cornerCommands(bucket, K_DIR, 'cw', 1))
         .map((c) => spanOf(c).s0)
         .filter((s) => s > 1e-9),
     );
 
   const lowestInteriorStraightStart = (bucket: number): number =>
     Math.min(
-      ...treadsOf(straightCommands(bucket, K_DIR))
+      ...treadsOf(straightCommands(bucket, K_DIR, 1))
         .map((c) => c.points[0] + CELL / 2)
         .filter((a) => a > 1e-9),
     );
@@ -957,12 +959,12 @@ describe('the corner tread marches ALONG FLOW, not against it (BELT-01 direction
         // is not a term here (D-19).
         const b = bucketOf(d, offsets[i], BELT_MARCH_BUCKETS, 1);
         if (isCorner) {
-          for (const c of treadsOf(cornerCommands(b, BELT_MARCH_BUCKETS, 'cw'))) {
+          for (const c of treadsOf(cornerCommands(b, BELT_MARCH_BUCKETS, 'cw', 1))) {
             const { s0, s1 } = spanOf(c);
             spans.push([offsets[i] + s0, offsets[i] + s1]);
           }
         } else {
-          for (const c of treadsOf(straightCommands(b, BELT_MARCH_BUCKETS))) {
+          for (const c of treadsOf(straightCommands(b, BELT_MARCH_BUCKETS, 1))) {
             // Into along-flow: `a` runs against flow, so u = CELL - a.
             const a0 = c.points[0] + CELL / 2;
             const a1 = c.points[2] + CELL / 2;
@@ -1057,7 +1059,7 @@ describe('every dash end cap through the bend is RADIAL (BELT-03)', () => {
     let caps = 0;
     for (const chirality of CHIRALITIES) {
       for (let bucket = 0; bucket < 12; bucket++) {
-        for (const c of treadsOf(cornerCommands(bucket, 12, chirality))) {
+        for (const c of treadsOf(cornerCommands(bucket, 12, chirality, 1))) {
           const { outer, inner } = edgesOf(c);
           const n = outer.length - 1;
           // On the mirrored chirality the radial direction mirrors with the points, so
@@ -1092,7 +1094,7 @@ describe('every dash end cap through the bend is RADIAL (BELT-03)', () => {
     // bucket 0 now opens its first interior run at theta 0.375 instead. All three named
     // positions are still required, and still measured off the drawn points - only the
     // bucket that realizes the first of them moved, because the phase origin did.
-    const sectors = treadsOf(cornerCommands(5, 8, 'cw'));
+    const sectors = treadsOf(cornerCommands(5, 8, 'cw', 1));
     const thetas = sectors.flatMap((c) => {
       const { outer } = edgesOf(c);
       return [thetaOf(outer[0], R), thetaOf(outer[outer.length - 1], R)];
@@ -1237,20 +1239,20 @@ describe('the corner band is 2.00 across flow, equal to the straight (61-UI-SPEC
   // records the deletion as a decision.
   it('measures 2.00 with no odd-radial-pixel carry-forward, at every bucket', () => {
     for (let bucket = 0; bucket < 12; bucket++) {
-      for (const c of treadsOf(cornerCommands(bucket, 12, 'cw'))) {
+      for (const c of treadsOf(cornerCommands(bucket, 12, 'cw', 1))) {
         const radii = pointsOf(c).map((p) => radiusOf(p, R));
         expect(Math.max(...radii) - Math.min(...radii)).toBeCloseTo(BELT_GEOM.band, 9);
         expect(Math.max(...radii) - Math.min(...radii)).toBeCloseTo(2, 9);
       }
     }
     // ... and the straight's band, measured the same way, is the same number.
-    for (const e of treadsOf(straightCommands(0, 4)).map(extentOf)) {
+    for (const e of treadsOf(straightCommands(0, 4, 1)).map(extentOf)) {
       expect(e.y1 - e.y0).toBe(2);
     }
   });
 
   it('centres that band on the centreline radius, so the sector is symmetric about R', () => {
-    for (const c of treadsOf(cornerCommands(0, 4, 'cw'))) {
+    for (const c of treadsOf(cornerCommands(0, 4, 'cw', 1))) {
       const radii = pointsOf(c).map((p) => radiusOf(p, R));
       expect(Math.min(...radii) + Math.max(...radii)).toBeCloseTo(2 * R, 9);
     }
@@ -1271,7 +1273,7 @@ describe('the corner tile as a whole', () => {
     // overhanging one, or a run split at the wrong point all break it.
     for (let bucket = 0; bucket < 12; bucket++) {
       const phase = (bucket * BELT_DASH_PERIOD) / 12;
-      const spans = treadsOf(cornerCommands(bucket, 12, 'cw')).map((c) => spanOf(c));
+      const spans = treadsOf(cornerCommands(bucket, 12, 'cw', 1)).map((c) => spanOf(c));
       let sampled = 0;
       for (let k = 0; k < 2000; k++) {
         const s = (CORNER_ARC_LENGTH * (k + 0.5)) / 2000;
@@ -1298,7 +1300,7 @@ describe('the corner tile as a whole', () => {
     let wholeRuns = 0;
     let wholeGaps = 0;
     for (let bucket = 0; bucket < 12; bucket++) {
-      const spans = treadsOf(cornerCommands(bucket, 12, 'cw'))
+      const spans = treadsOf(cornerCommands(bucket, 12, 'cw', 1))
         .map((c) => spanOf(c))
         .sort((a, b) => a.s0 - b.s0);
       for (const sp of spans) {
@@ -1320,8 +1322,8 @@ describe('the corner tile as a whole', () => {
   });
 
   it('mirrors the two chiralities in x and in nothing else', () => {
-    const cw = cornerCommands(1, 4, 'cw');
-    const ccw = cornerCommands(1, 4, 'ccw');
+    const cw = cornerCommands(1, 4, 'cw', 1);
+    const ccw = cornerCommands(1, 4, 'ccw', 1);
     expect(ccw).toHaveLength(cw.length);
     for (let i = 0; i < cw.length; i++) {
       expect(ccw[i].role).toBe(cw[i].role);
@@ -1337,9 +1339,9 @@ describe('the corner tile as a whole', () => {
     // The corner rails cannot move with the bucket any more, because the bucket is not
     // an argument of their emitter at all (plan 61-09) - the property is enforced by
     // the SIGNATURE now rather than by a comparison across buckets.
-    for (let b = 0; b < 12; b++) expect(railsOf(cornerCommands(b, 12, 'cw'))).toHaveLength(0);
-    expect(JSON.stringify(treadsOf(cornerCommands(1, 12, 'cw')))).not.toBe(
-      JSON.stringify(treadsOf(cornerCommands(0, 12, 'cw'))),
+    for (let b = 0; b < 12; b++) expect(railsOf(cornerCommands(b, 12, 'cw', 1))).toHaveLength(0);
+    expect(JSON.stringify(treadsOf(cornerCommands(1, 12, 'cw', 1)))).not.toBe(
+      JSON.stringify(treadsOf(cornerCommands(0, 12, 'cw', 1))),
     );
   });
 
@@ -1359,7 +1361,7 @@ describe('the corner tile as a whole', () => {
     // COUNT was lowered rather than the budget assertion loosened.
     expect(LOD_ARC_SAMPLES).toBe(12);
     expect(LOD_ARC_SAMPLES).toBeLessThan(ARC_SAMPLES);
-    for (const c of cornerTickCommands('cw')) {
+    for (const c of cornerTickCommands('cw', 1)) {
       expect(pointsOf(c), `LOD ${c.role} sample count`).toHaveLength(2 * (LOD_ARC_SAMPLES + 1));
     }
     for (const c of cornerRailCommands(LOD_ARC_SAMPLES, 1, 'cw')) {
@@ -1367,7 +1369,7 @@ describe('the corner tile as a whole', () => {
     }
     // A sector's sampling follows its own share of the quarter arc, so a clipped stub
     // is not tessellated at the whole arc's density.
-    for (const c of treadsOf(cornerCommands(0, 4, 'cw'))) {
+    for (const c of treadsOf(cornerCommands(0, 4, 'cw', 1))) {
       expect(pointsOf(c).length).toBeGreaterThanOrEqual(6);
       expect(pointsOf(c).length).toBeLessThanOrEqual(2 * (ARC_SAMPLES + 1));
     }
@@ -1375,7 +1377,7 @@ describe('the corner tile as a whole', () => {
 
   it('gives the LOD bend cue the same two rail arcs and ONE phase-independent mark', () => {
     for (const chirality of CHIRALITIES) {
-      const cmds = cornerTickCommands(chirality);
+      const cmds = cornerTickCommands(chirality, 1);
       // The cue and the full-detail corner SHARE their chirality's rail family shape;
       // the rails are a separate child object (plan 61-09), sampled at the cue's own
       // count below the LOD cut.
@@ -1389,8 +1391,8 @@ describe('the corner tile as a whole', () => {
       expect(span.s0).toBeCloseTo(0, 9);
       expect(span.s1 - span.s0).toBeCloseTo(CORNER_ARC_LENGTH, 9);
       // Phase-INDEPENDENT, and a DIFFERENT mark from the marching tread.
-      expect(JSON.stringify(cornerTickCommands(chirality))).toBe(JSON.stringify(cmds));
-      expect(JSON.stringify(cmds)).not.toBe(JSON.stringify(cornerCommands(0, 4, chirality)));
+      expect(JSON.stringify(cornerTickCommands(chirality, 1))).toBe(JSON.stringify(cmds));
+      expect(JSON.stringify(cmds)).not.toBe(JSON.stringify(cornerCommands(0, 4, chirality, 1)));
     }
   });
 });
@@ -1594,5 +1596,134 @@ describe('the march: rate and bucket count are INDEPENDENT knobs (BELT-06)', () 
     // At the shipped 10fps quantum the same snap cost exactly ONE bucket and was
     // invisible; the metric moved because the quantum did, not because the belt did.
     expect(atRetiredPace / bucketSizePx(BELT_MARCH_BUCKETS)).toBeCloseTo(6, 12);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE TREAD'S ONE-DEVICE-PIXEL FLOOR
+// ---------------------------------------------------------------------------
+//
+// The tread used to be plotted once for every zoom, 2 world px across. At quantum 0.25 that
+// is half a device pixel, and with antialiasing off the low-zoom tick covered no pixel centre
+// at all. The tread now takes the quantum: its across-flow band is a whole number of device
+// pixels, at least one, with both edges on whole device pixels around the snapped tile centre,
+// and at every whole quantum it is today's band exactly.
+
+/** A spread of quanta: the zoom clamps at ratio 1, the fractional ratio 1.18, and ratio 2. */
+const TREAD_QUANTA = [0.25, 0.295, 0.3, 0.5, 0.59, 0.75, 1, 1.18, 1.3027, 1.5, 2, 2.36, 4, 4.72, 8];
+
+describe('treadBandAt: the tread band in whole device pixels', () => {
+  it('is -1..+1 world px at every whole quantum, the band the tread has always drawn', () => {
+    for (const q of [1, 2, 3, 4, 8]) {
+      const b = treadBandAt(q);
+      expect(b.lo, `lo at q=${q}`).toBe(-1);
+      expect(b.hi, `hi at q=${q}`).toBe(1);
+    }
+  });
+
+  it('is one device pixel at quantum 0.25, with both edges on whole device pixels', () => {
+    const q = 0.25;
+    const b = treadBandAt(q);
+    expect((b.hi - b.lo) * q).toBeCloseTo(1, 12);
+    expect(b.lo * q).toBeCloseTo(Math.round(b.lo * q), 12);
+    expect(b.hi * q).toBeCloseTo(Math.round(b.hi * q), 12);
+  });
+
+  it('splits an odd width as -1 and +2 device px, never with Math.round of a negative half', () => {
+    const q = 1.3027;
+    const b = treadBandAt(q);
+    expect(b.lo * q).toBeCloseTo(-1, 12);
+    expect(b.hi * q).toBeCloseTo(2, 12);
+  });
+
+  it('reads a degenerate quantum as 1', () => {
+    const one = treadBandAt(1);
+    for (const q of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(treadBandAt(q), `q=${q}`).toEqual(one);
+    }
+  });
+
+  it('is at least one whole device pixel, edges on whole device pixels, at every quantum', () => {
+    for (const q of TREAD_QUANTA) {
+      const b = treadBandAt(q);
+      const w = (b.hi - b.lo) * q;
+      expect(w, `width at q=${q}`).toBeCloseTo(Math.max(1, Math.round(BELT_GEOM.band * q)), 9);
+      expect(b.lo * q, `lo at q=${q}`).toBeCloseTo(Math.round(b.lo * q), 9);
+      expect(b.hi * q, `hi at q=${q}`).toBeCloseTo(Math.round(b.hi * q), 9);
+      expect(b.lo, `the band covers the centreline at q=${q}`).toBeLessThanOrEqual(0);
+      expect(b.hi).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('the tread emitters take the quantum', () => {
+  it('draws the low-zoom tick one device pixel across at quantum 0.25, with its CELL/2 run', () => {
+    const q = 0.25;
+    const [mark] = treadsOf(straightTickCommands(q)).map(extentOf);
+    expect((mark.y1 - mark.y0) * q).toBeCloseTo(1, 12);
+    expect(mark.x1 - mark.x0).toBe(2 * TICK_HALF);
+    expect(TICK_HALF).toBe(CELL / 4);
+  });
+
+  it('draws every straight dash on the tread band at every quantum, along-flow unchanged', () => {
+    for (const bucket of BUCKETS) {
+      const alongAtOne = treadsOf(straightCommands(bucket, K, 1))
+        .map(extentOf)
+        .map((e) => [e.x0, e.x1]);
+      for (const q of TREAD_QUANTA) {
+        const b = treadBandAt(q);
+        const dashes = treadsOf(straightCommands(bucket, K, q)).map(extentOf);
+        expect(dashes.map((e) => [e.x0, e.x1]), `along flow at q=${q}`).toEqual(alongAtOne);
+        for (const e of dashes) {
+          expect(e.y0, `dash top at q=${q}`).toBe(b.lo);
+          expect(e.y1, `dash bottom at q=${q}`).toBeCloseTo(b.hi, 12);
+        }
+      }
+    }
+  });
+
+  it("draws today's straight tread and tick at quantum 1", () => {
+    for (const bucket of BUCKETS) {
+      for (const c of straightCommands(bucket, K, 1)) {
+        expect(ysOf(c)).toEqual([-1, -1, 1, 1]);
+      }
+    }
+    expect(straightTickCommands(1)[0].points).toEqual([-8, -1, 8, -1, 8, 1, -8, 1]);
+  });
+
+  it('gives every corner dash sector at least one device pixel radially at every quantum', () => {
+    for (const chirality of CHIRALITIES) {
+      for (const q of TREAD_QUANTA) {
+        for (let bucket = 0; bucket < 12; bucket++) {
+          for (const c of treadsOf(cornerCommands(bucket, 12, chirality, q))) {
+            const radii = pointsOf(c).map((p) => radiusOf(unmirror(p, chirality), R));
+            const across = (Math.max(...radii) - Math.min(...radii)) * q;
+            expect(across, `${chirality} bucket ${bucket} at q=${q}`).toBeGreaterThanOrEqual(1 - 1e-9);
+            // Centred on the centreline radius: a circle has no device rows to snap to.
+            expect(Math.min(...radii) + Math.max(...radii)).toBeCloseTo(2 * R, 9);
+          }
+        }
+      }
+    }
+  });
+
+  it('gives the corner bend cue at least one device pixel radially at quantum 0.25 and 0.5', () => {
+    for (const chirality of CHIRALITIES) {
+      for (const q of [0.25, 0.3, 0.5]) {
+        const [cue] = cornerTickCommands(chirality, q);
+        const radii = pointsOf(cue).map((p) => radiusOf(unmirror(p, chirality), R));
+        expect((Math.max(...radii) - Math.min(...radii)) * q, `${chirality} at q=${q}`).toBeGreaterThanOrEqual(1 - 1e-9);
+      }
+    }
+  });
+
+  it("draws today's corner tread and cue at quantum 1: 2 world px centred on R", () => {
+    for (const chirality of CHIRALITIES) {
+      for (const c of [...treadsOf(cornerCommands(3, 12, chirality, 1)), ...cornerTickCommands(chirality, 1)]) {
+        const radii = pointsOf(c).map((p) => radiusOf(unmirror(p, chirality), R));
+        expect(Math.min(...radii)).toBeCloseTo(R - 1, 9);
+        expect(Math.max(...radii)).toBeCloseTo(R + 1, 9);
+      }
+    }
   });
 });

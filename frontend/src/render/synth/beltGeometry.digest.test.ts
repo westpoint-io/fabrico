@@ -236,16 +236,16 @@ function contextOf(commands: readonly BeltPathCommand[]): GraphicsContext {
 function enumerateBeltGeometry(buckets: number): Array<[string, GraphicsContext]> {
   const out: Array<[string, GraphicsContext]> = [];
   for (let k = 0; k < buckets; k++) {
-    out.push([`straight|none|${k}`, contextOf(straightCommands(k, buckets))]);
+    out.push([`straight|none|${k}`, contextOf(straightCommands(k, buckets, 1))]);
   }
   for (const chirality of ['cw', 'ccw'] as const) {
     for (let k = 0; k < buckets; k++) {
-      out.push([`corner|${chirality}|${k}`, contextOf(cornerCommands(k, buckets, chirality))]);
+      out.push([`corner|${chirality}|${k}`, contextOf(cornerCommands(k, buckets, chirality, 1))]);
     }
   }
-  out.push(['straight-tick|none|0', contextOf(straightTickCommands())]);
+  out.push(['straight-tick|none|0', contextOf(straightTickCommands(1))]);
   for (const chirality of ['cw', 'ccw'] as const) {
-    out.push([`corner-tick|${chirality}|0`, contextOf(cornerTickCommands(chirality))]);
+    out.push([`corner-tick|${chirality}|0`, contextOf(cornerTickCommands(chirality, 1))]);
   }
   return out;
 }
@@ -502,7 +502,7 @@ describe('every belt cache slot is byte-DISTINCT (BELT-06)', () => {
     // reconstructed by driving the emitter at 4 buckets over TWICE the dash period -
     // which is what `pitch = 32, K = 4` was - and it duplicates, exactly as the raster
     // inventory case in `beltPainter.metrics.test.ts` still records for the dying bakes.
-    const straights = [0, 1, 2, 3].map((k) => digestOf(measureContext(contextOf(straightCommands(k, 2)))));
+    const straights = [0, 1, 2, 3].map((k) => digestOf(measureContext(contextOf(straightCommands(k, 2, 1)))));
     expect(new Set(straights).size).toBeLessThan(straights.length);
     expect(straights[0]).toBe(straights[2]); // the even-phase pairing, byte-exact
   });

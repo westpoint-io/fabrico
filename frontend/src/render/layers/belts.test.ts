@@ -2582,6 +2582,157 @@ describe('belts - the rail cache is quantum-LIVED, not quantum-KEYED (plan 61-09
   });
 });
 
+describe('belts - the tread lives for one quantum, like the rails', () => {
+  // The tread's across-flow band is a whole number of device pixels at the live quantum,
+  // so a tread context drawn at one quantum is wrong at the next. The tread store is
+  // replaced on a quantum change in the same order as the rail store: take the old
+  // generation, plot the new one lazily, rebind every tile, then free the old one. The
+  // quantum never enters a key.
+
+  /** A layer over injectable tread and rail caches, with zoom and quantum on movable closures. */
+  const layerAt = (
+    z: { v: number },
+    q: { v: number },
+    contexts: InstanceType<typeof BeltContextCache>,
+    painter = SHIPPED_PAINTER,
+  ): ReturnType<typeof createBeltLayer> =>
+    createBeltLayer(
+      LOCKED_SKIN,
+      fakeCache(),
+      () => z.v,
+      () => q.v,
+      painter,
+      contexts,
+      new BeltContextCache(),
+    );
+
+  const run = (): SceneStateT => tileScene([straight(2, 5, 0), straight(3, 5, 0), straight(4, 5, 0)]);
+
+  it('hands the live quantum to every tread painter method', () => {
+    const seen: Array<[string, number]> = [];
+    const spy = Object.freeze({
+      ...SHIPPED_PAINTER,
+      id: 'tread-quantum-spy',
+      straight: (skin: typeof LOCKED_SKIN, phase: number, cell: number, quantum: number) => {
+        seen.push(['straight', quantum]);
+        return SHIPPED_PAINTER.straight(skin, phase, cell, quantum);
+      },
+      straightTick: (skin: typeof LOCKED_SKIN, cell: number, quantum: number) => {
+        seen.push(['straightTick', quantum]);
+        return SHIPPED_PAINTER.straightTick(skin, cell, quantum);
+      },
+      corner: (skin: typeof LOCKED_SKIN, phase: number, chirality: 'cw' | 'ccw', cell: number, quantum: number) => {
+        seen.push(['corner', quantum]);
+        return SHIPPED_PAINTER.corner(skin, phase, chirality, cell, quantum);
+      },
+      cornerTick: (skin: typeof LOCKED_SKIN, chirality: 'cw' | 'ccw', cell: number, quantum: number) => {
+        seen.push(['cornerTick', quantum]);
+        return SHIPPED_PAINTER.cornerTick(skin, chirality, cell, quantum);
+      },
+    });
+    const z = { v: 1 };
+    const q = { v: 1 };
+    const layer = layerAt(z, q, new BeltContextCache(), spy);
+    const bend = tileScene([straight(2, 5, 0), corner(3, 5, 3, 0), straight(3, 4, 1)]);
+    layer.draw(bend, 0);
+    q.v = 1.18;
+    layer.draw(bend, 0);
+    z.v = 0.25;
+    q.v = 0.25;
+    layer.draw(bend, 0);
+    const methods = new Set(seen.map(([m]) => m));
+    expect(methods).toEqual(new Set(['straight', 'corner', 'straightTick', 'cornerTick']));
+    expect(seen.filter(([m]) => m === 'straight').map(([, v]) => v)).toContain(1.18);
+    expect(seen.filter(([m]) => m === 'corner').map(([, v]) => v)).toContain(1.18);
+    expect(seen.filter(([m]) => m === 'straightTick').map(([, v]) => v)).toEqual([0.25]);
+    expect(seen.filter(([m]) => m === 'cornerTick').map(([, v]) => v)).toEqual([0.25]);
+  });
+
+  it('plots the new tread generation and rebinds EVERY tile BEFORE freeing the old', () => {
+    for (const zoom of [1, 0.25]) {
+      const z = { v: zoom };
+      const q = { v: zoom };
+      const treads = new BeltContextCache();
+      const layer = layerAt(z, q, treads);
+      const scene = run();
+      layer.draw(scene, 0, 0);
+      const generationOne = tileBinds(layer);
+
+      const observed: Array<{ freed: unknown[]; boundAtFree: unknown[]; sizeAtFree: number }> = [];
+      const realRelease = treads.release.bind(treads);
+      treads.release = (entries: readonly { destroy(): void }[]): void => {
+        observed.push({ freed: [...entries], boundAtFree: tileBinds(layer), sizeAtFree: treads.size });
+        realRelease(entries);
+      };
+
+      q.v = zoom * 1.18;
+      layer.draw(scene, 0, 0);
+
+      expect(observed, `zoom ${zoom}: a quantum change frees exactly one tread generation`).toHaveLength(1);
+      const [seen] = observed;
+      expect(seen.sizeAtFree, `zoom ${zoom}: the new generation is plotted before the free`).toBeGreaterThan(0);
+      for (const bound of seen.boundAtFree) {
+        expect(seen.freed, `zoom ${zoom}: a tile still held a tread being freed`).not.toContain(bound);
+      }
+      for (const old of new Set(generationOne)) expect(seen.freed).toContain(old);
+      expect(treads.live, `zoom ${zoom}: nothing leaks across the swap`).toBe(treads.size);
+    }
+  });
+
+  it('keeps the tread store bounded through a zoom gesture: replaced, never grown', () => {
+    const z = { v: 1 };
+    const q = { v: 1 };
+    const treads = new BeltContextCache();
+    const keys = recordKeys(treads);
+    const layer = layerAt(z, q, treads);
+    const scene = run();
+    layer.draw(scene, 0, 0);
+    const sizeAtOne = treads.size;
+    const keysAtOne = keys.length;
+    expect(sizeAtOne).toBeGreaterThan(0);
+
+    const gesture = [0.75, 0.8, 0.85, 0.9, 0.95, 1, 1.25, 1.5, 1.77, 2];
+    for (const v of gesture) {
+      q.v = v;
+      layer.draw(scene, 0, 0);
+      expect(treads.size, `tread store size at q=${v}`).toBe(sizeAtOne);
+      expect(treads.live, `live tread contexts at q=${v}`).toBe(sizeAtOne);
+    }
+    expect(treads.created, 'it really re-plotted at every new quantum').toBe(sizeAtOne * (1 + gesture.length));
+    expect(treads.destroyed).toBe(sizeAtOne * gesture.length);
+    expect(keys.length, 'no new key appeared during the gesture').toBe(keysAtOne);
+  });
+
+  it('keys the tread families by THREE segments plus the painter id, with no quantum term', () => {
+    for (const [kind, chirality, bucket] of [
+      ['belt', 'none', 5],
+      ['belt-tick', 'none', 0],
+      ['belt-corner', 'cw', 5],
+      ['belt-corner', 'ccw', 5],
+      ['belt-corner-tick', 'cw', 0],
+      ['belt-corner-tick', 'ccw', 0],
+    ] as const) {
+      const key = beltContextKey(kind, chirality, bucket);
+      expect(key.split('|'), `${kind}|${chirality} segment count`).toHaveLength(3);
+      expect(key, `${kind}|${chirality} must carry no quantum term`).not.toMatch(/q[=0-9.]/);
+    }
+    const z = { v: 1 };
+    const q = { v: 1.3027 };
+    const treads = new BeltContextCache();
+    const keys = recordKeys(treads);
+    const layer = layerAt(z, q, treads);
+    layer.draw(run(), 0, 0);
+    q.v = 2.36;
+    layer.draw(run(), 0, 0);
+    expect(keys.length).toBeGreaterThan(0);
+    for (const k of keys) {
+      expect(k.split('|'), k).toHaveLength(4);
+      expect(k.endsWith('|shipped'), k).toBe(true);
+      expect(k, k).not.toMatch(/q=|1\.3027|2\.36/);
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // D-05 quadrant-after-rotation hardening (RESEARCH Pattern 4 Tier B): compose the
 // REAL corner geometry with the layer's quarter-turn math and assert the tread
@@ -2648,7 +2799,7 @@ describe('belts - quadrant-after-rotation: geometry x rotation composed (D-05)',
     let sx = 0;
     let sy = 0;
     let count = 0;
-    for (const cmd of cornerCommands(0, BELT_MARCH_BUCKETS, chirality)) {
+    for (const cmd of cornerCommands(0, BELT_MARCH_BUCKETS, chirality, 1)) {
       if (cmd.role !== 'tread') continue;
       for (let i = 0; i < cmd.points.length; i += 2) {
         const p = rotCW(cmd.points[i], cmd.points[i + 1], turns);
