@@ -53,7 +53,8 @@ import { alertRingAlpha, notchDevicePlace, notchOffset, resolveNotch } from './m
 import { LOD_KIND_CODES, LOD_TINTS, makeEndpointPresenceBlock, makeLodBlocks } from './lodTints.ts';
 import { FRAMES } from '../faultBlink.ts';
 import { createSceneState } from '../sceneState.ts';
-import { getAssetBox, getAssetContext } from '../svgAssets.ts';
+import { getAssetBox, getAssetContext, getAssetSource, type AssetName } from '../svgAssets.ts';
+import { glyphCommands, parseGlyphPaths } from '../glyphGeometry.ts';
 import { LOCKED_SKIN } from '../synth/skins/locked.ts';
 import { machine_kind, state_tag } from '../../protocol/kinds.ts';
 import { effectiveBox } from '../../protocol/footprint.ts';
@@ -190,20 +191,32 @@ function chassisRectsOf(g: Graphics): Array<[number, number, number, number]> {
 
 const RAMP4 = LOCKED_SKIN.palette.ramp[LOCKED_SKIN.palette.ramp.length - 1];
 
+/**
+ * Every colour a glyph's context paints, fills and strokes alike. The glyph's H and V legs are
+ * filled rects on whole device pixels and its diagonal runs are strokes, so its ink is both.
+ */
+function glyphInksOf(g: Graphics): number[] {
+  return g.context.instructions.map((ins) => (ins.data as { style: { color: number } }).style.color);
+}
+
+/** The number of draw commands the layer should plot for `asset` at fit 1 and quantum `q`. */
+function glyphCommandCount(asset: AssetName, q = 1): number {
+  return glyphCommands(parseGlyphPaths(getAssetSource(asset)), 1, q).length;
+}
+
 /* ------------------------------------------------------------------ *
  * VEC-04: one shared tessellation for every TEE on the board
  * ------------------------------------------------------------------ */
 
 describe('the TEE glyph shares ONE tessellated GraphicsContext, by identity', () => {
-  it("the drawn glyph's context IS getAssetContext('tee') - the same object, not an equal one", () => {
+  it("the drawn glyph's context is the tee art plotted at this quantum, and the read-back names it", () => {
     const { layer } = drawScene(sceneOf(makeNode()));
     const { glyph } = vectorPartsOf(rootAt(layer));
     expect(glyph).toBeDefined();
-    // `toBe`, never `toEqual`. Pixi v8 caches tessellated geometry ON the context and
-    // decides batchability from it, so "one context, many Graphics" is what keeps N
-    // TEEs at ONE tessellation. Deep equality would pass for N separate contexts
-    // holding identical geometry - which is the exact defect this asserts against.
-    expect(glyph!.context).toBe(getAssetContext('tee'));
+    expect(layer.glyphSubjectOn(1)).toBe('tee');
+    expect(glyph!.context.instructions).toHaveLength(glyphCommandCount('tee'));
+    // Not the process-wide asset context: that one is tessellated once at the author width.
+    expect(glyph!.context).not.toBe(getAssetContext('tee'));
   });
 
   it('THREE TEEs on the board share ONE context between them', () => {
@@ -214,18 +227,21 @@ describe('the TEE glyph shares ONE tessellated GraphicsContext, by identity', ()
         makeNode({ id: 3, cell_x: 8 }),
       ),
     );
+    // `toBe`, never `toEqual`. Pixi v8 caches tessellated geometry ON the context and
+    // decides batchability from it, so "one context, many Graphics" is what keeps N
+    // TEEs at ONE tessellation. Deep equality would pass for N separate contexts
+    // holding identical geometry - which is the exact defect this asserts against.
     const contexts = [0, 1, 2].map((i) => vectorPartsOf(rootAt(layer, i)).glyph!.context);
     expect(contexts[0]).toBe(contexts[1]);
     expect(contexts[1]).toBe(contexts[2]);
-    expect(contexts[0]).toBe(getAssetContext('tee'));
   });
 
   it('the shared context carries real geometry - a tracer that drew nothing is not a pass', () => {
     const { layer } = drawScene(sceneOf(makeNode()));
     const { glyph } = vectorPartsOf(rootAt(layer));
-    // Three authored glyph strokes: spine, fork-up, fork-down.
-    expect(strokeColorsOf(glyph!)).toHaveLength(3);
-    expect(glyph!.context.instructions.length).toBeGreaterThan(0);
+    // Three authored glyph parts: the spine as a filled leg, fork-up and fork-down as strokes.
+    expect(glyphInksOf(glyph!)).toHaveLength(3);
+    expect(strokeColorsOf(glyph!)).toHaveLength(2);
   });
 });
 
@@ -258,7 +274,7 @@ describe('the CHASSIS carries state ink; the GLYPH is ramp[4] in every state', (
     for (const [name, kind, , w, h] of SUBJECTS) {
       for (const [, state] of cases) {
         const { layer } = drawScene(sceneOf(makeNode({ kind, w, h, state })));
-        const inks = new Set(strokeColorsOf(vectorPartsOf(rootAt(layer)).glyph!));
+        const inks = new Set(glyphInksOf(vectorPartsOf(rootAt(layer)).glyph!));
         expect(inks, `${name} at state ${state}`).toEqual(new Set([RAMP4]));
       }
     }
@@ -267,7 +283,7 @@ describe('the CHASSIS carries state ink; the GLYPH is ramp[4] in every state', (
   it('the glyph ink does NOT move with state - lock axis 9, one ink for every kind', () => {
     const inks = cases.map(([, state]) => {
       const { layer } = drawScene(sceneOf(makeNode({ state })));
-      return strokeColorsOf(vectorPartsOf(rootAt(layer)).glyph!);
+      return glyphInksOf(vectorPartsOf(rootAt(layer)).glyph!);
     });
     for (const set of inks) {
       expect(new Set(set)).toEqual(new Set([RAMP4]));
@@ -281,7 +297,7 @@ describe('the CHASSIS carries state ink; the GLYPH is ramp[4] in every state', (
     // assertion that ties that literal to the skin for THIS subject; plan 58-02
     // generalises it into a fail-severity gate over every shipped asset.
     const { layer } = drawScene(sceneOf(makeNode()));
-    expect(new Set(strokeColorsOf(vectorPartsOf(rootAt(layer)).glyph!))).toEqual(
+    expect(new Set(glyphInksOf(vectorPartsOf(rootAt(layer)).glyph!))).toEqual(
       new Set([LOCKED_SKIN.palette.ramp[4]]),
     );
   });
@@ -563,9 +579,9 @@ describe('every one of the NINE subjects draws as vector above the cut', () => {
       expect(sprite.visible).toBe(false);
       // The chassis is inked...
       expect(chassisInkOf(chassis!)).toEqual([RAMP4]);
-      // ...and the glyph IS the one shared tessellation for that asset, by identity.
-      expect(glyph!.context).toBe(getAssetContext(asset as Parameters<typeof getAssetContext>[0]));
-      expect(glyph!.context.instructions.length).toBeGreaterThan(0);
+      // ...and the glyph draws that asset's art, plotted at this quantum.
+      expect(layer.glyphSubjectOn(1)).toBe(asset);
+      expect(glyph!.context.instructions).toHaveLength(glyphCommandCount(asset as AssetName));
       // The point of the whole move: no matrix, no texture, no cache entry.
       expect(bakes(), `${name} baked something above the cut`).toBe(0);
     });
@@ -1263,7 +1279,8 @@ describe('ENDPOINT draws a body ABOVE the cut and a PRESENCE BLOCK below it (66-
       const { body, chassis, glyph } = vectorPartsOf(rootAt(layer));
       expect(body!.visible).toBe(true);
       expect(chassisInkOf(chassis!)).toEqual([RAMP4]);
-      expect(glyph!.context).toBe(getAssetContext('endpoint'));
+      expect(layer.glyphSubjectOn(9)).toBe('endpoint');
+      expect(glyph!.context.instructions).toHaveLength(glyphCommandCount('endpoint', zoom));
       expect(bakes()).toBe(0);
     });
   }
@@ -1335,36 +1352,37 @@ describe('ENDPOINT draws a body ABOVE the cut and a PRESENCE BLOCK below it (66-
 
 describe('a deleted machine unsubscribes from the shared GraphicsContext', () => {
   // THE LEAK THIS CATCHES, measured before it was fixed: 100 create/destroy cycles on
-  // one TEE handle took `getAssetContext('tee')` from 0 to 100 'update' listeners and
+  // one TEE handle took the shared TEE context from 0 to 100 'update' listeners and
   // 1 to 101 'unload' listeners, permanently. Pixi's `Graphics.destroy()` only detaches
-  // from a context the Graphics OWNS; the glyph BORROWS a process-wide, never-evicted
-  // one, so nothing ever called `.off()`. See `detachSharedContext` in machines.ts.
-  //
-  // This is asserted as GROWTH ACROSS CYCLES rather than as an absolute count, because
-  // the shared context is module-global and other specs in this file have already
-  // borrowed it - an absolute number would be an ordering-dependent assertion.
-  const listeners = (subject: 'tee') => {
-    const ctx = getAssetContext(subject) as unknown as {
-      listenerCount: (e: string) => number;
-    };
-    return { update: ctx.listenerCount('update'), unload: ctx.listenerCount('unload') };
+  // from a context the Graphics OWNS; the glyph BORROWS a context shared by every machine
+  // of its kind, so nothing ever called `.off()`. See `detachSharedContext` in machines.ts.
+  const listenersOf = (ctx: unknown) => {
+    const c = ctx as { listenerCount: (e: string) => number };
+    return { update: c.listenerCount('update'), unload: c.listenerCount('unload') };
   };
-
-  it('100 create + destroy cycles leave the listener counts exactly where they started', () => {
-    const before = listeners('tee');
-    const layer = createMachineLayer(
+  const newLayer = () =>
+    createMachineLayer(
       LOCKED_SKIN,
       () => 1,
       () => ({ destroy: () => {} }) as SynthTexture,
     );
+
+  it('100 create + destroy cycles leave the listener counts exactly where they started', () => {
+    const layer = newLayer();
     const node = makeNode({ id: 1, kind: machine_kind.TEE });
+    layer.draw(sceneOf(node), 0);
+    const ctx = vectorPartsOf(rootAt(layer)).glyph!.context;
+    layer.draw(createSceneState(), 0);
+    const before = listenersOf(ctx);
 
     for (let i = 0; i < 100; i++) {
       layer.draw(sceneOf(node), 0);
+      // Each new glyph binds the SAME context, or the counts would be stable for nothing.
+      if (i === 0) expect(vectorPartsOf(rootAt(layer)).glyph!.context).toBe(ctx);
       layer.draw(createSceneState(), 0); // the handle is gone -> the removal loop runs
     }
 
-    const after = listeners('tee');
+    const after = listenersOf(ctx);
     expect(after.update, 'dead Graphics left subscribed to the shared context').toBe(before.update);
     expect(after.unload, 'dead Graphics left subscribed to the shared context').toBe(before.unload);
   });
@@ -1372,17 +1390,31 @@ describe('a deleted machine unsubscribes from the shared GraphicsContext', () =>
   it('and the discriminator: a LIVE machine IS subscribed, so the check is not vacuous', () => {
     // Without this, the case above would pass on a glyph that never subscribed at all -
     // including on a layer that had stopped drawing glyphs entirely.
-    const before = listeners('tee');
-    const layer = createMachineLayer(
-      LOCKED_SKIN,
-      () => 1,
-      () => ({ destroy: () => {} }) as SynthTexture,
-    );
+    const layer = newLayer();
     layer.draw(sceneOf(makeNode({ id: 2, kind: machine_kind.TEE })), 0);
-    expect(listeners('tee').update).toBe(before.update + 1);
+    const ctx = vectorPartsOf(rootAt(layer)).glyph!.context;
+    expect(listenersOf(ctx).update).toBe(1);
 
     layer.draw(createSceneState(), 0);
-    expect(listeners('tee').update).toBe(before.update);
+    expect(listenersOf(ctx).update).toBe(0);
+  });
+
+  it('a quantum change rebinds the glyph before the old context is freed, and leaves no listener on it', () => {
+    let zoom = 1;
+    const layer = createMachineLayer(
+      LOCKED_SKIN,
+      () => zoom,
+      () => ({ destroy: () => {} }) as SynthTexture,
+    );
+    layer.draw(sceneOf(makeNode({ id: 3, kind: machine_kind.TEE })), 0);
+    const glyph = vectorPartsOf(rootAt(layer)).glyph!;
+    const old = glyph.context;
+    zoom = 1.3027;
+    layer.draw(sceneOf(makeNode({ id: 3, kind: machine_kind.TEE })), 1);
+    expect(glyph.context, 'the glyph kept the old quantum\'s geometry').not.toBe(old);
+    expect(glyph.context.destroyed).toBe(false);
+    expect(old.destroyed, 'the old generation was never freed').toBe(true);
+    expect(listenersOf(old).update).toBe(0);
   });
 });
 
@@ -1391,10 +1423,10 @@ describe('a deleted machine unsubscribes from the shared GraphicsContext', () =>
  * ------------------------------------------------------------------ */
 
 describe('a handle that changes kind gets the new kind\'s glyph', () => {
-  it('drawing handle 1 as a TEE then as a MERGE re-points the shared context', () => {
+  it('drawing handle 1 as a TEE then as a MERGE re-points the glyph', () => {
     // `sig` is `${node.kind}|...` and everything else keyed on kind is rebuilt when it
-    // changes - except the glyph, which used to be created once at construction from
-    // `getAssetContext(subject)` and never re-pointed, so the TEE artwork stayed.
+    // changes - except the glyph, which used to be created once at construction and never
+    // re-pointed, so the TEE artwork stayed.
     //
     // Reachable in production: `RenderProducer::reset` (crates/fabrico-host/src/
     // render_packet.rs) restarts handles at 0 on every Load, New, LoadDemo and every tick
@@ -1403,39 +1435,42 @@ describe('a handle that changes kind gets the new kind\'s glyph', () => {
     // CR-01 describe below); a change between two machine kinds is this re-point's, which
     // live leg 4 of 76-label-handle-reuse.live.spec.ts grades on the real host (a Source's
     // handle handed to a Sink by a Redo).
-    const layer = createMachineLayer(
-      LOCKED_SKIN,
-      () => 1,
-      () => ({ destroy: () => {} }) as SynthTexture,
-    );
+    const layer = newLayerForKinds();
 
     layer.draw(sceneOf(makeNode({ id: 1, kind: machine_kind.TEE })), 0);
     const glyph = vectorPartsOf(rootAt(layer, 0)).glyph!;
-    expect(glyph.context).toBe(getAssetContext('tee'));
+    const teeCtx = glyph.context;
+    expect(layer.glyphSubjectOn(1)).toBe('tee');
+    expect(teeCtx.instructions).toHaveLength(glyphCommandCount('tee'));
 
     layer.draw(sceneOf(makeNode({ id: 1, kind: machine_kind.MERGE })), 0);
     // The SAME Graphics object, re-pointed - not a rebuilt body that happens to be right.
     expect(vectorPartsOf(rootAt(layer, 0)).glyph!).toBe(glyph);
-    expect(glyph.context, "the glyph kept the old kind's artwork").toBe(getAssetContext('merge'));
+    expect(glyph.context, "the glyph kept the old kind's artwork").not.toBe(teeCtx);
+    expect(layer.glyphSubjectOn(1)).toBe('merge');
+    expect(glyph.context.instructions).toHaveLength(glyphCommandCount('merge'));
   });
 
   it('and re-pointing does NOT leak the old context - the setter detaches it', () => {
     // The composition claim with WR-01: `Graphics.context`'s setter is the one Pixi
     // path that `off()`s the previous context, so a kind change must not add a listener
     // to the context it left behind.
-    const teeCtx = getAssetContext('tee') as unknown as { listenerCount: (e: string) => number };
-    const before = teeCtx.listenerCount('update');
-    const layer = createMachineLayer(
-      LOCKED_SKIN,
-      () => 1,
-      () => ({ destroy: () => {} }) as SynthTexture,
-    );
+    const layer = newLayerForKinds();
     layer.draw(sceneOf(makeNode({ id: 1, kind: machine_kind.TEE })), 0);
-    expect(teeCtx.listenerCount('update')).toBe(before + 1);
+    const teeCtx = vectorPartsOf(rootAt(layer, 0)).glyph!.context as unknown as { listenerCount: (e: string) => number };
+    expect(teeCtx.listenerCount('update')).toBe(1);
     layer.draw(sceneOf(makeNode({ id: 1, kind: machine_kind.MERGE })), 0);
-    expect(teeCtx.listenerCount('update'), 'the vacated TEE context kept a listener').toBe(before);
+    expect(teeCtx.listenerCount('update'), 'the vacated TEE context kept a listener').toBe(0);
   });
 });
+
+function newLayerForKinds() {
+  return createMachineLayer(
+    LOCKED_SKIN,
+    () => 1,
+    () => ({ destroy: () => {} }) as SynthTexture,
+  );
+}
 
 // ---------------------------------------------------------------------------
 // The live suite's mirrored copy of LOD_MIN_MACHINE_PX (found 2026-08-16)

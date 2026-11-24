@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { BELT_GEOM, CELL, INSET, NUB_PUSH, nubAnchor } from '../../shared/geometry';
 import { CHASSIS_STROKE_U, U_TO_PX, W, chassisBand } from '../../src/render/sizeTable';
 import { cameraSnapOffset } from '../../src/render/cameraSnap';
+import { legCentre } from '../../src/render/glyphGeometry';
 import { CHASSIS_INSET_U } from '../../src/render/layers/machineChassis';
 import { LOCKED_SKIN } from '../../src/render/synth/skins/locked';
 import {
@@ -748,6 +749,12 @@ export interface GlyphLegRow {
   leg: string;
   segment: string;
   width: SideResult;
+  /** Device px per world px in the capture: the camera zoom times the screen's pixel ratio. */
+  quantum: number;
+  /** World px per author unit: the glyph box's drawn width over the art's viewBox width. */
+  fitScale: number;
+  /** The leg's authored stroke width, in author units. */
+  strokeWidth: number;
 }
 
 export type RingResult =
@@ -893,9 +900,12 @@ function cellBox(facts: CaptureFacts, cx: number, cy: number): DeviceBox {
 // capture is measured, so a change to the art moves the sample lines with it. Each segment maps
 // through the glyph box the machine layer reports (`glyphBoxOn`: the glyph Graphics' position and
 // drawn size in the body's unrotated frame) to world px, then through the camera to device px,
-// and is read across with the same coverage reader as an outline side. The body frame equals the
-// footprint's own frame only when the body is unrotated; a glyph whose drawn footprint isn't the
-// scene's footprint is refused as not measured rather than mapped through a guess.
+// and is read across with the same coverage reader as an outline side. The renderer moves each
+// leg's centreline so its edges sit on whole device pixels (`glyphGeometry.legCentre`) and puts
+// the machine root on a whole device pixel, so the band read here is the same snapped band. The
+// body frame equals the footprint's own frame only when the body is unrotated; a glyph whose drawn
+// footprint isn't the scene's footprint is refused as not measured rather than mapped through a
+// guess.
 
 /** Sample lines taken per glyph leg, at most. */
 export const LINES_PER_LEG = 5;
@@ -1006,11 +1016,23 @@ export function measureGlyphStrokes(
   const mismatch = Math.abs(g.box.footW - footW) > 1e-6 || Math.abs(g.box.footH - footH) > 1e-6;
   const ux = g.box.w / art.viewBox.w;
   const uy = g.box.h / art.viewBox.h;
-  const wx = (sx: number) => minX * CELL + g.box.x + (sx - art.viewBox.x) * ux;
-  const wy = (sy: number) => minY * CELL + g.box.y + (sy - art.viewBox.y) * uy;
+  const q = deviceScale(facts);
+  // The machine root sits on a whole device pixel (the renderer snaps it), and the glyph box's
+  // position is read off the glyph Graphics, already snapped in the root's frame.
+  const rootX = snapToDevicePixel(minX * CELL, q);
+  const rootY = snapToDevicePixel(minY * CELL, q);
+  const wx = (sx: number) => rootX + g.box.x + (sx - art.viewBox.x) * ux;
+  const wy = (sy: number) => rootY + g.box.y + (sy - art.viewBox.y) * uy;
   const margin = sampleMargin(facts);
   return art.segments.map((seg) => {
-    const base = { nodeId: node.id, leg: `leg-${seg.leg}`, segment: `${seg.part} ${seg.orient} ${seg.orient === 'V' ? 'x' : 'y'}=${seg.at} ${seg.from}-${seg.to}` };
+    const base = {
+      nodeId: node.id,
+      leg: `leg-${seg.leg}`,
+      segment: `${seg.part} ${seg.orient} ${seg.orient === 'V' ? 'x' : 'y'}=${seg.at} ${seg.from}-${seg.to}`,
+      quantum: q,
+      fitScale: ux,
+      strokeWidth: seg.strokeWidth,
+    };
     if (mismatch) {
       return {
         ...base,
@@ -1018,9 +1040,11 @@ export function measureGlyphStrokes(
       };
     }
     const across: 'x' | 'y' = seg.orient === 'V' ? 'x' : 'y';
-    const halfAcross = (seg.strokeWidth / 2) * (across === 'x' ? ux : uy);
+    // The drawn band: the snapped centreline, the table width either side of it.
+    const drawn = legCentre(seg.at, seg.strokeWidth, across === 'x' ? ux : uy, q);
+    const halfAcross = drawn.widthPx / 2 / q;
     const halfAlong = (seg.strokeWidth / 2) * (across === 'x' ? uy : ux);
-    const at = across === 'x' ? wx(seg.at) : wy(seg.at);
+    const at = across === 'x' ? wx(drawn.centre) : wy(drawn.centre);
     const toAlongWorld = (v: number) => (across === 'x' ? wy(v) : wx(v));
     const alongDev = (w: number) => (across === 'x' ? worldToDevice(facts, 0, w).y : worldToDevice(facts, w, 0).x);
     const acrossDev = (w: number) => (across === 'x' ? worldToDevice(facts, w, 0).x : worldToDevice(facts, 0, w).y);
@@ -1045,10 +1069,12 @@ export function measureGlyphStrokes(
 
 /**
  * Grade the glyph-strokes property: the outline rule applied to each Factory glyph's legs, chosen
- * by the live context's `antialiased` as `gradeOutlineSides` is. Without antialiasing every leg's
- * median core must be equal (a leg that differs from the most common width is an offender); with
- * it, effective widths sit within `AA_ON_TOLERANCE`. Either way, at zoom 1 and the two boot zooms,
- * no leg carries a fringe. A leg that wasn't measured is an offender.
+ * by the live context's `antialiased` as `gradeOutlineSides` is. Each leg is held to the size
+ * table's width for its stroke, `W(strokeWidth * fitScale, quantum)` device px: its core exactly
+ * without antialiasing, its effective width within `AA_ON_TOLERANCE` with it. Without antialiasing
+ * every leg's median core must also be equal (a leg that differs from the most common width is an
+ * offender); with it, effective widths sit within `AA_ON_TOLERANCE` of each other. Either way, at
+ * zoom 1 and the two boot zooms, no leg carries a fringe. A leg that wasn't measured is an offender.
  */
 export function gradeGlyphStrokes(rows: readonly GlyphLegRow[], cell: CaptureCell, antialiased: boolean): Grade {
   const off = offenderList();
@@ -1056,13 +1082,25 @@ export function gradeGlyphStrokes(rows: readonly GlyphLegRow[], cell: CaptureCel
   for (const id of nodes) {
     const legs = rows.filter((r) => r.nodeId === id);
     const who = `machine ${id} glyph`;
-    const measured: { leg: string; core: number; fringe: number; effective: number }[] = [];
+    const measured: { leg: string; core: number; fringe: number; effective: number; want: number; quantum: number }[] = [];
     for (const r of legs) {
       if (!r.width.measured) off.add(`${id}:${r.leg}`, true, `${who} ${r.leg} (${r.segment}): not measured (${r.width.reason})`);
-      else measured.push({ leg: r.leg, core: r.width.core, fringe: r.width.fringe, effective: r.width.effective });
+      else {
+        const want = W(r.strokeWidth * r.fitScale, r.quantum);
+        measured.push({ leg: r.leg, core: r.width.core, fringe: r.width.fringe, effective: r.width.effective, want, quantum: r.quantum });
+      }
     }
     if (measured.length < legs.length || measured.length === 0) continue;
     const list = (f: (s: (typeof measured)[number]) => number) => measured.map((s) => `${s.leg} ${round3(f(s))}`).join(', ');
+    // The size table's width: legs that agree with each other at the wrong width read thinner or
+    // heavier than every other glyph at this zoom.
+    for (const s of measured) {
+      if (!antialiased && s.core !== s.want) {
+        off.add(`${id}:${s.leg}`, false, `${who} ${s.leg}: core ${s.core} off the table width ${s.want} at quantum ${round3(s.quantum)}`);
+      } else if (antialiased && Math.abs(s.effective - s.want) > AA_ON_TOLERANCE + 1e-9) {
+        off.add(`${id}:${s.leg}`, false, `${who} ${s.leg}: effective width ${round3(s.effective)} off the table width ${s.want} at quantum ${round3(s.quantum)}`);
+      }
+    }
     if (!antialiased) {
       const { odd, ref } = oddOnes(measured.map((s) => ({ leg: s.leg, v: s.core })));
       for (const { leg, v } of odd) off.add(`${id}:${leg}`, false, `${who} ${leg}: core ${v} against ${ref} on the other legs (${list((s) => s.core)})`);

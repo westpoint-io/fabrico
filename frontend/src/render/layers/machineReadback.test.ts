@@ -6,10 +6,9 @@
 // `GraphicsContext` needs `DOMParser`).
 //
 // IN ITS OWN FILE ON PURPOSE. The first case counts the process-wide asset contexts, which
-// every draw builds lazily and never evicts. vitest isolates module state per FILE, so this
-// file starts with zero built and only what it draws is in the cache; inside
-// `machineVector.test.ts` every subject is built long before any late case runs, and a
-// "nothing new was built" assertion there could not fail.
+// are built lazily and never evicted. vitest isolates module state per FILE, so this file
+// starts with zero built; inside `machineVector.test.ts` other cases may have built them long
+// before a late case runs, and a "nothing was built" assertion there could not fail.
 
 import { describe, expect, it } from 'vitest';
 import { Container, Graphics } from 'pixi.js';
@@ -74,28 +73,23 @@ function glyphOf(layer: Container): Graphics {
 }
 
 describe('the glyph read-back (plan 76-08)', () => {
-  it('glyphSubjectOn builds no asset context: the cache holds exactly what was drawn', () => {
-    // A SINK, not a Source, and that is load-bearing. The reverse lookup walks the subjects
-    // in SUBJECT_OF order (source, factory, tee, balancer, router, merge, sink, ...), so a
-    // lookup that BUILT as it walked would match a Source on its first step and build
-    // nothing; a Sink makes it walk past six unbuilt subjects first.
+  it('glyphSubjectOn builds no asset context, and the glyph draws from no shared asset context', () => {
+    // The glyph draws from the layer's own per-quantum contexts, so neither the draw nor the
+    // read-back should build any of the process-wide asset contexts. The read-back confirms
+    // the stored subject against the glyph's context through a peek, which can't plot.
     const layer = createMachineLayer(
       LOCKED_SKIN,
       () => 1,
       () => ({ destroy: () => {} }) as SynthTexture,
     );
     layer.draw(sceneOf(machineAt(0, machine_kind.SINK, 6, 6)), 0);
-    const before = builtCount();
-    // PRECONDITION: the draw built the sink's context and left others unbuilt, so a
-    // building lookup has something to build.
-    expect(peekAssetContext('sink'), 'precondition: the draw built the sink context').toBeDefined();
-    expect(before, 'precondition: subjects are left unbuilt').toBeLessThan(SUBJECTS.length);
-    expect(peekAssetContext('source'), 'precondition: the source context is unbuilt').toBeUndefined();
+    expect(builtCount(), 'the draw built a shared asset context').toBe(0);
+    expect(glyphOf(layer.layer).context.instructions.length, 'precondition: the glyph draws real geometry').toBeGreaterThan(0);
 
     expect(layer.glyphSubjectOn(0)).toBe('sink');
     expect(layer.glyphSubjectOn(9), 'no root on handle 9').toBeNull();
 
-    expect(builtCount(), 'the read-back built shared asset contexts').toBe(before);
+    expect(builtCount(), 'the read-back built a shared asset context').toBe(0);
     expect(peekAssetContext('source'), 'the read-back built the source context').toBeUndefined();
   });
 
@@ -114,14 +108,12 @@ describe('the glyph read-back (plan 76-08)', () => {
     layer.draw(sceneOf(machineAt(0, machine_kind.SOURCE, 6, 6)), 1);
     expect(layer.glyphSubjectOn(0), 'a hidden body reports no drawn art').toBeNull();
 
-    // The handle is reminted to a SINK while zoomed out. The glyph is re-pointed only on a
-    // vector frame, so it still holds the SOURCE context (the precondition that makes the
-    // null above and below mean something: there IS a stale glyph to misreport).
+    // The handle is reminted to a SINK while zoomed out. A hidden glyph holds the empty
+    // context and is re-pointed only on a vector frame, so the layer still has the Source
+    // recorded as the last art it bound (the record a read-back must not trust while hidden).
     layer.draw(sceneOf(machineAt(0, machine_kind.SINK, 6, 6)), 2);
-    expect(glyphOf(layer.layer).context, 'precondition: the hidden glyph still holds the Source art').toBe(
-      peekAssetContext('source'),
-    );
-    expect(layer.glyphSubjectOn(0), 'the hidden, stale Source glyph read as drawn art').toBeNull();
+    expect(glyphOf(layer.layer).context.instructions.length, 'precondition: the hidden glyph holds no art').toBe(0);
+    expect(layer.glyphSubjectOn(0), 'the hidden glyph read as drawn art').toBeNull();
 
     // Back above the cut: the glyph is re-pointed and shown, and the read-back says so.
     zoom = 1;

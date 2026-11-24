@@ -36,20 +36,11 @@ import { measureSvg } from '../svgAssets.ts';
 /** The occupancy grid's side, in cells. See the header for why 64. */
 export const OCCUPANCY_SIZE = 64;
 
-/** One authored `<path>`, as the gate needs to see it. */
-export interface GlyphPart {
-  /** The `data-part` attribute. Every authored path carries one. */
-  part: string;
-  /** The `d` attribute, verbatim. */
-  d: string;
-  /**
-   * Whether this part is STROKED, read off the authored attributes:
-   * `fill="none" stroke="..."` is stroked, a fill part is not. See
-   * `shapeDistinctness.test.ts`'s `EDGE_ORIENTATION` for why the distinction is
-   * load-bearing rather than cosmetic.
-   */
-  stroked: boolean;
-}
+// `parseParts` and `GlyphPart` live in `../glyphGeometry.ts`, beside the parser the machine layer
+// draws glyphs from, so `svgAssets.ts` can import that parser without importing this module (which
+// imports `svgAssets.ts`). They are re-exported here so the shape gate's imports stay as they were.
+export { parseParts, type GlyphPart } from '../glyphGeometry.ts';
+import type { GlyphPart } from '../glyphGeometry.ts';
 
 /** A glyph's ink as a normalised boolean grid over its own `viewBox`. */
 export interface Occupancy {
@@ -77,7 +68,7 @@ export interface Occupancy {
  * file onto a plausible grid and report a clean measurement of the wrong thing.
  */
 export function parseViewBox(svgText: string): { w: number; h: number } {
-  // ANCHORED AT THE ROOT TAG, exactly as `parseParts` below already does (WR-02).
+  // ANCHORED AT THE ROOT TAG, exactly as `parseParts` (glyphGeometry.ts) does (WR-02).
   // This used to scan the WHOLE text, header docblock included, and `router.svg`'s
   // header discusses the transposed `0 0 96 64` box explicitly in order to say it is
   // ILLEGAL - so the first `viewBox="..."` in that file is a counter-example being
@@ -92,34 +83,6 @@ export function parseViewBox(svgText: string): { w: number; h: number } {
     throw new Error('glyphOccupancy: no parseable viewBox="0 0 W H" - cannot normalise the grid');
   }
   return { w: Number(m[1]), h: Number(m[2]) };
-}
-
-/**
- * Every authored `<path>` in the file, in document order.
- *
- * THE HEADER COMMENT IS STRIPPED FIRST. Every shipped asset opens with a long
- * provenance docblock that NAMES other parts and quotes other `d` strings; a
- * scanner that read the whole text would find paths that are not drawn. The same
- * "strip the header before scanning markup" rule `shippedAssets.test.ts` (plan
- * 58-02) established.
- *
- * Throws on a path with no `data-part` or no `d`: both are authored on every path
- * in this repo, and a silently-skipped part is a silently-shrunk measurement.
- */
-export function parseParts(svgText: string): GlyphPart[] {
-  const body = svgText.slice(svgText.indexOf('<svg'));
-  const out: GlyphPart[] = [];
-  for (const tag of body.match(/<path\b[^>]*\/>/g) ?? []) {
-    const part = /data-part="([^"]*)"/.exec(tag)?.[1];
-    const d = /\bd="([^"]*)"/.exec(tag)?.[1];
-    if (part === undefined || d === undefined) {
-      throw new Error(`glyphOccupancy: a <path> is missing data-part or d: ${tag}`);
-    }
-    const stroke = /\bstroke="([^"]*)"/.exec(tag)?.[1];
-    out.push({ part, d, stroked: stroke !== undefined && stroke !== 'none' });
-  }
-  if (out.length === 0) throw new Error('glyphOccupancy: the file declares no <path> at all');
-  return out;
 }
 
 /* ------------------------------------------------------------------ *

@@ -70,7 +70,13 @@ export interface DeclaredDefect {
  * two fault-ring rows and three glyph rows. Four outline rows stay, all at ratio 1.1818 at boot and
  * full-screen boot zoom, where every side reads the table's width and only a Chromium-only fringe
  * fails. The glyph, fault-ring and belt-dash rows whose offenders moved with the snap were copied
- * again from that run. 32 rows in all. Widths are device px.
+ * again from that run. 32 rows in all.
+ *
+ * Since glyph legs draw as filled rects on whole device pixels at the size table's width, rebuilt
+ * per quantum, and the glyph grader holds each leg to that width, every glyph cell at ratios 1 and
+ * 2 and at ratio 1.1818 zoom 1 passes and its row is gone. Four glyph rows stay, at ratio 1.1818
+ * boot and full-screen boot, antialiasing as shipped and on, where every leg reads the table's
+ * width and only a Chromium-only fringe fails. 24 rows in all. Widths are device px.
  */
 export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   {
@@ -153,63 +159,15 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   },
   {
     property: 'glyph-strokes',
-    dpr: 1,
-    aa: 'shipped',
-    zoom: 'boot',
-    fixes: 'STRK-01',
-    offenders: [
-      '1:leg-0', '1:leg-7',
-      '30:leg-0', '30:leg-7',
-    ],
-    why: 'ratio 1, antialiasing as shipped, boot zoom (scale 1.3027): 4 legs on the two Factory glyphs fail with the camera translate on whole device pixels (device px): machine 1 leg-0: core 2 against 3 on the other legs; machine 1 leg-7: core 2 against 3 on the other legs; machine 30 leg-0: core 2 against 3 on the other legs; machine 30 leg-7: core 2 against 3 on the other legs',
-  },
-  {
-    property: 'glyph-strokes',
-    dpr: 1,
-    aa: 'on',
-    zoom: 'boot',
-    fixes: 'STRK-01',
-    offenders: [
-      '1:leg-3', '1:leg-4', '1:leg-6', '1:leg-10', '1:leg-11', '1:leg-13', '1:leg-0', '1:leg-7',
-      '30:leg-3', '30:leg-4', '30:leg-6', '30:leg-10', '30:leg-11', '30:leg-13', '30:leg-0', '30:leg-7',
-    ],
-    why: 'ratio 1, antialiasing on, boot zoom (scale 1.3027): 16 legs on the two Factory glyphs fail with the camera translate on whole device pixels (device px): machine 1 leg-3: effective widths spread 0.252 px, over 0.25; machine 1 leg-3: grey fringe 1 at zoom boot; machine 1 leg-4: effective widths spread 0.252 px, over 0.25; machine 1 leg-4: grey fringe 1 at zoom boot; machine 1 leg-6: effective widths spread 0.252 px, over 0.25; machine 1 leg-6: grey fringe 1 at zoom boot; machine 1 leg-10: effective widths spread 0.252 px, over 0.25; machine 1 leg-10: grey fringe 1 at zoom boot; machine 1 leg-11: effective widths spread 0.252 px, over 0.25; machine 1 leg-11: grey fringe 1 at zoom boot; machine 1 leg-13: effective widths spread 0.252 px, over 0.25; machine 1 leg-13: grey fringe 1 at zoom boot; machine 1 leg-0: grey fringe 2 at zoom boot; machine 1 leg-7: grey fringe 2 at zoom boot; machine 30 leg-3: effective widths spread 0.252 px, over 0.25; machine 30 leg-3: grey fringe 1 at zoom boot; machine 30 leg-4: effective widths spread 0.252 px, over 0.25; machine 30 leg-4: grey fringe 1 at zoom boot; machine 30 leg-6: effective widths spread 0.252 px, over 0.25; machine 30 leg-6: grey fringe 1 at zoom boot; machine 30 leg-10: effective widths spread 0.252 px, over 0.25; machine 30 leg-10: grey fringe 1 at zoom boot; machine 30 leg-11: effective widths spread 0.252 px, over 0.25; machine 30 leg-11: grey fringe 1 at zoom boot; machine 30 leg-13: effective widths spread 0.252 px, over 0.25; machine 30 leg-13: grey fringe 1 at zoom boot; machine 30 leg-0: grey fringe 2 at zoom boot; machine 30 leg-7: grey fringe 2 at zoom boot',
-  },
-  {
-    property: 'glyph-strokes',
-    dpr: 1,
-    aa: 'on',
-    zoom: FULLSCREEN_BOOT_ZOOM,
-    fixes: 'STRK-01',
-    offenders: [
-      '1:leg-1', '1:leg-5', '1:leg-8', '1:leg-10', '1:leg-12',
-      '30:leg-1', '30:leg-5', '30:leg-8', '30:leg-10', '30:leg-12',
-    ],
-    why: 'ratio 1, antialiasing on, full-screen boot zoom (scale 2.8853): 10 legs on the two Factory glyphs fail with the camera translate on whole device pixels (device px): machine 1 leg-1: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-5: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-8: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-10: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-12: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-1: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-5: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-8: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-10: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-12: grey fringe 2 at zoom fullscreen-boot',
-  },
-  {
-    property: 'glyph-strokes',
     dpr: FRACTIONAL_DPR,
     aa: 'shipped',
     zoom: 'boot',
     fixes: 'STRK-01',
     offenders: [
-      '1:leg-6', '1:leg-13', '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9',
-      '30:leg-11', '30:leg-13',
+      '1:leg-6', '1:leg-13',
+      '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
     ],
-    why: 'ratio 1.18, antialiasing as shipped, boot zoom (scale 1.3028): 10 Factory glyph legs carry a 1 px grey fringe beside a core of 3 with the WebGL context unantialiased, while every leg reads the same core (review 107 CR-01): machine 1 legs 6 and 13; machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13',
-  },
-  {
-    property: 'glyph-strokes',
-    dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
-    zoom: 1,
-    fixes: 'STRK-01',
-    offenders: [
-      '1:leg-3', '1:leg-4', '1:leg-8', '1:leg-11', '1:leg-12',
-      '30:leg-3', '30:leg-4', '30:leg-8', '30:leg-11', '30:leg-12',
-    ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 1: 10 legs on the two Factory glyphs fail with the camera translate on whole device pixels (device px): machine 1 leg-3: core 3 against 2 on the other legs; machine 1 leg-4: core 3 against 2 on the other legs; machine 1 leg-8: core 3 against 2 on the other legs; machine 1 leg-11: core 3 against 2 on the other legs; machine 1 leg-12: core 3 against 2 on the other legs; machine 30 leg-3: core 3 against 2 on the other legs; machine 30 leg-4: core 3 against 2 on the other legs; machine 30 leg-8: core 3 against 2 on the other legs; machine 30 leg-11: core 3 against 2 on the other legs; machine 30 leg-12: core 3 against 2 on the other legs',
+    why: 'ratio 1.1818, antialiasing as shipped, boot zoom (scale 1.3028): every leg of both Factory glyphs reads the same core, 3 device px, the width the size table gives a 2u stroke at this quantum. 10 legs carry a 1 px grey fringe: machine 1 legs 6 and 13; machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The closing walk re-checks these legs on the real WebKitGTK binary at this ratio',
   },
   {
     property: 'glyph-strokes',
@@ -218,10 +176,9 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-01',
     offenders: [
-      '1:leg-1', '1:leg-2', '1:leg-5', '1:leg-9',
-      '30:leg-1', '30:leg-2', '30:leg-5', '30:leg-9', '30:leg-0', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-11', '30:leg-13',
+      '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, full-screen boot zoom (scale 2.8853): 14 legs on the two Factory glyphs fail with the camera translate on whole device pixels (device px): machine 1 leg-1: core 6 against 7 on the other legs; machine 1 leg-2: core 6 against 7 on the other legs; machine 1 leg-5: core 6 against 7 on the other legs; machine 1 leg-9: core 6 against 7 on the other legs; machine 30 leg-1: core 6 against 7 on the other legs; machine 30 leg-2: core 6 against 7 on the other legs; machine 30 leg-2: grey fringe 1 at zoom fullscreen-boot; machine 30 leg-5: core 6 against 7 on the other legs; machine 30 leg-9: core 6 against 7 on the other legs; machine 30 leg-9: grey fringe 1 at zoom fullscreen-boot; machine 30 leg-0: grey fringe 1 at zoom fullscreen-boot; machine 30 leg-4: grey fringe 1 at zoom fullscreen-boot; machine 30 leg-6: grey fringe 1 at zoom fullscreen-boot; machine 30 leg-7: grey fringe 1 at zoom fullscreen-boot; machine 30 leg-11: grey fringe 1 at zoom fullscreen-boot; machine 30 leg-13: grey fringe 1 at zoom fullscreen-boot',
+    why: 'ratio 1.1818, antialiasing as shipped, full-screen boot zoom (scale 2.8853): every leg of both Factory glyphs reads the same core, 7 device px, the width the size table gives a 2u stroke at this quantum. 8 legs carry a 1 px grey fringe: machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The closing walk re-checks these legs on the real WebKitGTK binary at this ratio',
   },
   {
     property: 'glyph-strokes',
@@ -230,24 +187,10 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     zoom: 'boot',
     fixes: 'STRK-01',
     offenders: [
-      '1:leg-4', '1:leg-11', '1:leg-0', '1:leg-1', '1:leg-2', '1:leg-3', '1:leg-5', '1:leg-6', '1:leg-7', '1:leg-9', '1:leg-10', '1:leg-13',
-      '30:leg-4', '30:leg-11', '30:leg-0', '30:leg-1', '30:leg-2', '30:leg-3', '30:leg-5', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-10', '30:leg-13',
+      '1:leg-6', '1:leg-13',
+      '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
     ],
-    why: 'ratio 1.1818, antialiasing on, boot zoom (scale 1.3028): 24 legs on the two Factory glyphs fail with the camera translate on whole device pixels (device px): machine 1 leg-4: effective widths spread 0.274 px, over 0.25; machine 1 leg-4: grey fringe 2 at zoom boot; machine 1 leg-11: effective widths spread 0.274 px, over 0.25; machine 1 leg-11: grey fringe 2 at zoom boot; machine 1 leg-0: grey fringe 2 at zoom boot; machine 1 leg-1: grey fringe 2 at zoom boot; machine 1 leg-2: grey fringe 1 at zoom boot; machine 1 leg-3: grey fringe 2 at zoom boot; machine 1 leg-5: grey fringe 2 at zoom boot; machine 1 leg-6: grey fringe 1 at zoom boot; machine 1 leg-7: grey fringe 2 at zoom boot; machine 1 leg-9: grey fringe 1 at zoom boot; machine 1 leg-10: grey fringe 1 at zoom boot; machine 1 leg-13: grey fringe 1 at zoom boot; machine 30 leg-4: effective widths spread 0.282 px, over 0.25; machine 30 leg-4: grey fringe 2 at zoom boot; machine 30 leg-11: effective widths spread 0.282 px, over 0.25; machine 30 leg-11: grey fringe 2 at zoom boot; machine 30 leg-0: grey fringe 2 at zoom boot; machine 30 leg-1: grey fringe 2 at zoom boot; machine 30 leg-2: grey fringe 1 at zoom boot; machine 30 leg-3: grey fringe 2 at zoom boot; machine 30 leg-5: grey fringe 2 at zoom boot; machine 30 leg-6: grey fringe 1 at zoom boot; machine 30 leg-7: grey fringe 2 at zoom boot; machine 30 leg-9: grey fringe 1 at zoom boot; machine 30 leg-10: grey fringe 1 at zoom boot; machine 30 leg-13: grey fringe 1 at zoom boot',
-  },
-  {
-    property: 'glyph-strokes',
-    dpr: FRACTIONAL_DPR,
-    aa: 'on',
-    zoom: 1,
-    fixes: 'STRK-01',
-    offenders: [
-      '1:leg-3', '1:leg-8', '1:leg-10', '1:leg-12', '1:leg-0', '1:leg-1', '1:leg-2', '1:leg-4',
-      '1:leg-5', '1:leg-6', '1:leg-7', '1:leg-9', '1:leg-11', '1:leg-13', '30:leg-1', '30:leg-5',
-      '30:leg-0', '30:leg-2', '30:leg-3', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-8', '30:leg-9',
-      '30:leg-10', '30:leg-11', '30:leg-12', '30:leg-13',
-    ],
-    why: 'ratio 1.18, antialiasing on, zoom 1: 28 Factory glyph legs fail: 28 carry a grey fringe; effective widths spread more than 0.25 px (machine 1 0.289, machine 30 0.298 px)',
+    why: 'ratio 1.1818, antialiasing on, boot zoom (scale 1.3028): every leg of both Factory glyphs reads the same core, 3 device px, the width the size table gives a 2u stroke at this quantum. 10 legs carry a 1 px grey fringe: machine 1 legs 6 and 13; machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The closing walk re-checks these legs on the real WebKitGTK binary at this ratio',
   },
   {
     property: 'glyph-strokes',
@@ -256,48 +199,9 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-01',
     offenders: [
-      '1:leg-6', '1:leg-10', '1:leg-13', '1:leg-1', '1:leg-2', '1:leg-3', '1:leg-4', '1:leg-5', '1:leg-8', '1:leg-9', '1:leg-11', '1:leg-12',
-      '30:leg-6', '30:leg-10', '30:leg-13', '30:leg-1', '30:leg-2', '30:leg-3', '30:leg-4', '30:leg-5', '30:leg-8', '30:leg-9', '30:leg-11', '30:leg-12',
+      '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
     ],
-    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom (scale 2.8853): 24 legs on the two Factory glyphs fail with the camera translate on whole device pixels (device px): machine 1 leg-6: effective widths spread 0.276 px, over 0.25; machine 1 leg-6: grey fringe 1 at zoom fullscreen-boot; machine 1 leg-10: effective widths spread 0.276 px, over 0.25; machine 1 leg-13: effective widths spread 0.276 px, over 0.25; machine 1 leg-13: grey fringe 1 at zoom fullscreen-boot; machine 1 leg-1: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-2: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-3: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-4: grey fringe 1 at zoom fullscreen-boot; machine 1 leg-5: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-8: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-9: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-11: grey fringe 1 at zoom fullscreen-boot; machine 1 leg-12: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-6: effective widths spread 0.348 px, over 0.25; machine 30 leg-6: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-10: effective widths spread 0.348 px, over 0.25; machine 30 leg-13: effective widths spread 0.348 px, over 0.25; machine 30 leg-13: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-1: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-2: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-3: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-4: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-5: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-8: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-9: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-11: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-12: grey fringe 2 at zoom fullscreen-boot',
-  },
-  {
-    property: 'glyph-strokes',
-    dpr: 2,
-    aa: 'shipped',
-    zoom: FULLSCREEN_BOOT_ZOOM,
-    fixes: 'STRK-01',
-    offenders: [
-      '1:leg-1', '1:leg-3', '1:leg-5', '1:leg-8', '1:leg-10', '1:leg-12',
-      '30:leg-1', '30:leg-3', '30:leg-5', '30:leg-8', '30:leg-10', '30:leg-12',
-    ],
-    why: 'ratio 2, antialiasing as shipped, full-screen boot zoom (scale 2.8853): 12 legs on the two Factory glyphs fail with the camera translate on whole device pixels (device px): machine 1 leg-1: core 11 against 12 on the other legs; machine 1 leg-3: core 11 against 12 on the other legs; machine 1 leg-5: core 11 against 12 on the other legs; machine 1 leg-8: core 11 against 12 on the other legs; machine 1 leg-10: core 11 against 12 on the other legs; machine 1 leg-12: core 11 against 12 on the other legs; machine 30 leg-1: core 11 against 12 on the other legs; machine 30 leg-3: core 11 against 12 on the other legs; machine 30 leg-5: core 11 against 12 on the other legs; machine 30 leg-8: core 11 against 12 on the other legs; machine 30 leg-10: core 11 against 12 on the other legs; machine 30 leg-12: core 11 against 12 on the other legs',
-  },
-  {
-    property: 'glyph-strokes',
-    dpr: 2,
-    aa: 'on',
-    zoom: 'boot',
-    fixes: 'STRK-01',
-    offenders: [
-      '1:leg-2', '1:leg-9', '1:leg-10', '1:leg-0', '1:leg-1', '1:leg-3', '1:leg-4', '1:leg-5',
-      '1:leg-6', '1:leg-7', '1:leg-8', '1:leg-11', '1:leg-12', '1:leg-13', '30:leg-2', '30:leg-9',
-      '30:leg-10', '30:leg-0', '30:leg-1', '30:leg-3', '30:leg-4', '30:leg-5', '30:leg-6', '30:leg-7',
-      '30:leg-8', '30:leg-11', '30:leg-12', '30:leg-13',
-    ],
-    why: 'ratio 2, antialiasing on, boot zoom (scale 1.3027): 28 Factory glyph legs fail: 28 carry a grey fringe; effective widths spread more than 0.25 px (machine 1 0.25, machine 30 0.25 px)',
-  },
-  {
-    property: 'glyph-strokes',
-    dpr: 2,
-    aa: 'on',
-    zoom: FULLSCREEN_BOOT_ZOOM,
-    fixes: 'STRK-01',
-    offenders: [
-      '1:leg-1', '1:leg-4', '1:leg-5', '1:leg-11', '1:leg-3', '1:leg-8', '1:leg-10', '1:leg-12',
-      '30:leg-1', '30:leg-4', '30:leg-5', '30:leg-11', '30:leg-3', '30:leg-8', '30:leg-10', '30:leg-12',
-    ],
-    why: 'ratio 2, antialiasing on, full-screen boot zoom (scale 2.8853): 16 legs on the two Factory glyphs fail with the camera translate on whole device pixels (device px): machine 1 leg-1: effective widths spread 0.252 px, over 0.25; machine 1 leg-1: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-4: effective widths spread 0.252 px, over 0.25; machine 1 leg-5: effective widths spread 0.252 px, over 0.25; machine 1 leg-5: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-11: effective widths spread 0.252 px, over 0.25; machine 1 leg-3: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-8: grey fringe 1 at zoom fullscreen-boot; machine 1 leg-10: grey fringe 2 at zoom fullscreen-boot; machine 1 leg-12: grey fringe 1 at zoom fullscreen-boot; machine 30 leg-1: effective widths spread 0.252 px, over 0.25; machine 30 leg-1: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-4: effective widths spread 0.252 px, over 0.25; machine 30 leg-5: effective widths spread 0.252 px, over 0.25; machine 30 leg-5: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-11: effective widths spread 0.252 px, over 0.25; machine 30 leg-3: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-8: grey fringe 1 at zoom fullscreen-boot; machine 30 leg-10: grey fringe 2 at zoom fullscreen-boot; machine 30 leg-12: grey fringe 1 at zoom fullscreen-boot',
+    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom (scale 2.8853): every leg of both Factory glyphs reads the same core, 7 device px, the width the size table gives a 2u stroke at this quantum. 8 legs carry a 1 px grey fringe: machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The closing walk re-checks these legs on the real WebKitGTK binary at this ratio',
   },
   {
     property: 'fault-ring',

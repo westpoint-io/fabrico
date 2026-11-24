@@ -2,9 +2,9 @@
 //
 // ABOVE THE LOD CUT EVERY MACHINE IS VECTOR (ART-01, plan 58-03). One rotated
 // `body` Container per node holding a parametric chassis outline drawn in code
-// (`machineChassis.ts`) plus the kind's authored glyph, which SHARES one
-// process-wide tessellated `GraphicsContext` with every other machine of that kind
-// (VEC-04). No machine body is baked into a texture on this path: `machines.ts`
+// (`machineChassis.ts`) plus the kind's authored glyph. Every machine of a kind at the
+// same fit draws from ONE glyph `GraphicsContext` (VEC-04), rebuilt when the device
+// quantum changes so its legs keep whole-device-pixel edges. No machine body is baked into a texture on this path: `machines.ts`
 // imports no generator and no fault overlay, and a machine above the cut produces
 // zero cache entries.
 //
@@ -42,7 +42,7 @@
 // The port-nub overlay is unchanged: nubs are drawn per-machine from the
 // authoritative wire ports[] (localNubSpecs) and recolored to the active skin.
 
-import { Container, Graphics, Sprite, type Texture } from 'pixi.js';
+import { Container, Graphics, GraphicsContext, Sprite, type Texture } from 'pixi.js';
 import { CELL } from '../../../shared/geometry';
 import { machine_kind, state_tag, type StateTag } from '../../protocol/kinds';
 import { effectiveBox } from '../../protocol/footprint';
@@ -61,7 +61,7 @@ import {
 import { type GenKey } from '../synth/generators';
 import { makeEndpointPresenceBlock, makeLodBlocks } from './lodTints';
 import { SynthTextureCache, cacheKey, matrixToTexture, type MakeTexture } from '../synth/textureCache';
-import { getAssetBox, getAssetContext, peekAssetContext, type AssetName } from '../svgAssets';
+import { GlyphContextCache, getAssetBox, getGlyphContext, type AssetName } from '../svgAssets';
 import { CHASSIS_INSET_U, drawChassis, uToPx } from './machineChassis';
 import { quantumOf, snapToDevicePixel } from '../sizeTable';
 import { glyphFit } from './glyphFit';
@@ -474,10 +474,11 @@ interface MachineEntry {
    *   `notch`   - the WORKING liveness cue. Plotted ONCE at construction, because its
    *               geometry never changes; per frame only its transform moves. Above
    *               the chassis in z so it reads as the outline being CUT.
-   *   `glyph`   - `new Graphics(getAssetContext(subject))`. It SHARES the one
-   *               process-wide tessellated context, so N TEEs on the board are ONE
-   *               tessellation (VEC-04) and this Graphics is NEVER redrawn: there is
-   *               no per-instance geometry to redraw.
+   *   `glyph`   - bound to `getGlyphContext(subject, fit, q)`. Every machine of a
+   *               kind at the same fit shares that context, so N TEEs on the board are
+   *               ONE tessellation (VEC-04). The context is replaced when the device
+   *               quantum changes, so the legs keep whole-device-pixel edges at every
+   *               zoom; this Graphics owns no geometry and is only ever REBOUND.
    *   `ring`    - the FAULTED alert ring, plotted inside the same `sig` guard and
    *               EMPTY unless the node is faulted; per frame only its `.alpha` moves.
    *
@@ -497,6 +498,14 @@ interface MachineEntry {
   chassisQ?: number;
   /** The device quantum the notch was last plotted at; it spans the chassis band, so it follows. */
   notchQ?: number;
+  /**
+   * The art the glyph was last bound to, and the device quantum of that binding. The subject is
+   * STORED rather than worked out from the glyph's context, because the context is per quantum
+   * and per fit and no longer names its art by identity. `glyphQ` is unset while the glyph holds
+   * no art (below the LOD cut), so the next draw above the cut binds it.
+   */
+  glyphSubject?: AssetName;
+  glyphQ?: number;
   /** The unrotated footprint in world px, as drawn (the body pivot is snapped, so it can't say). */
   footW?: number;
   footH?: number;
@@ -625,11 +634,13 @@ export interface MachineLayer {
    */
   drawnNodes(): DrawnNodesReadback;
   /**
-   * WHICH ART THE MACHINE ROOT ON `id` IS DRAWING (plan 76-08), read off the glyph
-   * Graphics' CURRENT context by identity against the shared asset contexts, never off a
-   * field the layer writes beside it, so deleting the WR-07 glyph re-point in `draw()`
-   * changes this answer. Returns the art subject (`'source'`, `'sink'`, ...; a HANDLER
-   * reads `'factory'`, its declared alias).
+   * WHICH ART THE MACHINE ROOT ON `id` IS DRAWING (plan 76-08). The layer stores the subject
+   * it last bound the glyph to, and this answers it only when the glyph Graphics' CURRENT
+   * context IS that subject's context in the layer's glyph cache, by identity. The glyph
+   * contexts are per quantum and per fit, so a context alone no longer names its art; the
+   * identity check is what keeps the answer tied to what is drawn, so deleting the WR-07
+   * glyph re-point in `draw()` still changes it. Returns the art subject (`'source'`,
+   * `'sink'`, ...; a HANDLER reads `'factory'`, its declared alias).
    *
    * WHY IT EXISTS. After a keyframe remints handles, a root kept on a handle that now
    * names another machine kind can go on drawing the old kind's glyph while the model
@@ -641,18 +652,18 @@ export interface MachineLayer {
    * kept but hidden, and it is re-pointed only on a vector frame, so a handle reminted to
    * another kind while zoomed out keeps the OLD kind's context on a hidden glyph until the
    * next zoom in. Answering from that glyph would report art that is not on screen, and
-   * the wrong art at that. Also `null` when no built shared context matches.
+   * the wrong art at that. Also `null` when the glyph's context isn't its stored subject's.
    *
-   * THE LOOKUP NEVER BUILDS A CONTEXT: it compares through `peekAssetContext`, so asking
-   * leaves the process-wide context cache exactly as it was. Read-only, a string or null,
-   * no Pixi ref escapes (T-14-FABRICO-RO).
+   * THE LOOKUP NEVER BUILDS A CONTEXT: it compares through `GlyphContextCache.peek`, so
+   * asking leaves every context cache exactly as it was. Read-only, a string or null, no
+   * Pixi ref escapes (T-14-FABRICO-RO).
    */
   glyphSubjectOn(id: number): AssetName | null;
   /**
    * WHERE THE GLYPH ON `id` IS DRAWN, AND HOW BIG (plan 85-02, D-24), read off the live Pixi
    * objects, never off the placement formula: `x`/`y` are the glyph Graphics' `position`,
-   * `w`/`h` are the drawn art's author box (`getAssetBox` of the subject the glyph's CURRENT
-   * context is, matched as {@link glyphSubjectOn} matches it) times the glyph's current
+   * `w`/`h` are the drawn art's author box (`getAssetBox` of the subject the glyph is drawing,
+   * matched as {@link glyphSubjectOn} matches it) times the glyph's current
    * `scale.x`/`scale.y`, and `footW`/`footH` are the machine's footprint in px, read off the
    * body's pivot (set at the unrotated box centre, so twice the pivot is `w * CELL` by
    * `h * CELL`). All five are in the body's unrotated frame, so "the glyph is inside its
@@ -663,7 +674,7 @@ export interface MachineLayer {
    * and a check that recomputed the placement formula would agree with any formula at all.
    *
    * `null` exactly when {@link glyphSubjectOn} is: no root, no glyph, the body hidden below the
-   * LOD cut, or no built shared context matching. Never builds a context; plain numbers, no
+   * LOD cut, or a context that isn't its stored subject's. Never builds a context; plain numbers, no
    * Pixi ref escapes (T-14-FABRICO-RO).
    */
   glyphBoxOn(id: number): GlyphBoxReadback | null;
@@ -707,20 +718,28 @@ function shownUpTheChain(g: Graphics): boolean {
 }
 
 /**
- * The art subject a machine entry's glyph is DRAWING right now, matched by identity of the
- * glyph's current context against the shared asset contexts (plan 76-08), or `null` with no
- * entry, no glyph, a hidden body or no match. The one lookup behind `glyphSubjectOn` and
- * `glyphBoxOn`. Peeks, never builds a context.
+ * The art subject a machine entry's glyph is DRAWING right now (plan 76-08): the subject the layer
+ * stored when it last bound the glyph, confirmed by the glyph's current context being that
+ * subject's context in `glyphs` at the glyph's scale, by identity. `null` with no entry, no glyph,
+ * a hidden body, no binding or a context that doesn't match. The one lookup behind
+ * `glyphSubjectOn` and `glyphBoxOn`. Peeks, never builds a context.
  */
-function drawnGlyphSubject(entry: MachineEntry | undefined): AssetName | null {
+function drawnGlyphSubject(entry: MachineEntry | undefined, glyphs: GlyphContextCache): AssetName | null {
   if (entry?.glyph === undefined || entry.body === undefined || !entry.body.visible) return null;
-  const held = entry.glyph.context;
-  for (const subject of new Set(Object.values(SUBJECT_OF))) {
-    const ctx = peekAssetContext(subject);
-    if (ctx !== undefined && ctx === held) return subject;
-  }
-  return null;
+  const subject = entry.glyphSubject;
+  if (entry.glyphQ === undefined || subject === undefined) return null;
+  const ctx = glyphs.peek(subject, entry.glyph.scale.x);
+  return ctx !== undefined && ctx === entry.glyph.context ? subject : null;
 }
+
+/**
+ * The context a glyph holds while its body is hidden below the LOD cut: empty, shared and never
+ * freed. A hidden glyph is rebound to it so the layer can free a quantum generation without a
+ * hidden glyph still pointing into it. Built on first use, so importing this module builds no
+ * Pixi object.
+ */
+let noGlyph: GraphicsContext | undefined;
+const noGlyphContext = (): GraphicsContext => (noGlyph ??= new GraphicsContext());
 
 /**
  * Read a gauge's form back off its Graphics. Exported for the layer and its unit tests only;
@@ -934,6 +953,8 @@ export function createMachineLayer(
   const labelBoxes = new Map<number, { g: Graphics; sig: string }>();
   const skin = activeSkin;
   const cache = new SynthTextureCache(makeTexture);
+  // This layer's glyph contexts, one generation per device quantum (see `GlyphContextCache`).
+  const glyphs = new GlyphContextCache();
   // THE ONLY BAKER LEFT IN THIS LAYER (plan 58-03). The generator set and the
   // fault-overlay set builder went from the render path here: the body is vector above
   // the cut and the fault marker's job moved to the board-drawn alert ring. Plan 61-07
@@ -1156,9 +1177,9 @@ export function createMachineLayer(
       const vector = !lod;
       if (vector && entry.body === undefined) {
         const body = new Container();
-        // The glyph SHARES the one process-wide tessellated context (VEC-04): this
-        // Graphics owns no geometry of its own and is never redrawn for any reason.
-        const glyph = new Graphics(getAssetContext(subject));
+        // The glyph owns no geometry of its own: it is bound to a shared glyph context
+        // further down, and rebound when the art, the fit or the device quantum changes.
+        const glyph = new Graphics(noGlyphContext());
         const chassis = new Graphics();
         const notch = new Graphics();
         const ring = new Graphics();
@@ -1298,11 +1319,54 @@ export function createMachineLayer(
       const base = `${node.kind}|${node.state}|${node.load}|${node.w}|${node.h}|${node.rot}`;
       const sig = lod ? `${base}|lod` : `${base}|full|${portFingerprint(node)}`;
       const sigChanged = sig !== entry.signature;
-      // A quantum change re-plots the chassis alone, so its edges stay on whole device pixels
-      // through a zoom. Nothing else on the machine depends on the quantum yet.
+      // A quantum change re-plots the chassis, so its edges stay on whole device pixels through a
+      // zoom. The glyph is rebound just below on the same trigger.
       if (!sigChanged && vector && entry.chassis !== undefined && entry.chassisQ !== q) {
         drawChassis(entry.chassis, node.w, node.h, skin, node.state, q);
         entry.chassisQ = q;
+      }
+      // THE GLYPH BINDING. Above the cut the glyph is bound to this quantum's context for its art
+      // and fit, on a signature change (kind, footprint, LOD exit) or a quantum change, never per
+      // frame at a steady zoom. Below the cut it holds the empty context, so a quantum generation
+      // can be freed with no hidden glyph pointing into it.
+      if (entry.glyph !== undefined) {
+        if (vector && (sigChanged || entry.glyphQ !== q || entry.glyphSubject !== subject)) {
+          // THE GLYPH FOLLOWS A KIND CHANGE (WR-07). This IS reachable in production:
+          // `RenderProducer::reset` (crates/fabrico-host/src/render_packet.rs) builds a fresh
+          // packet builder whose handles restart at 0 on every Load, New, LoadDemo and every
+          // tick that folds an Undo or Redo (sim_loop.rs), after which handles are the nodes'
+          // rank in NodeId order, so one handle can name a Source before a keyframe and a Sink
+          // after it. A change across the machine and label boundary is handled by the removal
+          // loops at the top of `draw()` (CR-01, `machineEntryStays` and `labelBoxStays`); a
+          // change between two machine kinds keeps the entry and lands HERE, and live leg 4 of
+          // 76-label-handle-reuse.live.spec.ts grades it through `glyphSubjectOn`. Assigning
+          // through the SETTER is what makes the rebind safe: it is the one Pixi path that
+          // `off()`s the previous context, so it composes with `detachSharedContext`.
+          //
+          // CENTRE THE AUTHOR BOX, not the ink. The glyph is deliberately asymmetric (TEE is
+          // east-heavy - that is the gated discriminator), so centring its drawn bounds would
+          // slide it off the position it was authored at. The author box comes from the file's
+          // own `viewBox` (`getAssetBox`), in `u`, and `glyphFit` converts it: its scale is
+          // `U_TO_PX` times a fit factor and its position is in px (WR-08).
+          //
+          // NO GLYPH IS DRAWN PAST ITS MACHINE (plan 85-02, D-24). `glyphFit` shrinks a glyph
+          // whose author box is larger than the footprint (`node.w`/`node.h` are the UNROTATED
+          // box, the body is rotated about its centre above) and never grows one; at catalog
+          // size it is exactly `U_TO_PX` and the old centring.
+          //
+          // The context's legs are snapped relative to the glyph's origin, so the origin goes on
+          // a whole device pixel too; the body frame already is (its position and pivot are).
+          const fit = glyphFit(node.w, node.h, getAssetBox(subject));
+          const want = getGlyphContext(subject, fit.scale, q, glyphs);
+          if (entry.glyph.context !== want) entry.glyph.context = want;
+          entry.glyph.scale.set(fit.scale);
+          entry.glyph.position.set(snapToDevicePixel(fit.x, q), snapToDevicePixel(fit.y, q));
+          entry.glyphSubject = subject;
+          entry.glyphQ = q;
+        } else if (!vector && entry.glyphQ !== undefined) {
+          entry.glyph.context = noGlyphContext();
+          entry.glyphQ = undefined;
+        }
       }
       if (sigChanged) {
         if (lod) {
@@ -1313,53 +1377,9 @@ export function createMachineLayer(
         // MOTION-05: the chassis is re-plotted here, behind the same identity/
         // state/footprint/orientation guard the nubs sit behind, and above on a quantum
         // change - never per frame at a steady zoom.
-        if (vector && entry.chassis !== undefined && entry.glyph !== undefined) {
+        if (vector && entry.chassis !== undefined) {
           drawChassis(entry.chassis, node.w, node.h, skin, node.state, q);
           entry.chassisQ = q;
-
-          // THE GLYPH FOLLOWS A KIND CHANGE (WR-07). `kind` is the first token of `sig`
-          // and everything else keyed on it is rebuilt here, but the glyph used to be
-          // created once from `getAssetContext(subject)` and never re-pointed - so
-          // drawing handle 1 as a TEE and then as a MERGE left the TEE artwork on the
-          // board. This IS reachable in production: `RenderProducer::reset`
-          // (crates/fabrico-host/src/render_packet.rs) builds a fresh packet builder whose
-          // handles restart at 0 on every Load, New, LoadDemo and every tick that folds an
-          // Undo or Redo (sim_loop.rs), after which handles are the nodes' rank in NodeId
-          // order, so one handle can name a Source before a keyframe and a Sink after it.
-          // A change across the machine and label boundary is handled by the removal
-          // loops at the top of `draw()` (CR-01, `machineEntryStays` and `labelBoxStays`);
-          // a change between two machine kinds keeps the entry and lands HERE (live leg 4
-          // of 76-label-handle-reuse.live.spec.ts grades it through `glyphSubjectOn`, a
-          // Source's handle handed to a Sink by a Redo; plan 76-13's mutation G, this
-          // statement deleted, is what reddens that leg). Assigning
-          // through the SETTER is what makes this safe: it is the one Pixi path that
-          // `off()`s the previous context, so it composes with `detachSharedContext`
-          // rather than fighting it.
-          const wantContext = getAssetContext(subject);
-          if (entry.glyph.context !== wantContext) entry.glyph.context = wantContext;
-
-          // CENTRE THE AUTHOR BOX, not the ink. The glyph is deliberately asymmetric
-          // (TEE is east-heavy - that is the gated discriminator), so centring its
-          // tessellated bounds would slide it off the position it was authored at and
-          // quietly undo the composition. The author box comes from the file's own
-          // `viewBox` (`getAssetBox`), in `u`.
-          //
-          // THE UNITS ARE CONVERTED, NOT ASSUMED EQUAL (WR-08). `box` is in `u` and
-          // `node.w * CELL` is in px; this used to subtract one from the other directly
-          // and was correct only because `CELL === U_PER_CELL === 32`. That is exactly
-          // the coincidence `machineChassis.ts` introduced `uToPx()` to stop relying on.
-          // The glyph's own tessellated geometry is in unscaled user units too, so the
-          // scale is the other half of the same conversion: without it a `CELL` change
-          // would scale the chassis and leave the glyph behind. `glyphFit` does both
-          // halves: its scale is `U_TO_PX` times a fit factor, and its position is in px.
-          //
-          // NO GLYPH IS DRAWN PAST ITS MACHINE (plan 85-02, D-24). `glyphFit` shrinks a
-          // glyph whose author box is larger than the footprint (`node.w`/`node.h` are the
-          // UNROTATED box, the body is rotated about its centre above) and never grows one;
-          // at catalog size it is exactly `U_TO_PX` and the old centring, so nothing moves.
-          const fit = glyphFit(node.w, node.h, getAssetBox(subject));
-          entry.glyph.scale.set(fit.scale);
-          entry.glyph.position.set(fit.x, fit.y);
         }
         // THE TWO STATE CUES, gated here rather than per frame. The notch's geometry
         // was plotted once at construction so it only needs showing or hiding; the
@@ -1395,6 +1415,10 @@ export function createMachineLayer(
         entry.signature = sig;
       }
     }
+    // FREE LAST. A quantum change set the previous glyph generation aside on its first lookup;
+    // every glyph has been rebound above (to the new generation, or to the empty context below
+    // the cut), so nothing points into it now. A no-op on every frame at a steady quantum.
+    glyphs.releaseStale();
   };
 
   return {
@@ -1429,14 +1453,14 @@ export function createMachineLayer(
         .sort((a, b) => a - b);
       return { machines, labels, strays: layer.children.length - machines.length - labels.length };
     },
-    // Plan 76-08: the art a root draws, off the glyph's current context. See the
-    // interface docblock for why a hidden body answers null and why it peeks.
-    glyphSubjectOn: (id: number) => drawnGlyphSubject(entries.get(id)),
+    // Plan 76-08: the art a root draws, the stored subject confirmed against the glyph's
+    // current context. See the interface docblock for why a hidden body answers null.
+    glyphSubjectOn: (id: number) => drawnGlyphSubject(entries.get(id), glyphs),
     // Plan 85-02: the glyph's drawn box and the machine's footprint, off the Pixi objects.
     // See the interface docblock.
     glyphBoxOn: (id: number) => {
       const entry = entries.get(id);
-      const subject = drawnGlyphSubject(entry);
+      const subject = drawnGlyphSubject(entry, glyphs);
       if (subject === null || entry?.glyph === undefined || entry.body === undefined) return null;
       const box = getAssetBox(subject);
       return {

@@ -32,6 +32,8 @@
 // its own. The measurement half below is bundle-safe (pure Pixi, no Node builtins).
 
 import { GraphicsContext, GraphicsContextSystem } from 'pixi.js';
+import { glyphCommands, parseGlyphPaths, type GlyphCommand, type GlyphPath } from './glyphGeometry';
+import { quantumOf } from './sizeTable';
 import BALANCER_SVG_RAW from './assets/balancer.svg?raw';
 import ENDPOINT_SVG_RAW from './assets/endpoint.svg?raw';
 import FACTORY_SVG_RAW from './assets/factory.svg?raw';
@@ -213,6 +215,127 @@ export function getAssetBox(name: AssetName): { w: number; h: number } {
 
 /** name -> its parsed author box. Same lazy/never-evicted shape as `CONTEXTS`. */
 const BOXES = new Map<AssetName, { w: number; h: number }>();
+
+/* ------------------------------------------------------------------ *
+ * Glyph contexts on whole device pixels
+ * ------------------------------------------------------------------ */
+
+/** name -> its parsed paths. Parsed once; the text is immutable. */
+const GLYPH_PATHS = new Map<AssetName, GlyphPath[]>();
+
+function glyphPaths(name: AssetName): GlyphPath[] {
+  let paths = GLYPH_PATHS.get(name);
+  if (paths === undefined) {
+    paths = parseGlyphPaths(getAssetSource(name));
+    GLYPH_PATHS.set(name, paths);
+  }
+  return paths;
+}
+
+/** Plot `glyphCommands` output into a fresh context. Rects and fills as fills, diagonal runs as miter strokes. */
+export function plotGlyphCommands(ctx: GraphicsContext, commands: readonly GlyphCommand[]): GraphicsContext {
+  for (const c of commands) {
+    if (c.kind === 'rect') {
+      ctx.rect(c.x, c.y, c.w, c.h).fill({ color: c.color });
+    } else if (c.kind === 'polygon') {
+      ctx.poly(c.points, true).fill({ color: c.color });
+    } else {
+      ctx.moveTo(c.points[0], c.points[1]);
+      for (let i = 2; i < c.points.length; i += 2) ctx.lineTo(c.points[i], c.points[i + 1]);
+      if (c.closed) ctx.closePath();
+      ctx.stroke({ width: c.width, color: c.color, join: 'miter', cap: 'butt' });
+    }
+  }
+  return ctx;
+}
+
+/**
+ * The glyph contexts one machine layer draws from, rebuilt per device quantum.
+ *
+ * WHY NOT THE SHARED CONTEXT ABOVE. `getAssetContext` tessellates a file once at its author width
+ * and the glyph Graphics scales it with the camera, so a leg's edges land wherever the zoom puts
+ * them and neighbouring legs read 2 and 3 device px wide. These contexts are plotted from
+ * `glyphCommands` at the layer's quantum, with each leg's edges on whole device pixels at the size
+ * table's width.
+ *
+ * KEYED BY SUBJECT AND FIT SCALE, NEVER BY QUANTUM. The quantum is the lifetime of a generation:
+ * the first `get` at a new quantum sets the whole old generation aside and starts a new one, so
+ * the store holds one context per (subject, fit) in use and can't grow under a zoom gesture. The
+ * old generation is NOT freed then. The layer rebinds every glyph to the new one and only then
+ * calls {@link releaseStale}; freeing first would leave glyphs bound to freed geometry for a
+ * frame, the order the belt rail cache keeps for the same reason.
+ *
+ * ONE PER MACHINE LAYER, not process-wide, because the generation follows one layer's quantum: two
+ * layers drawn at different zooms in one page would otherwise swap each other's generation out.
+ */
+export class GlyphContextCache {
+  /** Leak counters: contexts plotted and contexts freed. */
+  created = 0;
+  destroyed = 0;
+  private quantum = Number.NaN;
+  private readonly map = new Map<string, GraphicsContext>();
+  private stale: GraphicsContext[] = [];
+
+  get(name: AssetName, fitScale: number, q: number): GraphicsContext {
+    const qq = quantumOf(q);
+    if (qq !== this.quantum) {
+      for (const ctx of this.map.values()) this.stale.push(ctx);
+      this.map.clear();
+      this.quantum = qq;
+    }
+    const key = `${name}|${fitScale}`;
+    let ctx = this.map.get(key);
+    if (ctx === undefined) {
+      ctx = plotGlyphCommands(new GraphicsContext(), glyphCommands(glyphPaths(name), fitScale, qq));
+      // The same live net as `getAssetContext`: a glyph that plots to nothing or past the
+      // batching cliff is caught the first time it is drawn. DEV only.
+      if (import.meta.env.DEV) {
+        assertVertexBudget(`render/assets/${name}.svg at fit ${fitScale}, quantum ${qq}`, measureContext(ctx));
+      }
+      this.map.set(key, ctx);
+      this.created++;
+    }
+    return ctx;
+  }
+
+  /**
+   * The current generation's context for (`name`, `fitScale`) if it was plotted, else `undefined`.
+   * NEVER PLOTS ONE: a read-back that names a glyph's art must not add geometry to the store.
+   */
+  peek(name: AssetName, fitScale: number): GraphicsContext | undefined {
+    return this.map.get(`${name}|${fitScale}`);
+  }
+
+  /** Free every context set aside by a quantum change. Call once every glyph is rebound. */
+  releaseStale(): void {
+    for (const ctx of this.stale) {
+      ctx.destroy();
+      this.destroyed++;
+    }
+    this.stale = [];
+  }
+
+  /** Contexts plotted and not yet freed, both generations counted. */
+  get live(): number {
+    return this.created - this.destroyed;
+  }
+
+  /** Contexts in the current generation. */
+  get size(): number {
+    return this.map.size;
+  }
+}
+
+/**
+ * The glyph context for `name` at fit scale `fitScale` and device quantum `q`, from the layer's
+ * `cache`. Same object for the same (name, fit) until the quantum changes.
+ */
+export function getGlyphContext(name: AssetName, fitScale: number, q: number, cache: GlyphContextCache): GraphicsContext {
+  if (ASSET_SOURCES[name] === undefined) {
+    throw new Error(`svgAssets: unknown asset '${name}' (known: ${Object.keys(ASSET_SOURCES).join('|')})`);
+  }
+  return cache.get(name, fitScale, q);
+}
 
 /* ------------------------------------------------------------------ *
  * The vertex budget (VEC-04, Plan 56-05)

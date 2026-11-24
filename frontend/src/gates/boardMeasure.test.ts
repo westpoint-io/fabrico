@@ -777,6 +777,49 @@ describe('glyph strokes: the Factory glyph legs', () => {
     expect(g.offenders.every((o) => o.unmeasured)).toBe(true);
   });
 
+  it('holds every leg to the size table width: four equal legs at core 2 fail at quantum 1.3027 and pass at core 3', () => {
+    const legRow = (n: number, core: number, effective = core): GlyphLegRow => ({
+      nodeId: 1,
+      leg: `leg-${n}`,
+      segment: 'H',
+      width: { measured: true as const, core, fringe: 0, effective, lines: 3, skipped: 0 },
+      quantum: 1.3027,
+      fitScale: 1,
+      strokeWidth: 2,
+    });
+    const cell: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 2 };
+    const thin = [0, 1, 2, 3].map((n) => legRow(n, 2));
+    const g = gradeGlyphStrokes(thin, cell, false);
+    expect(g.offenders.map((o) => o.key)).toEqual(['1:leg-0', '1:leg-1', '1:leg-2', '1:leg-3']);
+    expect(g.explain).toMatch(/table width 3/);
+    expect(gradeGlyphStrokes([0, 1, 2, 3].map((n) => legRow(n, 3)), cell, false).offenders).toEqual([]);
+    // With antialiasing on, the effective width is held within 0.25 px of the same width.
+    expect(gradeGlyphStrokes([0, 1, 2, 3].map((n) => legRow(n, 2, 2.5)), cell, true).offenders).toHaveLength(4);
+    expect(gradeGlyphStrokes([0, 1, 2, 3].map((n) => legRow(n, 2, 2.9)), cell, true).offenders).toEqual([]);
+  });
+
+  it('reads the band where the renderer draws it: the snapped centreline at a fractional quantum', () => {
+    // Scale 1.3027: every leg 3 device px wide, its edges on whole device pixels.
+    const k = 1.3027;
+    const img = blank(GLYPH_SIZE);
+    for (const seg of factoryGlyph().segments) {
+      const c = (Math.round(seg.at * k - 1.5) + 1.5) / k;
+      const start = Math.round(c * k - 1.5);
+      const lo = Math.floor(Math.min(seg.from, seg.to) * k - 1.5);
+      const hi = Math.ceil(Math.max(seg.from, seg.to) * k + 1.5) - 1;
+      for (let along = lo; along <= hi; along++) {
+        for (let i = 0; i < 3; i++) (seg.orient === 'V' ? paint(img, start + i, along, GLYPH_INK) : paint(img, along, start + i, GLYPH_INK));
+      }
+    }
+    const rows = measureGlyphStrokes(img, glyphFacts({ camera: { x: 0, y: 0, scale: k } }), GLYPH_NODE);
+    for (const r of rows) {
+      expect(r.width, r.segment).toMatchObject({ measured: true, core: 3, fringe: 0 });
+      expect(r.fitScale).toBe(1);
+      expect(r.quantum).toBe(k);
+    }
+    expect(gradeGlyphStrokes(rows, BOOT_SHIPPED, false).offenders).toEqual([]);
+  });
+
   it('refuses to map a glyph whose drawn footprint disagrees with the scene footprint, such as a rotated body', () => {
     const img = blank(GLYPH_SIZE);
     glyph(img, LEG3);
@@ -1251,6 +1294,9 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
       leg: name,
       segment: 'H',
       width: { measured: true as const, core: 2, fringe, effective: 2 + fringe / 2, lines: 3, skipped: 0 },
+      quantum: 1,
+      fitScale: 1,
+      strokeWidth: 2,
     });
     const crisp = [leg('leg-0', 0), leg('leg-1', 0)];
     const fringed = [leg('leg-0', 1), leg('leg-1', 0)];
