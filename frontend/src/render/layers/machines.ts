@@ -75,6 +75,7 @@ import {
   GAUGE_RUN_U,
   GAUGE_THICK_U,
   drawNotch,
+  notchDevicePlace,
   notchOffset,
   resolveNotch,
 } from './machineState';
@@ -494,6 +495,8 @@ interface MachineEntry {
    * on every zoom frame.
    */
   chassisQ?: number;
+  /** The device quantum the notch was last plotted at; it spans the chassis band, so it follows. */
+  notchQ?: number;
   /** The unrotated footprint in world px, as drawn (the body pivot is snapped, so it can't say). */
   footW?: number;
   footH?: number;
@@ -1167,11 +1170,11 @@ export function createMachineLayer(
         notch.label = 'machine-notch';
         glyph.label = 'machine-glyph';
         ring.label = 'machine-alert-ring';
-        // THE NOTCH IS PLOTTED EXACTLY HERE, ONCE, and never again: a 6u x
-        // strokeStructural mark centred on its own origin. Everything the animation
-        // does afterwards is a transform, which is what makes MOTION-05 a structural
-        // property of this layer rather than a discipline someone has to remember.
-        drawNotch(notch, skin);
+        // THE NOTCH IS PLOTTED HERE, and again only when the device quantum changes: a
+        // 6u mark exactly the chassis band across, centred on its own origin. Everything the
+        // animation does at a steady zoom is a transform, which is what makes MOTION-05 a
+        // structural property of this layer rather than a discipline someone has to remember.
+        drawNotch(notch, skin, q);
         notch.visible = false;
         // Chassis, then the notch that cuts it, then the glyph, then the alarm over
         // everything. The notch must sit ABOVE the chassis or it does not cut it.
@@ -1180,6 +1183,7 @@ export function createMachineLayer(
         entry.glyph = glyph;
         entry.chassis = chassis;
         entry.notch = notch;
+        entry.notchQ = q;
         entry.ring = ring;
         // Under the nubs, exactly where the sprite sat.
         entry.root.addChildAt(body, 0);
@@ -1216,7 +1220,14 @@ export function createMachineLayer(
         // the item slide. A pure integer function of it (T-58-12: read, never written
         // back into the camera, the scene, a GridCommand or scene.tick).
         const place = resolveNotch(notchOffset(frame, node.w, node.h), node.w, node.h);
-        entry.notch.position.set(place.x, place.y);
+        // The notch cuts the chassis, so it covers the same whole-device-pixel band. A zoom
+        // re-plots it once; every other frame only its transform moves.
+        if (entry.notchQ !== q) {
+          drawNotch(entry.notch, skin, q);
+          entry.notchQ = q;
+        }
+        const at = notchDevicePlace(place, node.w, node.h, q, skin.strokeStructural);
+        entry.notch.position.set(at.x, at.y);
         entry.notch.rotation = place.rotation;
       }
       if (vector && entry.ring !== undefined && node.state === state_tag.FAULTED) {

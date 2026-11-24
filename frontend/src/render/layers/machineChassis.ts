@@ -29,7 +29,7 @@ import type { Graphics } from 'pixi.js';
 import { state_tag } from '../../protocol/kinds';
 import { effectiveBox } from '../../protocol/footprint';
 import type { Skin } from '../synth/skin';
-import { U_PER_CELL, U_TO_PX, chassisBand, deviceOutline, CHASSIS_STROKE_U, quantumOf } from '../sizeTable';
+import { U_PER_CELL, U_TO_PX, chassisBand, deviceOutline, quantumOf } from '../sizeTable';
 
 /**
  * The chassis CENTRELINE inset from the effective-box edge, in `u`.
@@ -214,7 +214,7 @@ export function chassisPathD(spec: ChassisSpec): string {
  * device pixel at the live quantum and uses one width for all four sides, so the sides match
  * at every zoom and ratio. The band comes from `chassisBand` in the size table: the outer
  * edge sits on the shared `INSET` (2 px at zoom 1, where `localNubSpecs` anchors port
- * stems) and the width is the 3u structural weight, so at zoom 1 it runs 2..5 px.
+ * stems) and the width is the skin's structural weight (3u), so at zoom 1 it runs 2..5 px.
  *
  * The parent must keep the box origin on a whole device pixel for that to hold: the machine
  * layer snaps the root position, the body position and the body pivot, and the renderer snaps
@@ -250,12 +250,12 @@ export function drawChassis(
   }
   const qq = quantumOf(q);
   const { ew, eh } = effectiveBox(w, h, 0);
-  const band = chassisBand(qq);
+  const band = chassisBand(qq, spec.strokeU);
   const sides = deviceOutline(
     ew * U_PER_CELL * U_TO_PX,
     eh * U_PER_CELL * U_TO_PX,
     band.outer / qq,
-    uToPx(CHASSIS_STROKE_U),
+    uToPx(spec.strokeU),
     qq,
   );
   for (const r of [sides.top, sides.right, sides.bottom, sides.left]) g.rect(r.x, r.y, r.w, r.h);

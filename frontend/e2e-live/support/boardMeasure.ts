@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { BELT_GEOM, CELL, INSET, NUB_PUSH, nubAnchor } from '../../shared/geometry';
-import { CHASSIS_INSET_U, U_TO_PX } from '../../src/render/layers/machineChassis';
+import { CHASSIS_STROKE_U, U_TO_PX, W, chassisBand } from '../../src/render/sizeTable';
+import { cameraSnapOffset } from '../../src/render/cameraSnap';
+import { CHASSIS_INSET_U } from '../../src/render/layers/machineChassis';
+import { LOCKED_SKIN } from '../../src/render/synth/skins/locked';
 import {
   NUB_ELECTRICAL_HALF,
   NUB_FAULT_CORE_R,
@@ -19,7 +22,6 @@ import type { BeltView, NodeView } from '../../src/protocol/decode';
 import { CABLE_WIDTH } from '../../src/render/cableGeometry';
 import { DOT_SIZE, itemDotGrow, snapToDevicePixel } from '../../src/render/layers/items';
 import { railBandAt, straightTickCommands } from '../../src/render/synth/beltGeometry';
-import { LOCKED_SKIN } from '../../src/render/synth/skins/locked';
 import type { DecodedImage } from './canvasDots';
 import type { CaptureBelt, CaptureFacts, CaptureNode, CapturePort, CaptureRect } from './captureFacts';
 import { isBootZoom, machinesDrawnAsVectors, shippedConst, treadDrawnAsDash, zoomId, type CaptureCell, type PropertyId } from './captureMatrix';
@@ -170,9 +172,13 @@ export function readSampleLine(pixels: readonly Rgb[]): LineReading {
 
 /** World px to device px: `(world x scale + pan + canvas client origin) x dpr`, per axis. */
 export function worldToDevice(facts: CaptureFacts, wx: number, wy: number): { x: number; y: number } {
+  // The renderer draws the layers under a container that puts the camera pan on a whole device
+  // pixel each frame, so a world point lands where that snapped pan puts it, not where the exact
+  // pan would. The same function the renderer calls gives the same offset here.
+  const o = cameraSnapOffset(facts.camera.x, facts.camera.y, facts.camera.scale, facts.dpr);
   return {
-    x: (wx * facts.camera.scale + facts.camera.x + facts.clientRect.left) * facts.dpr,
-    y: (wy * facts.camera.scale + facts.camera.y + facts.clientRect.top) * facts.dpr,
+    x: ((wx + o.x) * facts.camera.scale + facts.camera.x + facts.clientRect.left) * facts.dpr,
+    y: ((wy + o.y) * facts.camera.scale + facts.camera.y + facts.clientRect.top) * facts.dpr,
   };
 }
 
@@ -203,10 +209,20 @@ export interface OutlineBand {
   sides: SideBand[];
 }
 
-/** The chassis band's outer and inner edges, in world px inside each footprint edge (2.5 and 5.5 at the shipped skin). */
-export function chassisBandInsetsPx(): { outer: number; inner: number } {
-  const half = LOCKED_SKIN.strokeStructural / 2;
-  return { outer: (CHASSIS_INSET_U - half) * U_TO_PX, inner: (CHASSIS_INSET_U + half) * U_TO_PX };
+/**
+ * The chassis band's outer and inner edges, in world px inside each footprint edge, as the
+ * renderer draws them at device quantum `q` (2 and 5 at quantum 1). Read from the size table's
+ * `chassisBand`, so the sample lines sit on the stroke the renderer drew.
+ */
+export function chassisBandInsetsPx(q: number): { outer: number; inner: number } {
+  const band = chassisBand(q);
+  const qq = q > 0 && Number.isFinite(q) ? q : 1;
+  return { outer: band.outer / qq, inner: band.inner / qq };
+}
+
+/** The chassis outline's width in device px at quantum `q`: the size table's `W` for its stroke. */
+export function chassisOutlineW(q: number): number {
+  return W(CHASSIS_STROKE_U * U_TO_PX, q);
 }
 
 /**
@@ -230,7 +246,7 @@ export function outlineBandFor(facts: CaptureFacts, node: CaptureNode): OutlineB
   const maxX = (Math.max(...xs) + 1) * CELL;
   const minY = Math.min(...ys) * CELL;
   const maxY = (Math.max(...ys) + 1) * CELL;
-  const inset = chassisBandInsetsPx();
+  const inset = chassisBandInsetsPx(facts.camera.scale * facts.dpr);
   const dev = (wx: number, wy: number) => worldToDevice(facts, wx, wy);
   const sides: SideBand[] = [];
   for (const side of SIDES) {
@@ -327,11 +343,27 @@ export function captureMasks(facts: CaptureFacts): MaskRect[] {
   const out: MaskRect[] = [];
   for (const p of facts.panels) out.push(cssRectMask(facts, p, 'a chrome panel'));
   for (const w of facts.labelWords) out.push(cssRectMask(facts, w, 'label words'));
+  // A label's box is drawn on the chassis inset with a detail-weight border that never drops under
+  // one screen px (`labelStrokeWidth` in the machine layer), so its ink starts that far inside the
+  // label's cells. The mask covers the box as drawn, one device px wider, so a machine's sample line
+  // can still read the floor between its own outline and a label in the next cell.
+  const labelStroke = Math.max(LOCKED_SKIN.strokeDetail * U_TO_PX, 1 / facts.camera.scale);
+  const labelInset = CHASSIS_INSET_U * U_TO_PX - labelStroke / 2;
   for (const n of facts.nodes) {
     if (!n.isLabel || n.cells.length === 0) continue;
     const xs = n.cells.map(([x]) => x);
     const ys = n.cells.map(([, y]) => y);
-    out.push(worldBoxMask(facts, Math.min(...xs) * CELL, Math.min(...ys) * CELL, (Math.max(...xs) + 1) * CELL, (Math.max(...ys) + 1) * CELL, 'a label', 0));
+    out.push(
+      worldBoxMask(
+        facts,
+        Math.min(...xs) * CELL + labelInset,
+        Math.min(...ys) * CELL + labelInset,
+        (Math.max(...xs) + 1) * CELL - labelInset,
+        (Math.max(...ys) + 1) * CELL - labelInset,
+        'a label',
+        MASK_CLEARANCE_PX,
+      ),
+    );
   }
   // A cable is drawn `CABLE_WIDTH` world px wide, and never thinner than one screen px.
   const halfCable = Math.max(CABLE_WIDTH / 2, 0.5 / facts.camera.scale);
@@ -366,6 +398,8 @@ export type SideResult =
 export interface MachineOutline {
   nodeId: number;
   kind: number;
+  /** Device px per world px when the capture was taken: the camera scale times the pixel ratio. */
+  quantum: number;
   sides: Record<SideName, SideResult>;
 }
 
@@ -548,7 +582,7 @@ export function measureCapture(image: DecodedImage, facts: CaptureFacts): Machin
     .sort((a, b) => a.id - b.id)
     .map((n) => {
       const band = outlineBandFor(facts, n);
-      return { nodeId: n.id, kind: n.kind, sides: measureOutlineSides(image, band, masks, margin) };
+      return { nodeId: n.id, kind: n.kind, quantum: facts.camera.scale * facts.dpr, sides: measureOutlineSides(image, band, masks, margin) };
     });
 }
 
@@ -631,6 +665,18 @@ export function gradeOutlineSides(
     }
     if (measured.length < SIDES.length) continue;
     const list = (f: (s: (typeof measured)[number]) => number) => measured.map((s) => `${s.side} ${round3(f(s))}`).join(', ');
+    // The size table's width. Four equal sides at the wrong width would read as a thinner or
+    // heavier outline than every other machine at this zoom, so each side is also held to the
+    // table's W at the quantum the capture was taken at: its core exactly with antialiasing as
+    // shipped, its effective width within the same tolerance the spread rule uses with it on.
+    const wantW = chassisOutlineW(m.quantum);
+    for (const s of measured) {
+      if (!antialiased && s.core !== wantW) {
+        add(`${m.nodeId}:${s.side}`, false, `${who} ${s.side}: core ${s.core} off the table width ${wantW} at quantum ${round3(m.quantum)}`);
+      } else if (antialiased && Math.abs(s.effective - wantW) > AA_ON_TOLERANCE + 1e-9) {
+        add(`${m.nodeId}:${s.side}`, false, `${who} ${s.side}: effective width ${round3(s.effective)} off the table width ${wantW} at quantum ${round3(m.quantum)}`);
+      }
+    }
     if (!antialiased) {
       for (const { side, v } of oddSides(measured.map((s) => ({ side: s.side, v: s.core })))) {
         add(`${m.nodeId}:${side}`, false, `${who} ${side}: core ${v} against the other sides (${list((s) => s.core)})`);
@@ -1092,7 +1138,7 @@ export function measureFaultRing(
   const { k, centre: c, coreR, ringIn, ringOut, reach } = ringGeometry(facts, port);
   // The outline's band starts this far inside the anchor along the inward normal; a ray stays one
   // device px clear of it.
-  const bandClear = (NUB_PUSH - INSET + chassisBandInsetsPx().outer) * k - 1;
+  const bandClear = (NUB_PUSH - INSET + chassisBandInsetsPx(k).outer) * k - 1;
   const [nx, ny] = SIDE_NORMALS[port.side & 3];
   const skips = new Map<string, number>();
   const skip = (why: string) => skips.set(why, (skips.get(why) ?? 0) + 1);
@@ -1766,9 +1812,14 @@ function capScan(facts: CaptureFacts, m: BeltEndMark): { alongX: boolean; line: 
   // the ring's hole, so it runs through the centre.
   const offset = m.role === PORT_ROLE.FAULT ? 0 : Math.ceil(facts.dpr);
   const [nx, ny] = SIDE_NORMALS[m.side & 3];
+  // The pixel line `offset` device px out from the centre, rounded away from the cell edge on both
+  // sides. `floor` alone rounds toward the edge on a north or west port when the point lands on a
+  // whole pixel, which it does once the camera translate is snapped, and puts the scan on the grid
+  // line drawn along that edge.
+  const out = (c: number, n: number) => (n > 0 ? Math.floor(c + offset) : n < 0 ? Math.ceil(c - offset) - 1 : Math.floor(c));
   // A port on the north or south side: the scan runs along x, moved along y.
-  if (nx === 0) return { alongX: true, line: Math.floor(d.y + ny * offset), centre: Math.floor(d.x), offset };
-  return { alongX: false, line: Math.floor(d.x + nx * offset), centre: Math.floor(d.y), offset };
+  if (nx === 0) return { alongX: true, line: out(d.y, ny), centre: Math.floor(d.x), offset };
+  return { alongX: false, line: out(d.x, nx), centre: Math.floor(d.y), offset };
 }
 
 /** The device-px box one end mark's scan reads. */

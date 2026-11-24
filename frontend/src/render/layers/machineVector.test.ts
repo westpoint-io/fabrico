@@ -49,7 +49,7 @@ import {
   drawChassis,
   uToPx,
 } from './machineChassis.ts';
-import { alertRingAlpha, notchOffset, resolveNotch } from './machineState.ts';
+import { alertRingAlpha, notchDevicePlace, notchOffset, resolveNotch } from './machineState.ts';
 import { LOD_KIND_CODES, LOD_TINTS, makeEndpointPresenceBlock, makeLodBlocks } from './lodTints.ts';
 import { FRAMES } from '../faultBlink.ts';
 import { createSceneState } from '../sceneState.ts';
@@ -691,7 +691,7 @@ describe('every non-idle state carries a NON-COLOUR cue on the board', () => {
     }
   });
 
-  it('the notch MOVES with the frame, and lands exactly where the resolver says', () => {
+  it('the notch MOVES with the frame, and lands exactly where the resolver says on the drawn band', () => {
     const node = makeNode({ state: state_tag.WORKING });
     const scene = sceneOf(node);
     const { layer } = drawScene(scene, 1, 0);
@@ -699,14 +699,50 @@ describe('every non-idle state carries a NON-COLOUR cue on the board', () => {
     for (let f = 0; f < FRAMES; f++) {
       layer.draw(scene, f);
       const { notch } = vectorPartsOf(rootAt(layer));
-      const want = resolveNotch(notchOffset(f, node.w, node.h), node.w, node.h);
+      const place = resolveNotch(notchOffset(f, node.w, node.h), node.w, node.h);
+      const want = notchDevicePlace(place, node.w, node.h, 1);
       expect(notch!.position.x).toBeCloseTo(want.x, 6);
       expect(notch!.position.y).toBeCloseTo(want.y, 6);
-      expect(notch!.rotation).toBe(want.rotation);
+      expect(notch!.rotation).toBe(place.rotation);
       seen.add(`${notch!.position.x},${notch!.position.y}`);
     }
     // ...and it genuinely travelled rather than being re-asserted in one spot.
     expect(seen.size).toBeGreaterThan(FRAMES / 2);
+  });
+
+  it('the notch covers exactly the drawn chassis band, on every edge, at whole and fractional quanta', () => {
+    // The notch cuts the chassis, so across the edge it must span the same device pixels the
+    // chassis rect on that side does, or a sliver of outline shows through the cut.
+    const node = makeNode({ state: state_tag.WORKING, w: 2, h: 3 });
+    const scene = sceneOf(node);
+    for (const q of [1, 1.3027, 1.181793212890625 * 1.3027, 2.8853387774251424]) {
+      const layer = createMachineLayer(LOCKED_SKIN, () => q, countingBaker().make, () => q);
+      const edges = new Set<string>();
+      for (let f = 0; f < FRAMES; f++) {
+        layer.draw(scene, f);
+        const { notch, chassis } = vectorPartsOf(rootAt(layer));
+        // The notch's box in body coordinates, in device px: its local box turned by its quarter
+        // turn, (x, y) -> (-y, x), then moved to its position.
+        const lb = notch!.getLocalBounds();
+        const p = notch!.position;
+        const turned = notch!.rotation !== 0;
+        const n = turned
+          ? { x0: (p.x - lb.y - lb.height) * q, x1: (p.x - lb.y) * q, y0: (p.y + lb.x) * q, y1: (p.y + lb.x + lb.width) * q }
+          : { x0: (p.x + lb.x) * q, x1: (p.x + lb.x + lb.width) * q, y0: (p.y + lb.y) * q, y1: (p.y + lb.y + lb.height) * q };
+        const rects = chassisRectsOf(chassis!).map(([x, y, w, h]) => ({ x0: x * q, y0: y * q, x1: (x + w) * q, y1: (y + h) * q }));
+        const [top, right, bottom, left] = rects;
+        const place = resolveNotch(notchOffset(f, node.w, node.h), node.w, node.h);
+        edges.add(place.edge);
+        const side = { top, right, bottom, left }[place.edge];
+        const close = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+        if (place.edge === 'top' || place.edge === 'bottom') {
+          expect(close(n.y0, side.y0) && close(n.y1, side.y1), `q ${q} frame ${f} ${place.edge}: notch rows ${n.y0}..${n.y1}, chassis ${side.y0}..${side.y1}`).toBe(true);
+        } else {
+          expect(close(n.x0, side.x0) && close(n.x1, side.x1), `q ${q} frame ${f} ${place.edge}: notch cols ${n.x0}..${n.x1}, chassis ${side.x0}..${side.x1}`).toBe(true);
+        }
+      }
+      expect(edges.size, 'the notch visited every edge').toBe(4);
+    }
   });
 
   it('MOTION-05: a whole animation loop re-plots NOTHING and swaps no context', () => {

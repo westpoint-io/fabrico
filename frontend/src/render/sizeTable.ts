@@ -68,12 +68,13 @@ export const CHASSIS_STROKE_U = LOCKED_SKIN.strokeStructural;
  * Where the drawn chassis outline sits, in device px measured inward from the cell edge, at
  * quantum `q`: the outer edge at `round(INSET * q)` and the inner edge one outline width in.
  * The drawer and the capture measurer both read this, so the measurer samples the band the
- * renderer drew.
+ * renderer drew. `strokeU` is the outline's weight in `u`; the drawers pass their skin's
+ * structural weight, which for the one shipped skin is `CHASSIS_STROKE_U`.
  */
-export function chassisBand(q: number): { outer: number; inner: number } {
+export function chassisBand(q: number, strokeU: number = CHASSIS_STROKE_U): { outer: number; inner: number } {
   const qq = quantumOf(q);
   const outer = Math.round(INSET * qq);
-  return { outer, inner: outer + W(CHASSIS_STROKE_U * U_TO_PX, qq) };
+  return { outer, inner: outer + W(strokeU * U_TO_PX, qq) };
 }
 
 /** One axis-aligned rectangle in world px. */

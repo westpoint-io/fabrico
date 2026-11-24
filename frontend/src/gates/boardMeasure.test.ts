@@ -102,8 +102,8 @@ function fillRect(img: DecodedImage, x0: number, y0: number, x1: number, y1: num
 
 /**
  * A 2x2 machine on cells (1,1) to (2,2), camera at scale 1 with no pan, ratio 1. Its footprint is
- * world px 32 to 96 on both axes; the chassis band sits 2.5 to 5.5 px inside each edge, so its
- * pixels are 35, 36, 37 on the left and top and 90, 91, 92 on the right and bottom.
+ * world px 32 to 96 on both axes; the chassis band sits 2 to 5 px inside each edge, so its
+ * pixels are 34, 35, 36 on the left and top and 91, 92, 93 on the right and bottom.
  */
 const NODE: CaptureNode = {
   id: 1,
@@ -145,7 +145,7 @@ function facts(over: Partial<CaptureFacts> = {}): CaptureFacts {
  * side drawn as `profile` (pixel values from the outer edge inward). `override` swaps one side's
  * profile.
  */
-function outline(img: DecodedImage, profile: number[], override: Partial<Record<SideName, number[]>> = {}, o = 35, f = 92): void {
+function outline(img: DecodedImage, profile: number[], override: Partial<Record<SideName, number[]>> = {}, o = 34, f = 93): void {
   const sideProfile = (s: SideName) => override[s] ?? profile;
   for (let along = o; along <= f; along++) {
     sideProfile('left').forEach((c, k) => paint(img, o + k, along, c));
@@ -239,6 +239,23 @@ describe('outline sides, antialiasing as shipped', () => {
     expect(g.offenders[0].text).toContain('right 2');
   });
 
+  it('passes four equal 3 px sides at quantum 1 and fails them at quantum 1.3027, where the table width is 4, naming every side', () => {
+    const img = blank();
+    outline(img, SOLID3);
+    const [m] = measure(img);
+    expect(m.quantum).toBe(1);
+    expect(gradeOutlineSides([m], SHIPPED_AT_1, false).offenders).toEqual([]);
+    const atBoot = gradeOutlineSides([{ ...m, quantum: 1.3027 }], SHIPPED_AT_1, false);
+    expect(atBoot.offenders.map((o) => o.key)).toEqual(['1:top', '1:right', '1:bottom', '1:left']);
+    expect(atBoot.offenders.every((o) => !o.unmeasured && o.text.includes('core 3 off the table width 4'))).toBe(true);
+  });
+
+  it('passes four equal 4 px sides with no fringe at quantum 1.3027', () => {
+    const side = { measured: true as const, core: 4, fringe: 0, effective: 4, lines: 5, skipped: 0 };
+    const m: MachineOutline = { nodeId: 1, kind: 2, quantum: 1.3027, sides: { top: side, right: side, bottom: side, left: side } };
+    expect(gradeOutlineSides([m], SHIPPED_AT_1, false).offenders).toEqual([]);
+  });
+
   it('finds the ink per line, so a working, faulted or backed-up machine measures the same as an idle one', () => {
     for (const state of [state_tag.IDLE, state_tag.WORKING, state_tag.FAULTED, state_tag.BACKED_UP]) {
       const ink = chassisInk(state, LOCKED_SKIN);
@@ -273,7 +290,7 @@ describe('outline sides, antialiasing on', () => {
   /** One machine whose sides measured these effective widths, with no fringe. */
   function withEffective(widths: Record<SideName, number>): MachineOutline {
     const side = (effective: number) => ({ measured: true as const, core: 3, fringe: 0, effective, lines: 5, skipped: 0 });
-    return { nodeId: 1, kind: 2, sides: { top: side(widths.top), right: side(widths.right), bottom: side(widths.bottom), left: side(widths.left) } };
+    return { nodeId: 1, kind: 2, quantum: 1, sides: { top: side(widths.top), right: side(widths.right), bottom: side(widths.bottom), left: side(widths.left) } };
   }
 
   it(`passes effective widths spread by exactly ${AA_ON_TOLERANCE} px and fails a spread of 0.26 px`, () => {
@@ -298,8 +315,8 @@ describe('what the measurer refuses to read', () => {
     // A disc of the outline's own ink, touching the right side's outer edge on that one row only.
     const img = blank();
     outline(img, SOLID3);
-    paint(img, 93, row, IDLE_INK);
-    fillRect(img, 94, row, 99, row, IDLE_INK);
+    paint(img, 94, row, IDLE_INK);
+    fillRect(img, 95, row, 100, row, IDLE_INK);
     const right = measure(img)[0].sides.right;
     expect(right).toMatchObject({ measured: true, core: 3, skipped: 1, lines: band.lines.length - 1 });
   });
@@ -376,7 +393,9 @@ describe('masks built from the capture facts', () => {
     const dot = captureMasks(f).find((m) => m.what === 'an item dot');
     expect(dot !== undefined && dot.x0 < 10 && dot.x1 > 10 && dot.y0 < 10 && dot.y1 > 10).toBe(true);
     const lab = captureMasks(f).find((m) => m.what === 'a label');
-    expect(lab).toMatchObject({ x0: 3 * CELL, y0: 0, x1: 4 * CELL, y1: CELL });
+    // The label box as drawn: its 2 px border sits on the 4 px inset, so its ink starts 3 px inside
+    // the cell, and the mask reaches one device px past that.
+    expect(lab).toMatchObject({ x0: 3 * CELL + 2, y0: 2, x1: 4 * CELL - 2, y1: CELL - 2 });
     // An alert ring over the bottom side masks it, so the side reads not measured.
     const img = blank();
     outline(img, SOLID3);
@@ -392,7 +411,7 @@ describe('tiles: each machine is graded in the first tile that holds its whole o
 
   it('calls an outline clear only when its band and sample margin lie on the canvas and off every panel', () => {
     expect(outlineClearOfChrome(facts(), NODE, wholeImage)).toBe(true);
-    // A toolbar over the top 34 px reaches the band's outer edge at 34.5 less the 2 px margin.
+    // A toolbar over the top 34 px reaches the band's outer edge at 34 less the 2 px margin.
     expect(outlineClearOfChrome(facts({ panels: [{ left: 0, top: 0, width: SIZE, height: 34 }] }), NODE, wholeImage)).toBe(false);
     // Its clean twin: a toolbar that stops well short of the band.
     expect(outlineClearOfChrome(facts({ panels: [{ left: 0, top: 0, width: SIZE, height: 20 }] }), NODE, wholeImage)).toBe(true);
@@ -453,7 +472,10 @@ describe('outline offenders: the side that differs, keyed by machine and side', 
   function withCores(nodeId: number, cores: Record<SideName, number | null>): MachineOutline {
     const side = (core: number | null) =>
       core === null ? { measured: false as const, reason: 'all 5 sample lines skipped: 5 x the line crosses a label' } : { measured: true as const, core, fringe: 0, effective: core, lines: 5, skipped: 0 };
-    return { nodeId, kind: 7, sides: { top: side(cores.top), right: side(cores.right), bottom: side(cores.bottom), left: side(cores.left) } };
+    // Taken at the quantum where the size table's outline width equals the widest core, so these
+    // cases grade only which side differs from the others.
+    const widest = Math.max(...Object.values(cores).filter((c): c is number => c !== null));
+    return { nodeId, kind: 7, quantum: widest / 3, sides: { top: side(cores.top), right: side(cores.right), bottom: side(cores.bottom), left: side(cores.left) } };
   }
 
   it('names the side that differs from the other three, not the machine', () => {
@@ -488,6 +510,8 @@ describe('runGradeCell', () => {
   const machine = (nodeId: number, top: number | null, right: number | null, bottom: number | null, left: number | null): MachineOutline => ({
     nodeId,
     kind: 7,
+    // The boot quantum at ratio 1, where the size table's outline width is 4.
+    quantum: 1.3027,
     sides: { top: side(top), right: side(right), bottom: side(bottom), left: side(left) },
   });
   const EVEN3 = machine(3, 4, 4, 4, 4);
@@ -1022,6 +1046,24 @@ describe('cap in cell: a belt end cap no wider than one cell', () => {
     expect(gradeCapInCell(rows, AT_QUARTER).offenders).toEqual([expect.objectContaining({ key: '7:collar-1', unmeasured: false })]);
   });
 
+  it('scans a north port cap off the grid line that covers the two rows either side of a whole-pixel cell edge', () => {
+    // The same machine with an In on its north side and the belt running north. An In cap is
+    // `ramp[3]`, close enough to the major grid line's `ramp[2]` that the grid reads as cap ink. The
+    // cell edge sits on device row 16, and a major grid line drawn there covers rows 15 and 16.
+    const node: CaptureNode = { ...CAP_NODE, ports: [{ index: 0, cell_x: 2, cell_y: 2, side: 0, role: 0 }] };
+    const belt: CaptureBelt = { id: 7, tiles: [straight(2, 0, 1), straight(2, 1, 1)], docks: [{ end: 'Head', node: 1, port: 0 }], collars: [] };
+    const img = blank();
+    for (let y = 0; y < 48; y++) {
+      for (let x = 0; x < 48; x++) if (Math.hypot(x + 0.5 - 20, y + 0.5 - 16) <= 4) paint(img, x, y, LOCKED_SKIN.palette.ramp[3]);
+    }
+    for (let x = 0; x < SIZE; x++) {
+      for (const y of [15, 16]) if (Math.hypot(x + 0.5 - 20, y + 0.5 - 16) > 4) paint(img, x, y, LOCKED_SKIN.palette.ramp[2]);
+    }
+    const rows = measureCapWidth(img, capFacts({ nodes: [node], belts: [belt] }), belt);
+    expect(rows[0].cap).toMatchObject({ measured: true, widthPx: 8 });
+    expect(gradeCapInCell(rows, AT_QUARTER).offenders).toEqual([]);
+  });
+
   it('reads a cap under an item dot as not measured, and the grade counts it as unmeasured', () => {
     const img = blank();
     capDisc(img, 12);
@@ -1183,7 +1225,7 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
   /** One machine whose four sides each read this core, fringe and effective width. */
   const machineReading = (core: number, fringe: number, effective: number[]): MachineOutline => {
     const side = (e: number) => ({ measured: true as const, core, fringe, effective: e, lines: 5, skipped: 0 });
-    return { nodeId: 1, kind: 2, sides: { top: side(effective[0]), right: side(effective[1]), bottom: side(effective[2]), left: side(effective[3]) } };
+    return { nodeId: 1, kind: 2, quantum: 1, sides: { top: side(effective[0]), right: side(effective[1]), bottom: side(effective[2]), left: side(effective[3]) } };
   };
   /** A tile record holding only that machine, as a context with this `antialias` reported it. */
   const tileOf = (m: MachineOutline, antialias: boolean | null): TileRecord => ({

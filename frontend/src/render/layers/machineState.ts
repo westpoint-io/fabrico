@@ -93,6 +93,7 @@ import {
 import { FRAMES, faultBlinkAlpha, phaseOffset } from '../faultBlink';
 import { CHASSIS_INSET_U, U_PER_CELL, uToPx } from './machineChassis';
 import type { Skin } from '../synth/skin';
+import { W, chassisBand, quantumOf, snapToDevicePixel } from '../sizeTable';
 
 /**
  * The notch's length ALONG the perimeter, in `u` (58-UI-SPEC: a 6u x 3u mark).
@@ -394,23 +395,75 @@ export function resolveNotch(offset: number, w: number, h: number): NotchPlaceme
 }
 
 /**
- * Plot the WORKING liveness notch into `g`, ONCE, centred on its OWN origin.
+ * Plot the WORKING liveness notch into `g`, centred on its OWN origin, at device quantum `q`.
  *
  * Centred on the origin is the load-bearing part: it makes a placement a pure
  * transform (`position` + `rotation`) rather than a re-plot, which is how MOTION-05
- * holds on a per-frame path. The caller sets the transform from {@link resolveNotch};
- * this geometry never changes and is never redrawn.
+ * holds on a per-frame path. The caller sets the transform from {@link notchDevicePlace};
+ * this geometry changes only when the quantum does.
+ *
+ * ACROSS, THE NOTCH IS EXACTLY THE DRAWN CHASSIS BAND. The chassis is drawn as four rects
+ * whose edges sit on whole device pixels (`chassisBand` in the size table), so the notch
+ * spans the same device width, centred: a notch a pixel narrower would leave a sliver of
+ * outline showing through the cut. It is centred across because the same plot serves both
+ * the top/right edges and the bottom/left ones, where the rotation flips which way is
+ * inward. Along the edge it is `NOTCH_LEN_U` rounded to whole device pixels, split
+ * `floor(L / 2)` behind the origin and the rest ahead, so with the origin on a whole device
+ * pixel both ends are too. At quantum 1 this is the 6 x 3 px mark it always was.
  *
  * `ramp[0]` - the darkest step of the ramp, the substrate colour - so the notch reads
  * as the outline being CUT rather than as a second accent painted over it. That is the
  * whole greyscale argument: a substrate-versus-ink step survives the colour channel
  * being deleted; an accent-versus-accent step does not.
+ *
+ * `skin.strokeStructural` is still what sets the across size: the chassis band's width is
+ * the size table's `W` for the locked structural stroke.
  */
-export function drawNotch(g: Graphics, skin: Skin): void {
+export function drawNotch(g: Graphics, skin: Skin, q = 1): void {
   g.clear();
-  const len = uToPx(NOTCH_LEN_U);
-  const across = uToPx(skin.strokeStructural);
-  g.rect(-len / 2, -across / 2, len, across).fill({ color: skin.palette.ramp[0] });
+  const qq = quantumOf(q);
+  const band = chassisBand(qq, skin.strokeStructural);
+  const across = band.inner - band.outer;
+  const len = W(uToPx(NOTCH_LEN_U), qq);
+  g.rect(-Math.floor(len / 2) / qq, -across / 2 / qq, len / qq, across / qq).fill({
+    color: skin.palette.ramp[0],
+  });
+}
+
+/**
+ * Where to put the notch's origin for a {@link resolveNotch} placement, in the body's
+ * unrotated box coordinates, at device quantum `q`.
+ *
+ * Across the edge the origin sits at the middle of the drawn chassis band on that side,
+ * computed the way `deviceOutline` places the band (outer edge `round(INSET * q)` in from
+ * the box edge, the far sides from the box size rounded to whole device pixels), so the
+ * centred notch covers the band exactly. Along the edge the resolver's position is snapped to
+ * a whole device pixel. At quantum 1 the origin is half a pixel outward of the old 4u
+ * centreline, because the band moved from 2.5..5.5 to 2..5.
+ */
+export function notchDevicePlace(
+  place: NotchPlacement,
+  w: number,
+  h: number,
+  q: number,
+  strokeU?: number,
+): { x: number; y: number } {
+  const qq = quantumOf(q);
+  const band = chassisBand(qq, strokeU);
+  const mid = (band.inner - band.outer) / 2;
+  const { ew, eh } = effectiveBox(w, h, 0);
+  const x1 = Math.round(ew * CELL * qq) - band.outer;
+  const y1 = Math.round(eh * CELL * qq) - band.outer;
+  switch (place.edge) {
+    case 'top':
+      return { x: snapToDevicePixel(place.x, qq), y: (band.outer + mid) / qq };
+    case 'bottom':
+      return { x: snapToDevicePixel(place.x, qq), y: (y1 - mid) / qq };
+    case 'left':
+      return { x: (band.outer + mid) / qq, y: snapToDevicePixel(place.y, qq) };
+    case 'right':
+      return { x: (x1 - mid) / qq, y: snapToDevicePixel(place.y, qq) };
+  }
 }
 
 /**
