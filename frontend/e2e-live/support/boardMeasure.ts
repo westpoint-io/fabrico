@@ -811,6 +811,7 @@ export interface TileMeasurements {
   'belt-dash': BeltDashRow[];
   'rail-vs-outline': RailRow[];
   'cap-in-cell': CapRow[];
+  'belt-band': BeltBandRow[];
 }
 
 /**
@@ -1642,6 +1643,204 @@ export function gradeBeltDash(rows: readonly BeltDashRow[], cell: CaptureCell, a
 }
 
 // ---------------------------------------------------------------------------
+// The belt band (belt-band, STRK-04)
+// ---------------------------------------------------------------------------
+//
+// A belt's lane, between its rails, is filled one ramp step off the board, so a run still reads as a
+// belt when zoomed out. For each straight tile the measurer reads two strips across flow, from the
+// inner edge of each rail (device rows `-d + t` and the mirror, `d` and `t` from `railBandAt`) to one
+// device pixel short of the tread's edge (`ceil(Wd / 2)`, with `Wd` the size table's tread width), at
+// every device pixel along the tile's half cell either side of its snapped centre. That is where the
+// tile's band is drawn, so the pixels at a seam between two tiles are read by both. Below the tread
+// detail cut the tick stands only on the tile centre, so there the centre rows outside the tick are
+// read too.
+//
+// Each pixel passes when every channel is within `BAND_TOLERANCE` of the band colour (`ramp[1]`).
+// Along the tile, a column whose read pixels all show the board colour (`ramp[0]`, within the same
+// tolerance) is a seam: the band leaves a gap there that a person sees as the run breaking. Pixels
+// under a mask (plugs, collars, item dots, cables, labels, chrome) are skipped, and a tile left with
+// no pixel to read is not measured. A tile whose whole strip lies under its own belt's end plug is
+// drawn hidden and isn't a subject, as for the dash.
+
+/** The band fill colour: the locked ramp's second step, one off the board. */
+export const BAND_COLOUR = LOCKED_SKIN.palette.ramp[1];
+/** The board colour: the locked ramp's first step. */
+export const BOARD_COLOUR = LOCKED_SKIN.palette.ramp[0];
+/** How far each channel may sit from the band (or board) colour and still read as it. */
+export const BAND_TOLERANCE = 8;
+
+export type BandResult =
+  | { measured: true; readPx: number; offPx: number; seamCols: number; offColours: string }
+  | { measured: false; reason: string };
+
+/** One straight belt tile's lane, as measured. */
+export interface BeltBandRow {
+  beltId: number;
+  tile: number;
+  cell: string;
+  band: BandResult;
+}
+
+function rgbOf(c: number): Rgb {
+  return [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
+}
+
+function near(p: Rgb, c: Rgb, tol: number): boolean {
+  return Math.abs(p[0] - c[0]) <= tol && Math.abs(p[1] - c[1]) <= tol && Math.abs(p[2] - c[2]) <= tol;
+}
+
+function hexOf(p: Rgb): string {
+  return `0x${((p[0] << 16) | (p[1] << 8) | p[2]).toString(16).padStart(6, '0')}`;
+}
+
+/**
+ * Where one straight tile's lane is read, in device px: every column along the tile's band and,
+ * for each, the rows across it. `along` and `across` are pixel indices on the image's axes once
+ * mapped by `horizontal`.
+ */
+function bandStrip(facts: CaptureFacts, belt: CaptureBelt, n: number): { horizontal: boolean; columns: { along: number; rows: number[] }[] } {
+  const tile = belt.tiles[n];
+  if (!('Straight' in tile.kind)) throw new Error(`bandStrip: belt ${belt.id} tile ${n} is a corner`);
+  const q = deviceScale(facts);
+  const c = worldToDevice(facts, snapToDevicePixel(tile.cell_x * CELL + CELL / 2, q), snapToDevicePixel(tile.cell_y * CELL + CELL / 2, q));
+  const horizontal = tile.kind.Straight.axis === 0;
+  const cAlong = Math.round(horizontal ? c.x : c.y);
+  const cAcross = Math.round(horizontal ? c.y : c.x);
+  const { d, t } = railBandAt(q);
+  const reach = Math.ceil((CELL / 2) * q);
+  const tread = Math.ceil(W(BELT_GEOM.band, q) / 2);
+  const strips: number[] = [];
+  for (let p = cAcross - d + t; p <= cAcross - tread - 1; p++) strips.push(p);
+  for (let p = cAcross + tread; p <= cAcross + d - t - 1; p++) strips.push(p);
+  const centre: number[] = [];
+  let tickLo = Infinity;
+  let tickHi = -Infinity;
+  if (!treadDrawnAsDash(facts.camera.scale)) {
+    for (let p = cAcross - tread; p <= cAcross + tread - 1; p++) centre.push(p);
+    // One device px of margin past each end of the tick, for an antialiased end.
+    const tickXs = straightTickCommands()[0].points.filter((_, i) => i % 2 === 0);
+    tickLo = Math.floor(cAlong + Math.min(...tickXs) * q) - 1;
+    tickHi = Math.ceil(cAlong + Math.max(...tickXs) * q);
+  }
+  const columns: { along: number; rows: number[] }[] = [];
+  for (let a = cAlong - reach; a <= cAlong + reach - 1; a++) {
+    columns.push({ along: a, rows: a < tickLo || a > tickHi ? [...strips, ...centre].sort((x, y) => x - y) : strips });
+  }
+  return { horizontal, columns };
+}
+
+/** True when every lane pixel of the tile lies under its own belt's end plug: drawn hidden, so not a subject. */
+export function bandHiddenByOwnPlug(facts: CaptureFacts, belt: CaptureBelt, n: number): boolean {
+  const own = plugMasks(facts, belt.id);
+  if (own.length === 0) return false;
+  const { horizontal, columns } = bandStrip(facts, belt, n);
+  let any = false;
+  for (const col of columns) {
+    for (const r of col.rows) {
+      any = true;
+      const [x, y] = horizontal ? [col.along, r] : [r, col.along];
+      if (maskHit(own, x, y, x, y) === undefined) return false;
+    }
+  }
+  return any;
+}
+
+/** Measure the lane of each straight tile of one belt (`keep` picks which), one row per tile. */
+export function measureBeltBand(
+  image: DecodedImage,
+  facts: CaptureFacts,
+  belt: CaptureBelt,
+  masks: readonly MaskRect[] = beltMasks(facts),
+  keep: (n: number) => boolean = () => true,
+): BeltBandRow[] {
+  const band = rgbOf(BAND_COLOUR);
+  const board = rgbOf(BOARD_COLOUR);
+  const rows: BeltBandRow[] = [];
+  belt.tiles.forEach((tile, n) => {
+    if (!('Straight' in tile.kind) || !keep(n)) return;
+    const base = { beltId: belt.id, tile: n, cell: `${tile.cell_x},${tile.cell_y}` };
+    const { horizontal, columns } = bandStrip(facts, belt, n);
+    const all = columns.flatMap((c) => c.rows);
+    if (all.length === 0) {
+      rows.push({ ...base, band: { measured: false, reason: 'the lane has no device pixel between a rail and the tread at this zoom' } });
+      return;
+    }
+    // Only the masks that reach this tile, so each pixel checks a handful.
+    const a0 = columns[0].along;
+    const a1 = columns[columns.length - 1].along;
+    const r0 = Math.min(...all);
+    const r1 = Math.max(...all);
+    const box = horizontal ? { x0: a0, y0: r0, x1: a1, y1: r1 } : { x0: r0, y0: a0, x1: r1, y1: a1 };
+    const local = masks.filter((m) => box.x1 + 1 > m.x0 && box.x0 < m.x1 && box.y1 + 1 > m.y0 && box.y0 < m.y1);
+    const skips = new Map<string, number>();
+    const off = new Map<string, number>();
+    let read = 0;
+    let offPx = 0;
+    let seamCols = 0;
+    for (const col of columns) {
+      let colRead = 0;
+      let colBoard = 0;
+      for (const r of col.rows) {
+        const [x, y] = horizontal ? [col.along, r] : [r, col.along];
+        if (x < 0 || y < 0 || x >= image.width || y >= image.height) {
+          skips.set('off the capture', (skips.get('off the capture') ?? 0) + 1);
+          continue;
+        }
+        const hit = maskHit(local, x, y, x, y);
+        if (hit !== undefined) {
+          skips.set(`under ${hit.what}`, (skips.get(`under ${hit.what}`) ?? 0) + 1);
+          continue;
+        }
+        const p = pixelAt(image, x, y);
+        read++;
+        colRead++;
+        if (near(p, board, BAND_TOLERANCE)) colBoard++;
+        if (!near(p, band, BAND_TOLERANCE)) {
+          offPx++;
+          const h = hexOf(p);
+          off.set(h, (off.get(h) ?? 0) + 1);
+        }
+      }
+      if (colRead > 0 && colBoard === colRead) seamCols++;
+    }
+    if (read === 0) {
+      rows.push({ ...base, band: { measured: false, reason: `no lane pixel could be read: ${skipText(skips)}` } });
+      return;
+    }
+    const offColours = [...off.entries()]
+      .sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1))
+      .slice(0, 3)
+      .map(([h, c]) => `${h} x ${c}`)
+      .join(', ');
+    rows.push({ ...base, band: { measured: true, readPx: read, offPx, seamCols, offColours } });
+  });
+  return rows;
+}
+
+/**
+ * Grade the belt-band property: a tile fails on any lane pixel off the band colour or any
+ * board-coloured column, and a tile that wasn't measured is an offender.
+ */
+export function gradeBeltBand(rows: readonly BeltBandRow[], cell: CaptureCell): Grade {
+  const off = offenderList();
+  for (const row of rows) {
+    const key = `${row.beltId}:band-${row.tile}`;
+    const who = `belt ${row.beltId} tile ${row.tile} (cell ${row.cell})`;
+    const b = row.band;
+    if (!b.measured) {
+      off.add(key, true, `${who}: not measured (${b.reason})`);
+      continue;
+    }
+    if (b.offPx > 0 || b.seamCols > 0) {
+      const seams = b.seamCols === 0 ? '' : `; ${b.seamCols} board-coloured column${b.seamCols === 1 ? '' : 's'} along the run`;
+      off.add(key, false, `${who}: ${b.offPx} of ${b.readPx} lane px off the band colour ${hexOf(rgbOf(BAND_COLOUR))}, most often ${b.offColours}${seams}`);
+    }
+  }
+  const offenders = off.list();
+  return gradeOf(`belt band at ${cellLabel(cell)}: ${rows.length} straight tiles, ${offenders.length} offenders`, offenders);
+}
+
+// ---------------------------------------------------------------------------
 // Rail width against outline width (rail-vs-outline, STRK-03)
 // ---------------------------------------------------------------------------
 
@@ -1932,6 +2131,7 @@ export function subjectsOf(facts: CaptureFacts): Record<PropertyId, string[]> {
     'belt-dash': belts.flatMap((b) => straightTiles(b).filter((n) => !dashHiddenByOwnPlug(facts, b, n)).map((n) => `${b.id}:tile-${n}`)),
     'rail-vs-outline': belts.filter((b) => straightTiles(b).length > 0).map((b) => `${b.id}:rail`),
     'cap-in-cell': belts.flatMap((b) => beltEndMarks(facts, b).map((m) => `${b.id}:collar-${m.n}`)),
+    'belt-band': belts.flatMap((b) => straightTiles(b).filter((n) => !bandHiddenByOwnPlug(facts, b, n)).map((n) => `${b.id}:band-${n}`)),
   };
 }
 
@@ -1972,6 +2172,9 @@ export function measureTileProperties(image: DecodedImage, facts: CaptureFacts):
   const tileClear = (b: CaptureBelt, n: number) => clear(cellBox(facts, b.tiles[n].cell_x, b.tiles[n].cell_y));
   const dashes = belts.flatMap((b) => measureBeltDash(image, facts, b, withPlugs, (n) => dashSubjects.has(`${b.id}:tile-${n}`) && tileClear(b, n)));
 
+  const bandSubjects = want('belt-band');
+  const bands = belts.flatMap((b) => measureBeltBand(image, facts, b, withPlugs, (n) => bandSubjects.has(`${b.id}:band-${n}`) && tileClear(b, n)));
+
   const outlineWidth = outlineWidthOf(outlines);
   const rails = belts
     .filter((b) => b.tiles.some((t, n) => 'Straight' in t.kind && tileClear(b, n)))
@@ -1989,7 +2192,7 @@ export function measureTileProperties(image: DecodedImage, facts: CaptureFacts):
     scene: sceneMachines(facts),
     gl: facts.gl,
     subjects,
-    measurements: { 'outline-sides': outlines, 'glyph-strokes': glyphs, 'fault-ring': rings, 'belt-dash': dashes, 'rail-vs-outline': rails, 'cap-in-cell': caps },
+    measurements: { 'outline-sides': outlines, 'glyph-strokes': glyphs, 'fault-ring': rings, 'belt-dash': dashes, 'rail-vs-outline': rails, 'cap-in-cell': caps, 'belt-band': bands },
   };
 }
 
@@ -2001,10 +2204,11 @@ const NO_SUBJECT: Record<PropertyId, string> = {
   'belt-dash': 'no straight belt tile',
   'rail-vs-outline': 'no belt rail',
   'cap-in-cell': 'no belt end cap or collar',
+  'belt-band': 'no straight belt tile',
 };
 
 /** The subject a measured row belongs to. */
-function rowSubject(property: Exclude<PropertyId, 'outline-sides'>, row: GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow): string {
+function rowSubject(property: Exclude<PropertyId, 'outline-sides'>, row: GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow): string {
   switch (property) {
     case 'glyph-strokes':
       return String((row as GlyphLegRow).nodeId);
@@ -2016,6 +2220,8 @@ function rowSubject(property: Exclude<PropertyId, 'outline-sides'>, row: GlyphLe
       return `${(row as RailRow).beltId}:rail`;
     case 'cap-in-cell':
       return `${(row as CapRow).beltId}:collar-${(row as CapRow).n}`;
+    case 'belt-band':
+      return `${(row as BeltBandRow).beltId}:band-${(row as BeltBandRow).tile}`;
   }
 }
 
@@ -2065,12 +2271,12 @@ export function gradeCell(property: PropertyId, cell: CaptureCell, tiles: readon
     const { outlines, neverClear } = outlinesForCell(tiles.map((t) => ({ scene: t.scene, outlines: t.measurements['outline-sides'] })));
     return gradeOutlineSides(outlines, cell, live, neverClear);
   }
-  const picked: (GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow)[] = [];
+  const picked: (GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow)[] = [];
   const neverClear: Offender[] = [];
   for (const subject of subjects) {
-    let rows: (GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow)[] = [];
+    let rows: (GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow)[] = [];
     for (const t of tiles) {
-      const here = (t.measurements[property] as (GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow)[]).filter((r) => rowSubject(property, r) === subject);
+      const here = (t.measurements[property] as (GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow)[]).filter((r) => rowSubject(property, r) === subject);
       if (here.length === 0) continue;
       // A rail is compared with the outline of its own capture: prefer a tile that measured both.
       if (property === 'rail-vs-outline' && rows.length === 0) rows = here;
@@ -2091,7 +2297,9 @@ export function gradeCell(property: PropertyId, cell: CaptureCell, tiles: readon
           ? gradeBeltDash(picked as BeltDashRow[], cell, live)
           : property === 'rail-vs-outline'
             ? gradeRailVsOutline(picked as RailRow[], cell)
-            : gradeCapInCell(picked as CapRow[], cell);
+            : property === 'cap-in-cell'
+              ? gradeCapInCell(picked as CapRow[], cell)
+              : gradeBeltBand(picked as BeltBandRow[], cell);
   if (neverClear.length === 0) return graded;
   return { offenders: [...graded.offenders, ...neverClear], explain: `${graded.explain}\n  ${neverClear.map((o) => o.text).join('\n  ')}` };
 }

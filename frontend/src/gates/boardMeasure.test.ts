@@ -1402,8 +1402,8 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
   const tileOf = (m: MachineOutline, antialias: boolean | null): TileRecord => ({
     scene: [{ nodeId: m.nodeId, kind: m.kind }],
     gl: { antialias, samples: antialias === true ? 4 : 0 },
-    subjects: { 'outline-sides': [String(m.nodeId)], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [] },
-    measurements: { 'outline-sides': [m], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [] },
+    subjects: { 'outline-sides': [String(m.nodeId)], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [] },
+    measurements: { 'outline-sides': [m], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [] },
   });
 
   it('fails a shipped cell whose four sides read core 3 fringe 2, which the cores alone would pass', () => {

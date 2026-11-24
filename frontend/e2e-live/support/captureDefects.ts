@@ -16,15 +16,16 @@ import {
 // WHAT A ROW IS. The capture set grades the board as it is drawn today, and some of what it measures
 // is a known defect that a later change is meant to fix. Each row here names one grading cell (a
 // property at one pixel ratio, antialiasing setting and zoom), the requirement whose fix makes it
-// pass (STRK-01, STRK-02 or STRK-03), the offenders a measured run at the revision that added the
+// pass (STRK-01 to STRK-04), the offenders a measured run at the revision that added the
 // row found in that cell (the grader's keys: `<node id>:<side>` for an outline side,
 // `<node id>:leg-<n>` for a glyph leg, `<node id>:fault-<port>` for a fault ring,
 // `<belt id>:tile-<n>` for a belt tile's dash, `<belt id>:rail` and `<belt id>:collar-<n>` for an end
-// cap), and why, with the widths that run measured.
+// cap, `<belt id>:band-<n>` for a belt tile's lane), and why, with the widths that run measured.
 //
 // WHICH TAG. Fixed by property: outline-sides and glyph-strokes STRK-01 (even strokes at zoom 1 and
 // boot zoom), fault-ring and belt-dash STRK-02 (no stroke under one screen pixel, continuous at 0.5),
-// rail-vs-outline and cap-in-cell STRK-03 (sizes from one table, no cap wider than its cell).
+// rail-vs-outline and cap-in-cell STRK-03 (sizes from one table, no cap wider than its cell), belt-band
+// STRK-04 (a belt reads as a filled band one step off the board at every zoom).
 //
 // WHAT A ROW DOES. A declared grading test keeps CI green while it fails on exactly the offenders
 // its row names. If it starts passing, Playwright reports it as an unexpected pass and CI goes red,
@@ -46,7 +47,7 @@ export interface DeclaredDefect {
   dpr: number;
   aa: AaSetting;
   zoom: CaptureZoom;
-  fixes: 'STRK-01' | 'STRK-02' | 'STRK-03';
+  fixes: 'STRK-01' | 'STRK-02' | 'STRK-03' | 'STRK-04';
   /** The offender keys the measured run found in this cell, every one a measured side. */
   offenders: readonly string[];
   /** Why the cell fails, with the widths the measured run read. */

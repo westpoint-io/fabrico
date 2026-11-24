@@ -37,11 +37,13 @@ export interface CaptureCell extends CaptureBoot {
  * - `belt-dash`: each straight belt tile's dash, or its low-zoom tick, has no gap (STRK-02).
  * - `rail-vs-outline`: a belt rail is no wider than a machine outline in the same capture (STRK-03).
  * - `cap-in-cell`: a belt end cap is no wider than one cell (STRK-03).
+ * - `belt-band`: the lane between a straight belt tile's rails reads the band colour, one ramp step
+ *   off the board, and no column along a run reads the board colour (STRK-04).
  */
-export type PropertyId = 'outline-sides' | 'glyph-strokes' | 'fault-ring' | 'belt-dash' | 'rail-vs-outline' | 'cap-in-cell';
+export type PropertyId = 'outline-sides' | 'glyph-strokes' | 'fault-ring' | 'belt-dash' | 'rail-vs-outline' | 'cap-in-cell' | 'belt-band';
 
 /** Every property, in the order the grading project generates its tests. */
-export const PROPERTY_IDS: readonly PropertyId[] = ['outline-sides', 'glyph-strokes', 'fault-ring', 'belt-dash', 'rail-vs-outline', 'cap-in-cell'];
+export const PROPERTY_IDS: readonly PropertyId[] = ['outline-sides', 'glyph-strokes', 'fault-ring', 'belt-dash', 'rail-vs-outline', 'cap-in-cell', 'belt-band'];
 
 /**
  * The fractional pixel ratio the capture set boots at besides 1 and 2: the `devicePixelRatio` read
@@ -308,7 +310,7 @@ export function outlineSidesPromisedAt(zoom: CaptureZoom): boolean {
  * - `fault-ring` and `rail-vs-outline`: every zoom where machines draw as vectors (STRK-02 promises
  *   no stroke under a device pixel at any zoom; a rail is compared with an outline, which only
  *   exists there).
- * - `belt-dash` and `cap-in-cell`: every zoom (belts draw at every zoom).
+ * - `belt-dash`, `cap-in-cell` and `belt-band`: every zoom (belts draw at every zoom).
  */
 export function propertyGradedAt(property: PropertyId, zoom: CaptureZoom): boolean {
   switch (property) {
@@ -320,6 +322,7 @@ export function propertyGradedAt(property: PropertyId, zoom: CaptureZoom): boole
       return machinesDrawnAsVectors(zoom);
     case 'belt-dash':
     case 'cap-in-cell':
+    case 'belt-band':
       return true;
   }
 }
