@@ -95,6 +95,53 @@ export function chassisBand(q: number, strokeU: number = CHASSIS_STROKE_U): { ou
   return { outer, inner: outer + W(strokeU * U_TO_PX, qq) };
 }
 
+/** A band's two edges in device px, measured inward from the cell edge; outward is negative. */
+export interface Band {
+  outer: number;
+  inner: number;
+}
+
+/**
+ * Where the hover ring sits at quantum `q`: its inner edge on the chassis band's outer edge, so it
+ * touches the chassis from outside with no board-coloured row between and no overlap, and one
+ * `W(1, q)` wide. 1 to 2 at quantum 1.
+ */
+export function hoverBand(q: number): Band {
+  const qq = quantumOf(q);
+  const inner = chassisBand(qq).outer;
+  return { outer: inner - W(1, qq), inner };
+}
+
+/**
+ * Where the selection outline and its corner ticks sit at quantum `q`: the outer edge at
+ * `round(q)`, one `W(2, q)` wide. 1 to 3 at quantum 1, the band the shipped 2 px stroke centred
+ * on `INSET` covered.
+ */
+export function selectionBand(q: number): Band {
+  const qq = quantumOf(q);
+  const outer = Math.round((INSET - 1) * qq);
+  return { outer, inner: outer + W(2, qq) };
+}
+
+/**
+ * How far outside the box edge a faulted machine's alert ring is centred, in `u`. The machine
+ * state module re-exports it with the reasons the number was chosen.
+ */
+export const ALERT_RING_OUTSET_U = 3;
+
+/**
+ * Where a faulted machine's alert ring sits at quantum `q`: centred on `round(3u x q)` outside
+ * the box edge, `W(strokeU, q)` wide, the wider half outward. -4 to -2 at quantum 1. `strokeU` is
+ * the ring's weight in `u`, the skin's detail weight; the locked skin's is the default.
+ */
+export function alertRingBand(q: number, strokeU: number = LOCKED_SKIN.strokeDetail): Band {
+  const qq = quantumOf(q);
+  const t = W(strokeU * U_TO_PX, qq);
+  const centre = Math.round(ALERT_RING_OUTSET_U * U_TO_PX * qq);
+  const inward = Math.floor(t / 2);
+  return { outer: -(centre + t - inward), inner: -(centre - inward) };
+}
+
 /** One axis-aligned rectangle in world px. */
 export interface Rect {
   x: number;

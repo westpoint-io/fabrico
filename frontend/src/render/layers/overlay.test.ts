@@ -84,7 +84,7 @@ vi.mock('pixi.js', () => {
     // THE ORDERED INSTRUCTION LOG (phase 92, CHROME-18): each circle and rect with the fill or
     // stroke that inked it, so the ghost's nubs can be graded by shape AND colour. The
     // last-write colour fields above cannot say which circle a colour belongs to.
-    ops: Array<{ op: string; x?: number; y?: number; r?: number; color?: number; width?: number }> = [];
+    ops: Array<{ op: string; x?: number; y?: number; w?: number; h?: number; r?: number; color?: number; width?: number }> = [];
     label = '';
     anchor = { set: (): void => {} };
     position = { set: (): void => {} };
@@ -114,8 +114,8 @@ vi.mock('pixi.js', () => {
       this.ops.push({ op: 'roundRect' });
       return this;
     }
-    rect(x?: number, y?: number): this {
-      this.ops.push({ op: 'rect', x, y });
+    rect(x?: number, y?: number, w?: number, h?: number): this {
+      this.ops.push({ op: 'rect', x, y, w, h });
       return this;
     }
     poly(): this {
@@ -1139,11 +1139,19 @@ describe('overlay.tick is unchanged in SHAPE by the wire affordance (E14)', () =
     // outline re-strokes when the ZOOM moves its one-screen-pixel floor. It reads the
     // camera through `scale()`, never `nowMs`, which the two assertions after the count
     // pin, so "three timed surfaces" still holds.
+    //
+    // 7 -> 8 BY HAND, and NOT a timed surface either: the retained rings (hover, selection,
+    // rotate handle, stranded docks, belt handles) re-plot when the device quantum moves, so
+    // their edges stay on whole device pixels through a zoom. The guard reads `quantum()`,
+    // never `nowMs`, which the assertions after the count pin.
     const ifs = [...body.matchAll(/\bif\s*\(/g)].length;
-    expect(ifs, 'total if-statements inside tick').toBe(7);
+    expect(ifs, 'total if-statements inside tick').toBe(8);
     const resizeLine = body.split('\n').find((l) => l.includes('if (resizeBox'));
     expect(resizeLine, 'the outline guard is in tick').toBeDefined();
     expect(resizeLine, 'the outline guard reads no clock').not.toContain('nowMs');
+    const quantumLine = body.split('\n').find((l) => l.includes('if (q !== lastQ)'));
+    expect(quantumLine, 'the quantum guard is in tick').toBeDefined();
+    expect(quantumLine, 'the quantum guard reads no clock').not.toContain('nowMs');
     // The wire affordance owns no clock: `wireTargets` is never named in tick.
     expect(body).not.toContain('wireTargets');
     // NEITHER DOES THE BELT ONE (D-07, 74-UI-SPEC 1.2). The dock target rings appear
@@ -1491,10 +1499,13 @@ describe('the placement ghost previews the canvas nubs (CHROME-18)', () => {
     ];
     api.showGhost({ cx: 10, cy: 10 }, true, { w: 3, h: 3, rot: 0 }, ports);
     const circles = ghostCircles(api);
+    // The fault ring's centre is snapped to a whole device pixel (the ghost passes the live
+    // quantum, 1 here), so a circle is matched at the anchor or at the anchor so snapped.
+    const near = (v: number, a: number) => Math.abs(v - a) < 0.01 || Math.abs(v - Math.round(a)) < 0.01;
     const at = (cx: number, cy: number, side: number) => {
       const a = nubAnchorAt(cx, cy, side);
       return circles
-        .filter((c) => Math.abs(c.x - a.x) < 0.01 && Math.abs(c.y - a.y) < 0.01)
+        .filter((c) => near(c.x, a.x) && near(c.y, a.y))
         .map((c) => ({ r: c.r, action: c.action, color: c.color, surfaceAlpha: c.surfaceAlpha }));
     };
     const ramp = LOCKED_SKIN.palette.ramp;
@@ -1533,5 +1544,104 @@ describe('the placement ghost previews the canvas nubs (CHROME-18)', () => {
     api.showGhost({ cx: 4, cy: 4 }, true, { w: 1, h: 1, rot: 0 }, [{ lx: 0, ly: 0, side: 1, role: 0, medium: 1 }]);
     const nubs = (api.layer.children as unknown as Rec[]).find((c) => c.label === 'ghost-nubs');
     expect(nubs?.ops.map((o) => o.op), 'the electrical In is a filled rect').toEqual(['rect', 'fill']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE RINGS ON WHOLE DEVICE PIXELS: the hover ring and the selection are four filled rects on
+// their size table bands, the rotate handle's strokes take the curved-stroke floor, and `tick`
+// re-plots them when the device quantum moves and at no other time.
+// ---------------------------------------------------------------------------
+const { hoverBand, selectionBand, W: widthAt, curvedW: curvedAt, chassisBand: chassisAt } = await import('../sizeTable.ts');
+
+describe('the overlay rings on whole device pixels', () => {
+  type Op = { op: string; x?: number; y?: number; w?: number; h?: number; r?: number; color?: number; width?: number };
+  type Rec = { ops: Op[]; circles: Array<{ x: number; y: number; r: number }>; strokes: Array<{ width?: number }> };
+  const HOVER_IDX = 0;
+  const SELECTION_IDX = 6;
+  const ROTATE_IDX = 13;
+  const recAt = (api: { layer: { children: unknown[] } }, i: number) => api.layer.children[i] as unknown as Rec;
+  const rectsOf = (g: Rec) => g.ops.filter((o) => o.op === 'rect') as Array<Required<Pick<Op, 'x' | 'y' | 'w' | 'h'>>>;
+  const whole = (v: number) => Math.abs(v - Math.round(v)) < 1e-6;
+  const sceneWith = (node: Record<string, number>): (() => SceneState) => {
+    const scene = { tick: 1, nodes: new Map([[node.id, node]]), belts: new Map() } as unknown as SceneState;
+    return () => scene;
+  };
+  const SOURCE = { id: 7, cell_x: 5, cell_y: 3, w: 1, h: 1, rot: 0, kind: 0 };
+
+  for (const q of [1, 1.3027, 1.181793212890625 * 1.3027, 2, 2.8853387774251424]) {
+    it(`the hover ring at quantum ${q} is four rects W(1, q) wide whose inner edge is the chassis's outer edge`, () => {
+      const api = createOverlay(sceneWith(SOURCE), () => q, () => q);
+      api.hoverRing({ cx: SOURCE.cell_x, cy: SOURCE.cell_y });
+      const g = recAt(api, HOVER_IDX);
+      const rects = rectsOf(g);
+      expect(rects).toHaveLength(4);
+      expect(g.ops.filter((o) => o.op === 'fill').map((o) => o.color)).toEqual([LOCKED_SKIN.palette.ramp[LOCKED_SKIN.palette.ramp.length - 1]]);
+      for (const r of rects) {
+        for (const v of [r.x, r.y, r.x + r.w, r.y + r.h]) expect(whole(v * q), `edge ${v} at q ${q}`).toBe(true);
+      }
+      const [top, right, bottom, left] = rects;
+      const t = widthAt(1, q);
+      expect([top.h, bottom.h, left.w, right.w].map((v) => Math.round(v * q))).toEqual([t, t, t, t]);
+      // Inner edge of the top side on the chassis's outer edge, measured from the snapped cell edge.
+      const cellTop = Math.round(SOURCE.cell_y * CELL * q);
+      expect(Math.round((top.y + top.h) * q) - cellTop).toBe(chassisAt(q).outer);
+      expect(Math.round(top.y * q) - cellTop).toBe(hoverBand(q).outer);
+    });
+  }
+
+  it('the selection is four rects on selectionBand plus eight tick rects on the same band, at the boot quantum', () => {
+    const q = 1.3027;
+    const api = createOverlay(sceneWith(SOURCE), () => q, () => q);
+    api.showSelection(SOURCE.id);
+    const rects = rectsOf(recAt(api, SELECTION_IDX));
+    expect(rects).toHaveLength(12);
+    const [top, right, bottom, left] = rects;
+    const t = widthAt(2, q);
+    expect([top.h, bottom.h, left.w, right.w].map((v) => Math.round(v * q))).toEqual([t, t, t, t]);
+    expect(Math.round(left.x * q) - Math.round(SOURCE.cell_x * CELL * q)).toBe(selectionBand(q).outer);
+    for (const r of rects) {
+      for (const v of [r.x, r.y, r.x + r.w, r.y + r.h]) expect(whole(v * q)).toBe(true);
+    }
+  });
+
+  it('the rotate handle sits on a whole device pixel and its ring never thins under 1.5 device px', () => {
+    const q = 0.5;
+    const api = createOverlay(sceneWith(SOURCE), () => q, () => q);
+    api.showSelection(SOURCE.id);
+    const c = api.rotateHandleCenter()!;
+    expect(whole(c.x * q) && whole(c.y * q)).toBe(true);
+    const g = recAt(api, ROTATE_IDX);
+    expect(g.strokes[0].width! * q).toBeCloseTo(curvedAt(1.5, q), 9);
+    expect(g.strokes[0].width! * q).toBeGreaterThanOrEqual(1.5);
+  });
+
+  it('tick re-plots the hover ring and the selection when the quantum moves, and not at a steady quantum', () => {
+    let q = 1;
+    const api = createOverlay(sceneWith(SOURCE), () => q, () => q);
+    api.hoverRing({ cx: SOURCE.cell_x, cy: SOURCE.cell_y });
+    api.showSelection(SOURCE.id);
+    api.tick(0);
+    const hoverOps = recAt(api, HOVER_IDX).ops;
+    const selOps = recAt(api, SELECTION_IDX).ops;
+    api.tick(16);
+    expect(recAt(api, HOVER_IDX).ops, 'a steady quantum leaves the hover plot alone').toBe(hoverOps);
+    expect(recAt(api, SELECTION_IDX).ops, 'and the selection plot').toBe(selOps);
+    q = 2;
+    api.tick(32);
+    const top = rectsOf(recAt(api, HOVER_IDX))[0];
+    expect(Math.round(top.h * q), 'the hover ring re-plotted at W(1, 2)').toBe(2);
+    const selTop = rectsOf(recAt(api, SELECTION_IDX))[0];
+    expect(Math.round(selTop.h * q), 'the selection re-plotted at W(2, 2)').toBe(4);
+  });
+
+  it('a hovered rotate handle keeps its hover halo through a quantum re-plot', () => {
+    let q = 1;
+    const api = createOverlay(sceneWith(SOURCE), () => q, () => q);
+    api.showSelection(SOURCE.id);
+    api.setRotateHandleHover(true);
+    q = 2;
+    api.tick(0);
+    expect(recAt(api, ROTATE_IDX).circles.map((c) => c.r), 'disc, ring and halo').toEqual([7, 7, 9]);
   });
 });

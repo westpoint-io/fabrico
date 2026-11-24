@@ -344,7 +344,13 @@ export async function bootPixi(container: HTMLElement, opts: BootOptions): Promi
     () => cam.worldScale(),
     () => app.renderer.resolution * cam.worldScale(),
   );
-  const overlay = createOverlay(getScene, () => cam.worldScale());
+  // The overlay takes the zoom and the device quantum (ratio times zoom): its rings sit on whole
+  // device pixels and keep the one-pixel floor. Read fresh each draw, never written back.
+  const overlay = createOverlay(
+    getScene,
+    () => cam.worldScale(),
+    () => app.renderer.resolution * cam.worldScale(),
+  );
 
   const layers: SceneLayers = {
     grid: grid.layer,

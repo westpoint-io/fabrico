@@ -29,6 +29,17 @@ import { LOCKED_SKIN } from '../synth/skins/locked';
 import { CHASSIS_INSET_U, uToPx } from './machineChassis';
 import { drawRoleNub, labelStrokeWidth } from './machines';
 import type { Skin } from '../synth/skin';
+import {
+  SIZE_TABLE,
+  curvedW,
+  deviceOutline,
+  hoverBand,
+  quantumOf,
+  selectionBand,
+  snapToDevicePixel,
+  type Band,
+  type OutlineRects,
+} from '../sizeTable';
 
 /**
  * The affordance colour set derived from a skin's ramp + accents. Every draw
@@ -82,6 +93,67 @@ function deriveAffordancePalette(skin: Skin): AffordancePalette {
 const BODY = 28; // full body inside the 32px cell (small inset for CELL=32 affordance legibility)
 const INSET = (CELL - BODY) / 2; // 2px, never negative at CELL=32
 const RADIUS = 8;
+
+/** A box in whole device px, before the camera translate: world px times the quantum. */
+interface DeviceBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/**
+ * The box a machine's chassis lands on, in whole device px at quantum `q`.
+ *
+ * The machine layer snaps the root to `round(cell x CELL x q)`, draws the chassis in the body's
+ * unrotated frame over a `round(w x CELL x q)` by `round(h x CELL x q)` box, and turns the body
+ * a quarter at a time about a snapped pivot to a snapped position. This repeats that arithmetic,
+ * so an outline drawn around this box shares the chassis's device edges at every zoom and turn.
+ */
+function machineDeviceBox(
+  n: { cell_x: number; cell_y: number; w: number; h: number; rot: number },
+  q: number,
+): DeviceBox {
+  const { ew, eh } = effectiveBox(n.w, n.h, n.rot);
+  const rx = Math.round(n.cell_x * CELL * q);
+  const ry = Math.round(n.cell_y * CELL * q);
+  const bw = Math.round(n.w * CELL * q);
+  const bh = Math.round(n.h * CELL * q);
+  const px = Math.round(((n.w * CELL) / 2) * q);
+  const py = Math.round(((n.h * CELL) / 2) * q);
+  const bx = Math.round(((ew * CELL) / 2) * q);
+  const by = Math.round(((eh * CELL) / 2) * q);
+  const k = ((n.rot % 4) + 4) % 4;
+  // A quarter turn clockwise on a y-down screen sends (dx, dy) to (-dy, dx).
+  const turn = (x: number, y: number): [number, number] => {
+    const dx = x - px;
+    const dy = y - py;
+    if (k === 1) return [-dy, dx];
+    if (k === 2) return [-dx, -dy];
+    if (k === 3) return [dy, -dx];
+    return [dx, dy];
+  };
+  const [ax, ay] = turn(0, 0);
+  const [cx, cy] = turn(bw, bh);
+  return {
+    x0: rx + bx + Math.min(ax, cx),
+    y0: ry + by + Math.min(ay, cy),
+    x1: rx + bx + Math.max(ax, cx),
+    y1: ry + by + Math.max(ay, cy),
+  };
+}
+
+/** `deviceOutline`'s arguments for a band around a device box: box size, outer inset and width, in world px. */
+function bandArgs(box: DeviceBox, band: Band, q: number): [number, number, number, number, number] {
+  return [(box.x1 - box.x0) / q, (box.y1 - box.y0) / q, band.outer / q, (band.inner - band.outer) / q, q];
+}
+
+/** Plot an outline's four rects, offset to the box's world origin. The caller fills. */
+function plotOutline(g: Graphics, box: DeviceBox, q: number, sides: OutlineRects): void {
+  const ox = box.x0 / q;
+  const oy = box.y0 / q;
+  for (const r of [sides.top, sides.right, sides.bottom, sides.left]) g.rect(ox + r.x, oy + r.y, r.w, r.h);
+}
 
 /** Ghost fill alpha — port preview nubs draw at the same alpha (UI-SPEC). */
 const GHOST_ALPHA = 0.6;
@@ -572,6 +644,11 @@ export function createOverlay(
   // `machines.ts` `scale` parameter's contract; defaulted so every existing caller and
   // test stays valid.
   scale: () => number = () => 1,
+  // The live device quantum (renderer resolution times camera zoom), read fresh by every ring
+  // draw so the rings keep whole device pixels and the one-pixel floor. Display-only and
+  // read-only, like `scale`; it defaults to `scale`, which is the quantum at ratio 1, so a
+  // caller that doesn't pass it keeps working.
+  quantum: () => number = scale,
 ): OverlayApi {
   // The ONE locked skin (D-22) — every affordance derives its colours from `pal`,
   // derived once here and fixed for the layer's lifetime.
@@ -724,7 +801,7 @@ export function createOverlay(
         const a = nubAnchor(cell.cx + p.lx, cell.cy + p.ly, p.side);
         const [nx, ny] = unitDelta(p.side);
         const spec: NubSpec = { x: a.x, y: a.y, nx, ny, side: p.side, role: p.role, medium: p.medium, index };
-        drawRoleNub(ghostNubs, spec, state_tag.IDLE, skin);
+        drawRoleNub(ghostNubs, spec, state_tag.IDLE, skin, quantumOf(quantum()));
       }
     }
   };
@@ -906,6 +983,9 @@ export function createOverlay(
     heldBelts.clear();
   };
 
+  // The quantum the retained rings were last re-plotted at by `tick`.
+  let lastQ = Number.NaN;
+
   // ---- rotate handle (UI-SPEC section 5, D-13 overlay half) ----------------
   let rotateCenter: { x: number; y: number } | null = null;
   let rotateHover = false;
@@ -913,14 +993,18 @@ export function createOverlay(
   const drawRotateHandle = (): void => {
     rotateHandle.clear();
     if (!rotateCenter) return;
+    // The centre is already on a whole device pixel (`paintSelection` snaps it). The discs scale
+    // with the board; the three strokes take the curved-stroke rule, so they stay at least 1.5
+    // device px and hold a pixel centre on every ray at every zoom.
     const { x, y } = rotateCenter;
+    const q = quantumOf(quantum());
     // Disc r=7, dark panel-ramp fill; stroke build (hover ramp step when hovered).
     rotateHandle.circle(x, y, 7).fill({ color: pal.handleFill });
     rotateHandle
       .circle(x, y, 7)
-      .stroke({ width: 1.5, color: rotateHover ? pal.hover : pal.build });
+      .stroke({ width: curvedW(SIZE_TABLE.rotateRing.native, q) / q, color: rotateHover ? pal.hover : pal.build });
     if (rotateHover) {
-      rotateHandle.circle(x, y, 9).stroke({ width: 1, color: pal.hover });
+      rotateHandle.circle(x, y, 9).stroke({ width: curvedW(SIZE_TABLE.rotateHalo.native, q) / q, color: pal.hover });
     }
     // Glyph: CW arc r=3.5 spanning 270 degrees starting at -90 degrees. In
     // screen space (y down) an increasing canvas angle sweeps clockwise.
@@ -929,7 +1013,7 @@ export function createOverlay(
     rotateHandle
       .moveTo(x + Math.cos(start) * 3.5, y + Math.sin(start) * 3.5)
       .arc(x, y, 3.5, start, end)
-      .stroke({ width: 1.25, color: pal.build });
+      .stroke({ width: curvedW(SIZE_TABLE.rotateArc.native, q) / q, color: pal.build });
     // Filled 2.5px triangle arrowhead at the arc end, pointing clockwise
     // (along the CW tangent at the end angle).
     const ex = x + Math.cos(end) * 3.5;
@@ -957,111 +1041,179 @@ export function createOverlay(
   };
 
   // ---- selection (REND-05: effective box, UI-SPEC section 8) ---------------
-  // NOTE (plan 56-07): the selected node handle used to be RETAINED here purely so
-  // the deleted skin-swap hook could re-run this draw from it. Nothing else ever
-  // READ it — `clearSelection` and the not-found branch below only WRITE it — so it
-  // went with the hook rather than surviving as write-only state. The live selection
-  // affordance is the `selection` / `rotateHandle` Graphics plus `rotateCenter`,
-  // which ARE read (rotateHandleCenter / setRotateHandleHover) and are untouched.
-  const showSelection = (id: number): void => {
-    selection.clear();
-    const node = getScene().nodes.get(id);
-    if (!node) {
-      rotateCenter = null;
-      rotateHover = false;
-      rotateHandle.clear();
-      return;
-    }
-    // The outline spans the full EFFECTIVE box — the same effectiveBox call
-    // showGhost makes (dim-swap on odd rot), so selection tells the truth
-    // about footprint size.
-    const { ew, eh } = effectiveBox(node.w, node.h, node.rot);
-    const x = cellOriginX(node.cell_x) + INSET;
-    const y = cellOriginY(node.cell_y) + INSET;
-    const w = ew * CELL - 2 * INSET;
-    const h = eh * CELL - 2 * INSET;
-    // Solid build-accent outline.
-    selection.roundRect(x, y, w, h, RADIUS).stroke({ width: 2, color: pal.build });
-    // Corner ticks scale with the box: 6px for 1x1, 10px for max(ew,eh) >= 2.
-    const t = Math.max(ew, eh) >= 2 ? 10 : 6;
-    const corners: Array<[number, number, number, number]> = [
-      [x, y, 1, 1],
-      [x + w, y, -1, 1],
-      [x, y + h, 1, -1],
-      [x + w, y + h, -1, -1],
-    ];
-    for (const [px, py, sx, sy] of corners) {
-      selection
-        .moveTo(px + sx * t, py)
-        .lineTo(px, py)
-        .lineTo(px, py + sy * t)
-        .stroke({ width: 2, color: pal.build, cap: 'round' });
-    }
-    // Phase 76 (D-04): a selected LABEL shows NO rotate handle, because a label never
-    // turns. With no centre the handle hit test answers false, so it cannot be pressed.
-    if (node.kind === machine_kind.LABEL) {
-      rotateCenter = null;
-      rotateHover = false;
-      rotateHandle.clear();
-      return;
-    }
-    // Rotate handle diagonally outside the top-right corner tick.
-    rotateCenter = { x: x + w + 6, y: y - 6 };
-    rotateHover = false;
-    drawRotateHandle();
-  };
-  const clearSelection = (): void => {
-    selection.clear();
+  // The selected node handle is retained so `tick` can re-plot the outline when the device
+  // quantum moves: the outline's edges sit on whole device pixels, and a zoom moves them.
+  let selectedId: number | null = null;
+
+  const dropRotateHandle = (): void => {
     rotateCenter = null;
     rotateHover = false;
     rotateHandle.clear();
   };
 
-  const hoverRing = (cell: CellCoord): void => {
-    const x = cellOriginX(cell.cx) + INSET;
-    const y = cellOriginY(cell.cy) + INSET;
+  /**
+   * Plot the selection for `selectedId` at the live quantum. The outline is four filled rects
+   * from `deviceOutline` on `selectionBand` around the box the chassis lands on, one width for
+   * all four sides, edges on whole device pixels; the corner ticks are rects on the same band.
+   * The rotate handle's hover state is left as it is, so a re-plot on a zoom keeps it.
+   */
+  const paintSelection = (): void => {
+    selection.clear();
+    const node = selectedId === null ? undefined : getScene().nodes.get(selectedId);
+    if (!node) {
+      dropRotateHandle();
+      return;
+    }
+    const q = quantumOf(quantum());
+    // The outline spans the full EFFECTIVE box (dim-swap on odd rot), so selection tells the
+    // truth about footprint size.
+    const { ew, eh } = effectiveBox(node.w, node.h, node.rot);
+    const box = machineDeviceBox(node, q);
+    const sides = deviceOutline(...bandArgs(box, selectionBand(q), q));
+    plotOutline(selection, box, q, sides);
+    // Corner ticks scale with the box: 6px for 1x1, 10px for max(ew,eh) >= 2, along the band
+    // from each corner.
+    const t = Math.round((Math.max(ew, eh) >= 2 ? 10 : 6) * q) / q;
+    const ox = box.x0 / q;
+    const oy = box.y0 / q;
+    const { top, right, bottom, left } = sides;
+    const ticks: Array<[number, number, number, number]> = [
+      [top.x, top.y, t, top.h],
+      [left.x, left.y, left.w, t],
+      [top.x + top.w - t, top.y, t, top.h],
+      [right.x, right.y, right.w, t],
+      [bottom.x, bottom.y, t, bottom.h],
+      [left.x, left.y + left.h - t, left.w, t],
+      [bottom.x + bottom.w - t, bottom.y, t, bottom.h],
+      [right.x, right.y + right.h - t, right.w, t],
+    ];
+    for (const [x, y, w, h] of ticks) selection.rect(ox + x, oy + y, w, h);
+    selection.fill({ color: pal.build });
+    // Phase 76 (D-04): a selected LABEL shows NO rotate handle, because a label never
+    // turns. With no centre the handle hit test answers false, so it cannot be pressed.
+    if (node.kind === machine_kind.LABEL) {
+      dropRotateHandle();
+      return;
+    }
+    // Rotate handle diagonally outside the top-right corner tick, its centre on a whole
+    // device pixel so the ring around it is plotted the same way at every zoom.
+    const x = cellOriginX(node.cell_x) + INSET;
+    const y = cellOriginY(node.cell_y) + INSET;
+    const w = ew * CELL - 2 * INSET;
+    rotateCenter = { x: snapToDevicePixel(x + w + 6, q), y: snapToDevicePixel(y - 6, q) };
+    drawRotateHandle();
+  };
+
+  const showSelection = (id: number): void => {
+    selectedId = getScene().nodes.has(id) ? id : null;
+    rotateHover = false;
+    paintSelection();
+  };
+  const clearSelection = (): void => {
+    selectedId = null;
+    selection.clear();
+    dropRotateHandle();
+  };
+
+  // The hovered cell, retained for the same reason as the selected node.
+  let hoverCell: CellCoord | null = null;
+  /**
+   * Plot the hover ring for `hoverCell` at the live quantum: four filled rects from
+   * `deviceOutline` on `hoverBand`, whose inner edge is the chassis band's outer edge, so the
+   * ring touches a one-cell machine's chassis from outside at every zoom. On a one-cell machine
+   * the box is the one its chassis lands on (turns included); elsewhere it is the cell.
+   */
+  const paintHover = (): void => {
     hover.clear();
-    hover.roundRect(x, y, BODY, BODY, RADIUS).stroke({ width: 1, color: pal.hover });
+    if (!hoverCell) return;
+    const q = quantumOf(quantum());
+    const cell = hoverCell;
+    let box: DeviceBox | null = null;
+    const nodes = getScene().nodes;
+    if (nodes) {
+      for (const n of nodes.values()) {
+        if (n.cell_x === cell.cx && n.cell_y === cell.cy && n.w === 1 && n.h === 1) {
+          box = machineDeviceBox(n, q);
+          break;
+        }
+      }
+    }
+    box ??= machineDeviceBox({ cell_x: cell.cx, cell_y: cell.cy, w: 1, h: 1, rot: 0 }, q);
+    plotOutline(hover, box, q, deviceOutline(...bandArgs(box, hoverBand(q), q)));
+    hover.fill({ color: pal.hover });
+  };
+  const hoverRing = (cell: CellCoord): void => {
+    hoverCell = { cx: cell.cx, cy: cell.cy };
+    paintHover();
   };
   const clearHover = (): void => {
+    hoverCell = null;
     hover.clear();
   };
 
   // ---- belt-end grab handles (UI-SPEC section 3) ----------------------------
   // Handle primitive: filled circle r=5 build with a 1.5px darkest-ramp contrast
-  // rim so it lifts off the track.
-  const drawHandle = (g: Graphics, pt: { x: number; y: number }): void => {
-    g.circle(pt.x, pt.y, 5).fill({ color: pal.build });
-    g.circle(pt.x, pt.y, 5).stroke({ width: 1.5, color: pal.rim });
+  // rim so it lifts off the track. The disc scales with the board; the centre snaps to a whole
+  // device pixel and the rim takes the curved-stroke rule, so it never thins under 1.5 device px.
+  // The points are retained so `tick` can re-plot them when the quantum moves.
+  type Pt = { x: number; y: number };
+  const drawHandle = (g: Graphics, pt: Pt): void => {
+    const q = quantumOf(quantum());
+    const x = snapToDevicePixel(pt.x, q);
+    const y = snapToDevicePixel(pt.y, q);
+    g.circle(x, y, 5).fill({ color: pal.build });
+    g.circle(x, y, 5).stroke({ width: curvedW(SIZE_TABLE.grabRim.native, q) / q, color: pal.rim });
   };
 
-  const showBeltHandles = (
-    head: { x: number; y: number },
-    tail: { x: number; y: number },
-  ): void => {
+  let beltHandlePts: { head: Pt; tail: Pt } | null = null;
+  const paintBeltHandles = (): void => {
     beltHandles.clear();
-    drawHandle(beltHandles, head);
-    drawHandle(beltHandles, tail);
+    if (!beltHandlePts) return;
+    drawHandle(beltHandles, beltHandlePts.head);
+    drawHandle(beltHandles, beltHandlePts.tail);
+  };
+  const showBeltHandles = (head: Pt, tail: Pt): void => {
+    beltHandlePts = { head: { x: head.x, y: head.y }, tail: { x: tail.x, y: tail.y } };
+    paintBeltHandles();
   };
   const clearBeltHandles = (): void => {
+    beltHandlePts = null;
     beltHandles.clear();
   };
 
-  // Handle hover ring (UI-SPEC section 3 hover row): r=8, 1.5px hoverRing.
-  const showHandleRing = (pt: { x: number; y: number }): void => {
+  // Handle hover ring (UI-SPEC section 3 hover row): r=8, 1.5px hoverRing, on the
+  // curved-stroke rule with a snapped centre.
+  let handleRingPt: Pt | null = null;
+  const paintHandleRing = (): void => {
     handleRing.clear();
-    handleRing.circle(pt.x, pt.y, 8).stroke({ width: 1.5, color: pal.hover });
+    if (!handleRingPt) return;
+    const q = quantumOf(quantum());
+    handleRing
+      .circle(snapToDevicePixel(handleRingPt.x, q), snapToDevicePixel(handleRingPt.y, q), 8)
+      .stroke({ width: curvedW(SIZE_TABLE.grabRim.native, q) / q, color: pal.hover });
+  };
+  const showHandleRing = (pt: Pt): void => {
+    handleRingPt = { x: pt.x, y: pt.y };
+    paintHandleRing();
   };
   const clearHandleRing = (): void => {
+    handleRingPt = null;
     handleRing.clear();
   };
 
-  const showDraggedHandle = (pt: { x: number; y: number }): void => {
+  let draggedPt: Pt | null = null;
+  const paintDraggedHandle = (): void => {
     draggedHandle.clear();
+    if (!draggedPt) return;
+    drawHandle(draggedHandle, draggedPt);
+  };
+  const showDraggedHandle = (pt: Pt): void => {
+    draggedPt = { x: pt.x, y: pt.y };
     draggedHandle.alpha = 0.9;
-    drawHandle(draggedHandle, pt);
+    paintDraggedHandle();
   };
   const clearDraggedHandle = (): void => {
+    draggedPt = null;
     draggedHandle.clear();
   };
 
@@ -1168,8 +1320,12 @@ export function createOverlay(
 
   const paintAlertRings = (): void => {
     alertRings.clear();
+    // r 8 scales with the board; the centre snaps to a whole device pixel and the stroke takes
+    // the curved-stroke rule. The retained points stay as handed in, so a press still matches.
+    const q = quantumOf(quantum());
+    const width = curvedW(SIZE_TABLE.strandedDockRing.native, q) / q;
     for (const p of alertPts) {
-      alertRings.circle(p.x, p.y, 8).stroke({ width: 2, color: pal.fault });
+      alertRings.circle(snapToDevicePixel(p.x, q), snapToDevicePixel(p.y, q), 8).stroke({ width, color: pal.fault });
     }
   };
 
@@ -1495,7 +1651,23 @@ export function createOverlay(
    * for exactly that reason: a frozen number compared against a live-stamped
    * birth re-imports the same live-versus-frozen mismatch.
    */
+  /** Re-plot every retained ring at quantum `q`; `tick` calls it when the quantum moves. */
+  const replotRings = (q: number): void => {
+    lastQ = q;
+    if (hoverCell) paintHover();
+    if (selectedId !== null) paintSelection();
+    if (alertPts.length > 0) paintAlertRings();
+    if (beltHandlePts) paintBeltHandles();
+    if (handleRingPt) paintHandleRing();
+    if (draggedPt) paintDraggedHandle();
+  };
+
   const tick = (nowMs: number, motionFrozen = false): void => {
+    // The retained rings re-plot when the device quantum moves, so their edges and centres stay
+    // on whole device pixels and their widths on the table through a zoom. Never per frame at a
+    // steady zoom, and the quantum goes nowhere but these draws.
+    const q = quantumOf(quantum());
+    if (q !== lastQ) replotRings(q);
     // Alert-ring 1Hz pulse, settling to a calm steady alpha at ALERT_SETTLE_MS.
     // It NEVER clears here: the ring outlives every clock and ends only when the
     // strand is resolved (see ALERT_SETTLE_MS's docblock).
