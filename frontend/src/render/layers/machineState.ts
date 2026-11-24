@@ -93,7 +93,7 @@ import {
 import { FRAMES, faultBlinkAlpha, phaseOffset } from '../faultBlink';
 import { CHASSIS_INSET_U, U_PER_CELL, uToPx } from './machineChassis';
 import type { Skin } from '../synth/skin';
-import { W, chassisBand, quantumOf, snapToDevicePixel } from '../sizeTable';
+import { ALERT_RING_OUTSET_U, W, alertRingBand, chassisBand, deviceOutline, quantumOf, snapToDevicePixel } from '../sizeTable';
 
 /**
  * The notch's length ALONG the perimeter, in `u` (58-UI-SPEC: a 6u x 3u mark).
@@ -207,7 +207,7 @@ export const MAX_NUB_REACH_PX =
  * (`overlay.ts`) is an r=8 circle drawn at a port that spills across cells freely. It is
  * FEEL row 58-d for plan 58-06 rather than a silent choice.
  */
-export const ALERT_RING_OUTSET_U = 3;
+export { ALERT_RING_OUTSET_U };
 
 /**
  * The ring band's INNER and OUTER edge, in px outside the effective-box edge, at `skin`.
@@ -485,24 +485,24 @@ export function notchDevicePlace(
  * stay in one family under any skin; the locked value is 0, so the shipped ring is
  * square with zero curve commands.
  */
-export function drawAlertRing(g: Graphics, w: number, h: number, skin: Skin): void {
+export function drawAlertRing(g: Graphics, w: number, h: number, skin: Skin, q = 1): void {
   g.clear();
   const { ew, eh } = effectiveBox(w, h, 0);
-  const outset = uToPx(ALERT_RING_OUTSET_U);
-  const x = -outset;
-  const y = -outset;
-  const width = ew * CELL + 2 * outset;
-  const height = eh * CELL + 2 * outset;
   if (skin.cornerRadius > 0) {
-    g.roundRect(x, y, width, height, uToPx(skin.cornerRadius));
-  } else {
-    g.rect(x, y, width, height);
+    // A rounded skin keeps the centred stroke: a rounded corner has no whole-pixel edge to keep.
+    const outset = uToPx(ALERT_RING_OUTSET_U);
+    g.roundRect(-outset, -outset, ew * CELL + 2 * outset, eh * CELL + 2 * outset, uToPx(skin.cornerRadius));
+    g.stroke({ width: uToPx(skin.strokeDetail), color: skin.palette.accents.fault, alignment: 0.5 });
+    return;
   }
-  g.stroke({
-    width: uToPx(skin.strokeDetail),
-    color: skin.palette.accents.fault,
-    alignment: 0.5,
-  });
+  // Four filled rects from `deviceOutline` on `alertRingBand`, in the same unrotated frame and
+  // over the same box as the chassis, so every side has one width W(2u, q), at least one device
+  // pixel, with both edges on whole device pixels. The caller re-plots on a quantum change.
+  const qq = quantumOf(q);
+  const band = alertRingBand(qq, skin.strokeDetail);
+  const sides = deviceOutline(ew * CELL, eh * CELL, band.outer / qq, (band.inner - band.outer) / qq, qq);
+  for (const r of [sides.top, sides.right, sides.bottom, sides.left]) g.rect(r.x, r.y, r.w, r.h);
+  g.fill({ color: skin.palette.accents.fault, alpha: 1 });
 }
 
 /**

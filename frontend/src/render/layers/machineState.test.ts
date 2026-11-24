@@ -383,15 +383,21 @@ const plotNubs = (state: number): Graphics => {
 };
 
 describe('the alert ring is a SHAPE cue at the shipped fault cadence', () => {
-  it('it is a fault-accent ring at the DETAIL stroke, both read from the skin', () => {
+  it('it is a fault-accent ring at the DETAIL weight, both read from the skin', () => {
+    // Four filled rects of one width (the outline rule on the detail weight), not a centred
+    // stroke, so all four sides share one width on whole device pixels.
     const g = new Graphics();
     drawAlertRing(g, 2, 2, LOCKED_SKIN);
-    const strokes = g.context.instructions
-      .filter((ins) => ins.action === 'stroke')
-      .map((ins) => (ins.data as { style: { color: number; width: number } }).style);
-    expect(strokes).toHaveLength(1);
-    expect(strokes[0].color).toBe(LOCKED_SKIN.palette.accents.fault);
-    expect(strokes[0].width).toBe(LOCKED_SKIN.strokeDetail * U_TO_PX);
+    const ins = g.context.instructions;
+    expect(ins.filter((i) => i.action === 'stroke')).toHaveLength(0);
+    const fills = ins.filter((i) => i.action === 'fill').map((i) => (i.data as { style: { color: number } }).style);
+    expect(fills).toHaveLength(1);
+    expect(fills[0].color).toBe(LOCKED_SKIN.palette.accents.fault);
+    const b = g.getLocalBounds();
+    // The left side's width: from the outer edge to the box's inner edge of the band.
+    const band = alertRingBandPx(LOCKED_SKIN);
+    expect(band.outer - band.inner).toBe(LOCKED_SKIN.strokeDetail * U_TO_PX);
+    expect(-b.x).toBeCloseTo(band.outer, 6);
   });
 
   for (const [w, h] of FOOTPRINTS) {

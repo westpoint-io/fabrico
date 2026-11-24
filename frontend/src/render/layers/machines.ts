@@ -65,7 +65,6 @@ import { GlyphContextCache, getAssetBox, getGlyphContext, type AssetName } from 
 import { CHASSIS_INSET_U, drawChassis, uToPx } from './machineChassis';
 import { LOD_MIN_MACHINE_PX, curvedW, quantumOf, snapToDevicePixel, W } from '../sizeTable';
 import { glyphFit } from './glyphFit';
-import { MIN_CABLE_SCREEN_PX } from './wires';
 import {
   alertRingAlpha,
   drawAlertRing,
@@ -513,6 +512,8 @@ interface MachineEntry {
    * on every zoom frame.
    */
   chassisQ?: number;
+  /** The device quantum a faulted machine's alert ring was last plotted at. */
+  ringQ?: number;
   /** The device quantum the notch was last plotted at; it spans the chassis band, so it follows. */
   notchQ?: number;
   /** The device quantum the nubs were last plotted at: their strokes and centres follow it. */
@@ -838,13 +839,14 @@ export interface LabelBoxReadback {
 export const LABEL_FILL_ALPHA = 0.16;
 
 /**
- * The world-px stroke width of a label's outline at camera zoom `scale`: the skin's 2u
- * detail weight (lighter than a machine's 3u chassis on purpose), never under
- * `MIN_CABLE_SCREEN_PX` screen px, which is the plan 75-10 cable rule, imported rather
- * than copied. 2 at zoom 0.5 and above, 4 at the 0.25 floor.
+ * The world-px stroke width of a label's outline at device quantum `q` (ratio times zoom): a
+ * label box is an outline, so it takes the outline rule on the skin's 2u detail weight (lighter
+ * than a machine's 3u chassis on purpose), `W(2u, q) / q`, whole device px and never under one.
+ * 2 at quantum 1, 0.5 and 2, 4 at quantum 0.25. A quantum of 0, NaN or Infinity reads as 1.
  */
-export function labelStrokeWidth(skin: Skin, scale: number): number {
-  return Math.max(uToPx(skin.strokeDetail), MIN_CABLE_SCREEN_PX / scale);
+export function labelStrokeWidth(skin: Skin, q: number): number {
+  const qq = quantumOf(q);
+  return W(uToPx(skin.strokeDetail), qq) / qq;
 }
 
 /**
@@ -1091,7 +1093,8 @@ export function createMachineLayer(
     box.g.position.set(node.cell_x * CELL, node.cell_y * CELL);
     const { ew, eh } = effectiveBox(node.w, node.h, node.rot);
     const colour = skin.palette.labels[LABEL_COLOURS[node.label?.colour ?? 0] ?? 'sand'];
-    const width = labelStrokeWidth(skin, scale());
+    // The width is in the signature, so a quantum that moves it re-plots the box.
+    const width = labelStrokeWidth(skin, quantum());
     const sig = `${ew}|${eh}|${colour}|${width}`;
     if (sig === box.sig) return;
     const inset = uToPx(CHASSIS_INSET_U);
@@ -1346,6 +1349,18 @@ export function createMachineLayer(
         drawChassis(entry.chassis, node.w, node.h, skin, node.state, q);
         entry.chassisQ = q;
       }
+      // A faulted machine's alert ring has its edges on whole device pixels too, so it follows the
+      // quantum the same way, kept out of `sig` for the same reason.
+      if (
+        !sigChanged &&
+        vector &&
+        entry.ring !== undefined &&
+        node.state === state_tag.FAULTED &&
+        entry.ringQ !== q
+      ) {
+        drawAlertRing(entry.ring, node.w, node.h, skin, q);
+        entry.ringQ = q;
+      }
       // The nubs too: their stroke width and centres are a function of the quantum. Kept out of
       // `sig` so a zoom re-plots the nubs alone and not the gauge, ring and glyph with them.
       if (!sigChanged && !lod && entry.nubsQ !== q) {
@@ -1417,7 +1432,8 @@ export function createMachineLayer(
         if (vector && entry.notch !== undefined && entry.ring !== undefined) {
           entry.notch.visible = node.state === state_tag.WORKING;
           if (node.state === state_tag.FAULTED) {
-            drawAlertRing(entry.ring, node.w, node.h, skin);
+            drawAlertRing(entry.ring, node.w, node.h, skin, q);
+            entry.ringQ = q;
           } else {
             entry.ring.clear();
           }

@@ -1537,7 +1537,7 @@ export function createOverlay(
     resizeWidth = 0;
     if (!resizeBox) return;
     const inset = uToPx(CHASSIS_INSET_U);
-    const width = labelStrokeWidth(skin, scale());
+    const width = labelStrokeWidth(skin, quantum());
     labelResize
       .rect(
         cellOriginX(resizeBox.anchor.cx) + inset,
@@ -1693,7 +1693,7 @@ export function createOverlay(
     }
     // The label's pending-size outline keeps the box's one-screen-pixel floor across a
     // zoom: re-stroked only when the floor moves the width.
-    if (resizeBox && labelStrokeWidth(skin, scale()) !== resizeWidth) paintLabelResize();
+    if (resizeBox && labelStrokeWidth(skin, quantum()) !== resizeWidth) paintLabelResize();
     // Reject flash: one-shot fault ease-out over REJECT_MS, then auto-clear.
     if (rejectBox) {
       if (rejectBornMs === null) rejectBornMs = nowMs;

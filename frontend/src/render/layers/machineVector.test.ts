@@ -761,6 +761,27 @@ describe('every non-idle state carries a NON-COLOUR cue on the board', () => {
     }
   });
 
+  it('a faulted machine re-plots its alert ring when the quantum moves: four rects of W(2u, q), whole edges', () => {
+    const node = makeNode({ state: state_tag.FAULTED, w: 2, h: 3 });
+    const scene = sceneOf(node);
+    let q = 1;
+    const layer = createMachineLayer(LOCKED_SKIN, () => q, countingBaker().make, () => q);
+    layer.draw(scene, 0);
+    for (const next of [1.3027, 1.181793212890625 * 1.3027, 2.8853387774251424]) {
+      q = next;
+      layer.draw(scene, 0);
+      const { ring } = vectorPartsOf(rootAt(layer));
+      const rects = chassisRectsOf(ring!);
+      expect(rects, `q ${q}`).toHaveLength(4);
+      const [top, right, bottom, left] = rects;
+      const want = Math.max(1, Math.round(LOCKED_SKIN.strokeDetail * q));
+      expect([top[3], right[2], bottom[3], left[2]].map((v) => Math.round(v * q)), `q ${q}`).toEqual([want, want, want, want]);
+      for (const [x, y, w, h] of rects) {
+        for (const v of [x, y, x + w, y + h]) expect(Math.abs(v * q - Math.round(v * q)) < 1e-6, `edge ${v} at q ${q}`).toBe(true);
+      }
+    }
+  });
+
   it('MOTION-05: a whole animation loop re-plots NOTHING and swaps no context', () => {
     // The claim the whole cue design rests on, made as a MEASUREMENT rather than as a
     // snapshot comparison, and the difference is the point. A first draft of this case
