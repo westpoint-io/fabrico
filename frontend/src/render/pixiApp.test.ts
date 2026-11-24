@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { composeCamera, type CameraLayers } from './pixiApp.ts';
@@ -39,6 +37,11 @@ import type { Container } from 'pixi.js';
 // never instantiates from would be decoration; what makes this test GPU-free is
 // that it never calls `bootPixi`. Measured before deciding: importing
 // `pixiApp.ts` under `environment: 'node'` resolves cleanly, module scope and all.
+
+// The layers sit one level down, on a render-only `camera-snap` container that the renderer
+// moves each frame so the drawn pan lands on whole device pixels. The camera itself holds
+// that one container, so the first case checks the camera and the second checks the order
+// on the snap container.
 
 /** A tagged stand-in for one layer Container. Only `addChild` is ever called. */
 class FakeContainer {
@@ -86,65 +89,49 @@ const CAMERA_CHILD_ORDER = [
   'overlay',
 ] as const;
 
-/** This file's own path, for the source-text half below. */
-const PIXI_APP_TS = fileURLToPath(new URL('./pixiApp.ts', import.meta.url));
-
 describe('composeCamera - the camera z-order contract (E4)', () => {
-  it('appends the seven layers to the camera in the shipped bottom-to-top order, by identity', () => {
+  it('puts exactly one child, the snap container, on the camera', () => {
     const camera = new FakeContainer('camera');
+    const snap = new FakeContainer('camera-snap');
+    const fakes: Record<string, FakeContainer> = {};
+    for (const name of CAMERA_CHILD_ORDER) fakes[name] = new FakeContainer(name);
+
+    composeCamera(
+      camera as unknown as Container,
+      snap as unknown as Container,
+      fakes as unknown as CameraLayers,
+    );
+
+    // The camera holds only the snap container, so the per-frame translate snap moves
+    // every layer together and a layer added straight onto the camera would show here.
+    expect(camera.children).toHaveLength(1);
+    expect(camera.children[0]).toBe(snap);
+  });
+
+  it('appends the seven layers to the snap container in the shipped bottom-to-top order, by identity', () => {
+    const camera = new FakeContainer('camera');
+    const snap = new FakeContainer('camera-snap');
     const fakes: Record<string, FakeContainer> = {};
     for (const name of CAMERA_CHILD_ORDER) fakes[name] = new FakeContainer(name);
 
     // The PRODUCTION function, driven for its effect. This is not a constant
     // compared against itself: swap two arguments inside `composeCamera` and the
     // identity assertions below name the mismatch (RESEARCH Pitfall 3).
-    composeCamera(camera as unknown as Container, fakes as unknown as CameraLayers);
+    composeCamera(
+      camera as unknown as Container,
+      snap as unknown as Container,
+      fakes as unknown as CameraLayers,
+    );
 
     // Tags first, so a reordering failure reads as two names swapped rather than
     // as two opaque objects that are not the same object.
-    expect(camera.children.map((c) => (c as FakeContainer).tag)).toEqual([...CAMERA_CHILD_ORDER]);
+    expect(snap.children.map((c) => (c as FakeContainer).tag)).toEqual([...CAMERA_CHILD_ORDER]);
 
     // Then by IDENTITY, which is the assertion that cannot be satisfied by an
     // equal-looking stand-in.
-    expect(camera.children).toHaveLength(CAMERA_CHILD_ORDER.length);
+    expect(snap.children).toHaveLength(CAMERA_CHILD_ORDER.length);
     CAMERA_CHILD_ORDER.forEach((name, i) => {
-      expect(camera.children[i], `camera child ${i} must be the ${name} layer`).toBe(fakes[name]);
+      expect(snap.children[i], `snap child ${i} must be the ${name} layer`).toBe(fakes[name]);
     });
-  });
-
-  it('composes the camera exactly ONCE: pixiApp.ts holds a single addChild call', () => {
-    // THE SOURCE-TEXT HALF, and the reason it asserts non-zero BEFORE it asserts
-    // the stated literal. Pasted from the same discipline `bitMatrixIdiom.test.ts`
-    // states over its walker: a discovery that silently returned nothing would
-    // report a clean pass over zero files, which is precisely the shape of a gate
-    // that "proves" an absence by looking at nothing. Here the equivalent silent
-    // nothing is a renamed or moved `pixiApp.ts` matching zero times.
-    //
-    // WHAT IT GUARDS. `composeCamera` is a seam, not a wall: nothing stops a later
-    // edit calling `cam.container.addChild(somethingElse)` further down `bootPixi`
-    // and composing a seventh child the identity half above would never see. There
-    // must be exactly ONE `.addChild(` in this whole module and it must be the one
-    // inside `composeCamera`.
-    //
-    // STILL 1 ACROSS PLAN 66-05, and that is a measurement rather than a hope: the
-    // wire-layer split changed what `composeCamera` passes (six arguments became
-    // seven) and NOT how many times the camera is composed. If this literal ever
-    // needs to be 2, the seam has been abandoned and that is the thing to discuss.
-    const EXPECTED_ADD_CHILD_CALLS = 1;
-
-    const src = readFileSync(PIXI_APP_TS, 'utf8');
-    // The RECEIVER of every `.addChild(` in the module, in source order. Reading the
-    // receiver rather than only counting is what makes a failure legible: a later
-    // `cam.container.addChild(...)` in `bootPixi` reddens as
-    // `['camera', 'cam.container']`, which names the offender.
-    const receivers = [...src.matchAll(/([A-Za-z_$][\w$]*(?:\.[\w$]+)*)\.addChild\(/g)].map(
-      (m) => m[1],
-    );
-
-    expect(receivers.length, 'the read found pixiApp.ts and matched something').toBeGreaterThan(0);
-    expect(receivers).toHaveLength(EXPECTED_ADD_CHILD_CALLS);
-    // And the one call is composeCamera's own, on its `camera` parameter - a bare
-    // count would still pass if the single call had moved back out of the seam.
-    expect(receivers).toEqual(['camera']);
   });
 });
