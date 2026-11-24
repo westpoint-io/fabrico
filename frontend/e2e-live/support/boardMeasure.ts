@@ -2582,6 +2582,14 @@ export const ALERT_PEAK_ALPHA = Math.max(...Array.from({ length: FRAMES }, (_, f
  */
 export const ALERT_ALPHA_MIN_SHARE = 0.4;
 
+/**
+ * How far under one device px an antialiased alert ring's effective width may read before it fails
+ * the floor. The ring is alpha-blended and the blend is rounded to 8 bits a channel, so a fully
+ * covered pixel reads its alpha to within about 0.01: the first live run read a ring exactly one
+ * device px wide at 0.997.
+ */
+export const ALERT_BLEND_ROUNDING = 0.02;
+
 /** The board ramp's grey direction, `ramp[4] - ramp[0]`, as a unit vector. */
 const GREY_AXIS: Rgb = (() => {
   const d = sub(rgbOf(LOCKED_SKIN.palette.ramp[4]), rgbOf(LOCKED_SKIN.palette.ramp[0]));
@@ -3165,7 +3173,7 @@ export function gradeOverlayRings(rows: readonly OverlayRingRow[], cell: Capture
 /**
  * Grade the alert-ring property. At every rings zoom each side that isn't covered must be measured,
  * have no gap along it, and be at least one device px on every line (a core with antialiasing as
- * shipped, an effective width with it on). At zoom 1 and the two boot zooms its sides must also read
+ * shipped, an effective width with it on, less `ALERT_BLEND_ROUNDING`). At zoom 1 and the two boot zooms its sides must also read
  * the table width `W(2u, q)` and match each other. Keys: `<id>:alert-<side>`.
  */
 export function gradeAlertRing(rows: readonly AlertRingRow[], cell: CaptureCell, antialiased: boolean): Grade {
@@ -3183,7 +3191,7 @@ export function gradeAlertRing(rows: readonly AlertRingRow[], cell: CaptureCell,
       }
       if (s.gaps > 0) off.add(key, false, `${who} ${side}: a gap, no ring on ${s.gaps} of ${s.lines} lines along the side`);
       if (!antialiased && s.minCore < 1) off.add(key, false, `${who} ${side}: core ${s.minCore} device px on some line, under 1`);
-      if (antialiased && s.minEffective < 1) off.add(key, false, `${who} ${side}: effective width ${s.minEffective} device px on some line, under 1`);
+      if (antialiased && s.minEffective < 1 - ALERT_BLEND_ROUNDING) off.add(key, false, `${who} ${side}: effective width ${s.minEffective} device px on some line, under 1`);
       if (s.gaps < s.lines) measured.push({ side, core: s.core, effective: s.effective });
     }
     if (!sidesHeld) continue;

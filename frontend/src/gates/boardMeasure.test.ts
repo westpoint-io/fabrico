@@ -1962,6 +1962,8 @@ describe('overlay rings: the rotate handle ring', () => {
   });
 });
 
+const AA_ON_HALF: CaptureCell = { dpr: 1, aa: 'on', zoom: 0.5 };
+
 /** A faulted 2x2 on cells (1,1) to (2,2): its alert ring 2 to 4 px outside the box, pixels 28, 29 and 98, 99. */
 const FAULT_NODE: CaptureNode = { ...NODE, id: 3, state: state_tag.FAULTED };
 
@@ -2000,6 +2002,25 @@ describe('alert ring: four equal sides, continuous, at least one device pixel wi
     const g = gradeAlertRing([row], AT_HALF, false);
     expect(g.offenders).toEqual([expect.objectContaining({ key: `${FAULT_NODE.id}:alert-bottom`, unmeasured: false })]);
     expect(g.explain).toMatch(/gap/);
+  });
+
+  it('reads an antialiased ring one device px wide through 8-bit blend rounding as on the floor, and a 0.9 px ring under it', () => {
+    // The first live run read 0.997 here: the 0.8 blend lands a hair under 0.8 once it is rounded to 8 bits a channel.
+    const oneRow = (t: number) => {
+      const img = blank();
+      const ink = blend(FAULT, 0.797 * t);
+      for (let a = 28; a <= 99; a++) {
+        paint(img, 29, a, ink);
+        paint(img, a, 29, ink);
+        paint(img, 98, a, ink);
+        paint(img, a, 98, ink);
+      }
+      return measureAlertRing(img, facts({ nodes: [FAULT_NODE] }), FAULT_NODE);
+    };
+    expect(gradeAlertRing([oneRow(1)], AA_ON_HALF, true).offenders).toEqual([]);
+    const thin = gradeAlertRing([oneRow(0.9)], AA_ON_HALF, true);
+    expect(thin.offenders.map((o) => o.key)).toEqual(['top', 'right', 'bottom', 'left'].map((s) => `${FAULT_NODE.id}:alert-${s}`));
+    expect(thin.explain).toMatch(/under 1/);
   });
 
   it('refuses a ring drawn far below its peak alpha rather than reading a thinner ring', () => {
