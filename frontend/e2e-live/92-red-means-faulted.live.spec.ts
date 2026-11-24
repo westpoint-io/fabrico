@@ -27,6 +27,7 @@ import {
   type SceneFacts,
 } from './support/oracle';
 import { pauseAndSettle, transport } from './support/beltBoard';
+import { pauseAtFault } from './support/faultPause';
 import { addWaitBudget, frameBudgetMs } from '../e2e/support/frameSampler';
 import { CELL, colorOracles, nubAnchor, rampOracles } from '../shared/geometry';
 import { isRedPixel, redPixelCount } from '../shared/redPixel';
@@ -120,8 +121,6 @@ const LOD_MIN_MACHINE_PX = 16;
 /** Pixels around a machine's box the fault probe reads (`87-factory-two-emits`): the alert ring
  *  sits a few px outside the box edge, so a third of a cell covers it. */
 const RING_MARGIN = Math.round(CELL / 3);
-/** Steps tried while looking for a FAULTED tick on the paused demo. */
-const FAULT_STEP_BOUND = 400;
 /** Past the stranded ring's 5 s pulse (ALERT_SETTLE_AT_MS, about 5142 ms) with margin. */
 const RING_SETTLED_MS = 6000;
 /** Half the side of the clip read around a stranded ring (r 8, stroke 2, at 100%). */
@@ -263,24 +262,6 @@ async function viewportRedPoints(page: Page): Promise<Array<{ x: number; y: numb
 async function clipRedCount(page: Page, clip: { x: number; y: number; width: number; height: number }): Promise<number> {
   const png = PNG.sync.read(await captureClip(page, clip));
   return redPixelCount(png.data);
-}
-
-/** Pause, then Step until the model reads a FAULTED node. Answers the tick and the faulted ids. */
-async function pauseAtFault(page: Page): Promise<{ tick: number; faulted: NodeFacts[] }> {
-  await pauseAndSettle(page, 'the cold demo');
-  addWaitBudget(frameBudgetMs(FAULT_STEP_BOUND * 6), `up to ${FAULT_STEP_BOUND} steps looking for a FAULTED tick`);
-  const step = page.getByRole('button', { name: 'Step' });
-  for (let i = 0; i < FAULT_STEP_BOUND; i++) {
-    const s = await readScene(page);
-    const faulted = s.nodes.filter((n) => n.state === STATE_FAULTED);
-    if (faulted.length > 0) {
-      console.log(`P92-CHROME-18 faulted tick=${s.tick} after ${i} steps nodes=${faulted.map((n) => `${n.id}:${n.kind}`).join(',')}`);
-      return { tick: s.tick, faulted };
-    }
-    await step.click();
-    await pollScene(page, (x) => x.tick > s.tick, { message: `one Step advanced the paused demo past tick ${s.tick}` }).toBe(true);
-  }
-  throw new Error(`no node read FAULTED within ${FAULT_STEP_BOUND} steps of the paused demo`);
 }
 
 /** Rotate a placed node via the on-canvas handle (CCW with Shift); waits for the ports re-stamp. */

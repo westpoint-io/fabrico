@@ -12,6 +12,11 @@
 // For the glyph, port and belt properties it also reads where each machine's glyph is drawn and
 // which art it is (`glyphSubjectOn`, `glyphBoxOn`, read off the live Pixi objects), each port's
 // catalog index, and each belt's drawn tiles, docks and plotted junction collars.
+//
+// For the rings step it reads what the pointer and the selection put on the board: the cell the
+// hover ring was drawn around (`hoveredCell`), the selected machine (`selectedNode`) and the centre
+// of its rotate handle (`rotateHandleCentre`). On a capture with no hover and no selection all
+// three read null.
 
 export interface CaptureRect {
   left: number;
@@ -84,8 +89,9 @@ export interface CaptureFacts {
   /**
    * Client rectangles of chrome that floats over the board without claiming a canvas edge, in
    * CSS px: the toolbar's status strip, which hangs below the toolbar while it holds the status
-   * or the scene badge. Only masked, never cut off the canvas, so the tile plan is unchanged.
-   * Absent on facts recorded before it was collected.
+   * or the scene badge, and the delete control a selected machine shows beside its selection
+   * ring. Only masked, never cut off the canvas, so the tile plan is unchanged. Absent on facts
+   * recorded before it was collected.
    */
   overlays?: CaptureRect[];
   /** The live context's `getContextAttributes().antialias` and `SAMPLES`; null with no context. */
@@ -100,6 +106,12 @@ export interface CaptureFacts {
   alertRings: { x: number; y: number }[];
   /** Every belt in the scene, in id order. */
   belts: CaptureBelt[];
+  /** `window.__fabrico.hoveredCell()`: the cell the hover ring is drawn around, or null. Absent on facts recorded before it was collected. */
+  hoveredCell?: { cx: number; cy: number } | null;
+  /** `window.__fabrico.selectedNode()`: the selected machine's id, or null. Absent on facts recorded before it was collected. */
+  selectedNode?: number | null;
+  /** `window.__fabrico.rotateHandleCentre()`: the rotate handle's centre in world px, or null. Absent on facts recorded before it was collected. */
+  rotateHandle?: { x: number; y: number } | null;
 }
 
 /** Read every fact a capture is measured against. Read-only; see the file header. */
@@ -128,6 +140,9 @@ export function collectCaptureFacts(): CaptureFacts {
     glyphSubjectOn(id: number): string | null;
     glyphBoxOn(id: number): { x: number; y: number; w: number; h: number; footW: number; footH: number } | null;
     beltCollarCentresOn(id: number): { x: number; y: number }[];
+    hoveredCell(): { cx: number; cy: number } | null;
+    selectedNode(): number | null;
+    rotateHandleCentre(): { x: number; y: number } | null;
   };
   const hook = (window as unknown as { __fabrico?: Hook }).__fabrico;
   if (hook === undefined) throw new Error('collectCaptureFacts: window.__fabrico is not installed');
@@ -164,7 +179,10 @@ export function collectCaptureFacts(): CaptureFacts {
       };
     }),
     panels: Array.from(document.querySelectorAll('.fab-panel')).map(rectOf),
-    overlays: Array.from(document.querySelectorAll('[data-fab-status-strip]'))
+    overlays: [
+      ...Array.from(document.querySelectorAll('[data-fab-status-strip]')),
+      ...Array.from(document.querySelectorAll('.fab-delete-control')).filter((el) => getComputedStyle(el).visibility !== 'hidden'),
+    ]
       .map(rectOf)
       .filter((r) => r.width > 0 && r.height > 0),
     gl: {
@@ -185,5 +203,14 @@ export function collectCaptureFacts(): CaptureFacts {
       docks: b.docks.map((d) => ({ end: d.end, node: d.node, port: d.port })),
       collars: hook.beltCollarCentresOn(b.id).map((p) => ({ x: p.x, y: p.y })),
     })),
+    hoveredCell: (() => {
+      const c = hook.hoveredCell();
+      return c === null ? null : { cx: c.cx, cy: c.cy };
+    })(),
+    selectedNode: hook.selectedNode(),
+    rotateHandle: (() => {
+      const c = hook.rotateHandleCentre();
+      return c === null ? null : { x: c.x, y: c.y };
+    })(),
   };
 }

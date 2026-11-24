@@ -56,14 +56,18 @@ export const PROPERTY_IDS: readonly PropertyId[] = ['outline-sides', 'glyph-stro
 export const MARKER_BOUND_ZOOMS: readonly number[] = [0.25, 0.5, 0.75];
 
 /**
- * Which of a boot's two capture passes a property is graded from.
+ * Which of a boot's three capture passes a property is graded from.
  *
  * - `board`: the board after the toolbar's Pause. Pause drains the board before it holds, so no
  *   item is in flight and nothing on a belt is masked by a dot. Every property but `dot-in-cell`.
  * - `items`: the board held by one Step taken while it plays, so the items in flight stay on their
  *   belts. Captured at `MARKER_BOUND_ZOOMS` only, and graded for `dot-in-cell` only.
+ * - `rings`: the board held on a tick where a machine reads FAULTED, with one machine selected
+ *   through a click and the real pointer resting on another, so the hover ring, the selection
+ *   outline, the rotate handle and the alert ring are all on screen. Captured at `RINGS_ZOOMS`.
+ *   No property reads it before the ring properties are added.
  */
-export type CapturePass = 'board' | 'items';
+export type CapturePass = 'board' | 'items' | 'rings';
 
 /** The pass a property's cells are graded from. */
 export function capturePassFor(property: PropertyId): CapturePass {
@@ -107,6 +111,13 @@ export const CAPTURE_ZOOMS: readonly CaptureZoom[] = (() => {
   const near = zooms.some((z) => typeof z === 'number' && Math.abs(z - FULLSCREEN_BOOT_ZOOM) < ZOOM_DEDUP);
   return near ? zooms : [...zooms, FULLSCREEN_BOOT_ZOOM];
 })();
+
+/**
+ * The zooms the rings pass captures at: every zoom from 0.5 to 4 where machines draw as vectors,
+ * the two boot zooms included, in this order. 0.25 is left out: machines draw as kind blocks there,
+ * with no alert ring.
+ */
+export const RINGS_ZOOMS: readonly CaptureZoom[] = [0.5, 0.75, 1, 'boot', 2, FULLSCREEN_BOOT_ZOOM, 4];
 
 /** True for a zoom the board opens at: the 1600x1000 fit (`boot`) and the full-screen fit. */
 export function isBootZoom(zoom: CaptureZoom): boolean {
@@ -260,7 +271,10 @@ export interface CaptureEntry {
   zoomId: string;
   /** The tile's place in its zoom's tile order, from 0. */
   tile: number;
-  /** The PNG, relative to `CAPTURE_ROOT`: `z-<zoom>-t<tile>.png`, or `z-<zoom>-items-t<tile>.png` in the items pass. */
+  /**
+   * The PNG, relative to `CAPTURE_ROOT`: `z-<zoom>-t<tile>.png`, `z-<zoom>-items-t<tile>.png` in the
+   * items pass, `z-<zoom>-rings-t<tile>.png` in the rings pass.
+   */
   png: string;
   /** The camera scale the board's own fit landed on at this boot, read before any wheel. */
   bootScale: number;

@@ -429,6 +429,21 @@ declare global {
        */
       selectedBelt(): number | null;
       /**
+       * The cell the overlay's hover ring was last drawn around, or `null` when the gesture layer
+       * cleared it (the pointer left the board, or a nub, handle or rotate handle took the hover).
+       * Recorded at the one call site that hands the overlay to the gesture layer, from the cell
+       * the gesture layer passed to `hoverRing`, so it is what the board was asked to draw, never
+       * where a check thinks the pointer is. A fresh plain object. Read-only, no setter, no Pixi
+       * ref (T-14-FABRICO-RO). Read by the capture set's rings step.
+       */
+      hoveredCell(): { cx: number; cy: number } | null;
+      /**
+       * The selected machine's rotate handle centre in world px, delegating to
+       * `OverlayApi.rotateHandleCenter()`, or `null` with no handle drawn (nothing selected, a
+       * belt or a label selected). A fresh plain object. Read-only, no setter, no Pixi ref.
+       */
+      rotateHandleCentre(): { x: number; y: number } | null;
+      /**
        * The label PENDING-SIZE OUTLINE probe (phase 76, plan 76-03, 76-UI-SPEC 5.4): what
        * the overlay's `label-resize-preview` Graphics PLOTTED, read back off its own
        * instructions (stroke colour, alpha and width, the rectangle in world px, whether
@@ -1972,6 +1987,9 @@ export function App() {
   // drives both), so at most one of them is ever non-null.
   const selectedBeltRef = useRef<number | null>(null);
   selectedBeltRef.current = selectedBelt;
+  // The cell the gesture layer last asked the overlay to ring on hover (`hoveredCell` on the
+  // test hook), written by the overlay handed to the gesture controller below, never by React.
+  const hoveredCellRef = useRef<{ cx: number; cy: number } | null>(null);
   // CR-01, the 76-17 refuter round: the SELECTION EPOCH (`selectionEpoch.ts`), one number
   // per selection rather than per render handle. `liveEpoch` is moved synchronously by
   // `onSelect`, `onSelectBelt` and the keyframe branch, and never written from a render;
@@ -3523,6 +3541,13 @@ export function App() {
         // The 76-17 refuter round: the live belt selection ref, read-only, the belt
         // channel's twin of `selectedNode` above.
         selectedBelt: () => selectedBeltRef.current,
+        // The hover ring's cell as the gesture layer asked for it, and the rotate handle's centre
+        // as the overlay holds it: fresh plain objects, read-only.
+        hoveredCell: () => (hoveredCellRef.current === null ? null : { cx: hoveredCellRef.current.cx, cy: hoveredCellRef.current.cy }),
+        rotateHandleCentre: () => {
+          const c = handle.overlay.rotateHandleCenter();
+          return c === null ? null : { x: c.x, y: c.y };
+        },
         // Plan 76-03: the label's pending-size outline, read back off the overlay's
         // `label-resize-preview` Graphics, or null when it holds nothing.
         labelResizePreview: () => handle.overlay.labelResizePreview(),
@@ -4061,7 +4086,19 @@ export function App() {
       gesturesRef.current = createGestureController({
         canvas: handle.app.canvas as HTMLCanvasElement,
         cam: handle.cam,
-        overlay: handle.overlay,
+        // The shipped overlay, with its hover ring paint and clear passed straight through and the
+        // cell recorded on the way, so `hoveredCell` reads what the board was asked to draw.
+        overlay: {
+          ...handle.overlay,
+          hoverRing: (cell) => {
+            hoveredCellRef.current = { cx: cell.cx, cy: cell.cy };
+            handle.overlay.hoverRing(cell);
+          },
+          clearHover: () => {
+            hoveredCellRef.current = null;
+            handle.overlay.clearHover();
+          },
+        },
         getScene: () => handle.sceneState,
         // ERR-01: every gesture goes through the ONE send seam, so a refusal the
         // host returns for a placement, a draw or a dock reaches the message surface
