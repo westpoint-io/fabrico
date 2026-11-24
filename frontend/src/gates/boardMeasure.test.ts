@@ -26,6 +26,7 @@ import {
   gradeBeltDash,
   gradeCapInCell,
   gradeCell,
+  gradeDotInCell,
   gradeFaultRing,
   gradeGlyphStrokes,
   gradeOutlineSides,
@@ -35,6 +36,7 @@ import {
   measureBeltDash,
   measureCapWidth,
   measureCapture,
+  measureDotWidth,
   measureFaultRing,
   measureGlyphStrokes,
   measureRailWidth,
@@ -646,6 +648,7 @@ describe('the declared rows', () => {
       'rail-vs-outline': /^\d+:rail$/,
       'cap-in-cell': /^\d+:collar-\d+$/,
       'belt-band': /^\d+:band-\d+$/,
+      'dot-in-cell': /^dot-\d+$/,
     };
     const tagOf: Record<PropertyId, DeclaredDefect['fixes']> = {
       'outline-sides': 'STRK-01',
@@ -655,6 +658,7 @@ describe('the declared rows', () => {
       'rail-vs-outline': 'STRK-03',
       'cap-in-cell': 'STRK-03',
       'belt-band': 'STRK-04',
+      'dot-in-cell': 'STRK-03',
     };
     for (const row of DECLARED_DEFECTS) {
       expect(row.offenders.length, row.why).toBeGreaterThan(0);
@@ -1415,6 +1419,119 @@ describe('cap in cell: a belt end cap no wider than one cell, nor than the size 
   });
 });
 
+// --- item dots against the size table (dot-in-cell, STRK-03, plan 108-06) ----------------------
+
+const DOT_INK = LOCKED_SKIN.palette.accents.item;
+
+/**
+ * Item dot facts: no machine, scale `scale`, ratio 1, one dot per world point. At scale 0.25 the
+ * world point (96, 80) lands on device (24, 20), a pixel corner as a drawn dot's snapped centre is.
+ */
+const dotFacts = (scale: number, dots: { x: number; y: number }[], over: Partial<CaptureFacts> = {}) =>
+  facts({ camera: { x: 0, y: 0, scale }, nodes: [], itemDots: dots, ...over });
+
+/** A square dot `n` device px on a side around the pixel corner (`cx`, `cy`), so both runs through its centre read `n`. */
+function dotBlock(img: DecodedImage, cx: number, cy: number, n: number, colour: number = DOT_INK): void {
+  const lo = Math.floor(n / 2);
+  fillRect(img, cx - lo, cy - lo, cx - lo + n - 1, cy - lo + n - 1, colour);
+}
+
+describe('dot in cell: an item dot no wider than its cell, nor than the size table allows', () => {
+  it('at 0.25 and ratio 1 passes a 3 px dot and a 4 px dot (the bound, ceil(2.8) + 1), and fails a 5 px dot', () => {
+    for (const [n, fails] of [
+      [3, false],
+      [4, false],
+      [5, true],
+    ] as const) {
+      const img = blank();
+      dotBlock(img, 24, 20, n);
+      const f = dotFacts(0.25, [{ x: 96, y: 80 }]);
+      const width = measureDotWidth(img, f, f.itemDots[0]);
+      expect(width, `${n} px`).toMatchObject({ measured: true, widthPx: n });
+      const tile = measureTileProperties(img, f);
+      expect(tile.subjects['dot-in-cell']).toEqual(['dot-0']);
+      expect(tile.measurements['dot-in-cell']).toEqual([expect.objectContaining({ dot: 0, cellPx: 8, tablePx: 4 })]);
+      const offenders = gradeDotInCell(tile.measurements['dot-in-cell'], AT_QUARTER).offenders;
+      if (!fails) expect(offenders, `${n} px`).toEqual([]);
+      else {
+        expect(offenders).toEqual([expect.objectContaining({ key: 'dot-0', unmeasured: false })]);
+        expect(offenders[0].text).toMatch(/5 device px wide, over the size table's 4 px/);
+      }
+    }
+  });
+
+  it('at 0.5 passes a 7 px dot (the bound, ceil(5.6) + 1) and fails an 8 px dot', () => {
+    for (const [n, fails] of [
+      [7, false],
+      [8, true],
+    ] as const) {
+      const img = blank();
+      dotBlock(img, 48, 40, n);
+      const tile = measureTileProperties(img, dotFacts(0.5, [{ x: 96, y: 80 }]));
+      const rows = tile.measurements['dot-in-cell'];
+      expect(rows).toEqual([expect.objectContaining({ dot: 0, cellPx: 16, tablePx: 7, width: expect.objectContaining({ measured: true, widthPx: n }) })]);
+      const offenders = gradeDotInCell(rows, AT_HALF).offenders;
+      expect(offenders.length, `${n} px`).toBe(fails ? 1 : 0);
+    }
+  });
+
+  it('fails a dot wider than its cell', () => {
+    const img = blank();
+    dotBlock(img, 24, 20, 9);
+    const tile = measureTileProperties(img, dotFacts(0.25, [{ x: 96, y: 80 }]));
+    const offenders = gradeDotInCell(tile.measurements['dot-in-cell'], AT_QUARTER).offenders;
+    expect(offenders).toHaveLength(1);
+    expect(offenders[0].text).toMatch(/in a cell of 8 px/);
+  });
+
+  it('reads each of a row of touching dots along a belt by its run across the belt, not the merged run along it', () => {
+    // At 0.25 the slot pitch is 2 device px and a dot is about 3 across, so a full belt's dots touch.
+    const img = blank();
+    for (let k = 0; k < 4; k++) dotBlock(img, 20 + 2 * k, 20, 3);
+    const f = dotFacts(0.25, [0, 1, 2, 3].map((k) => ({ x: 80 + 8 * k, y: 80 })));
+    const rows = measureTileProperties(img, f).measurements['dot-in-cell'];
+    expect(rows).toHaveLength(4);
+    for (const r of rows) expect(r.width).toMatchObject({ measured: true, widthPx: 3 });
+    expect(gradeDotInCell(rows, AT_QUARTER).offenders).toEqual([]);
+  });
+
+  it('counts a dot with no dot ink at its centre as an unmeasured offender', () => {
+    const tile = measureTileProperties(blank(), dotFacts(0.25, [{ x: 96, y: 80 }]));
+    expect(tile.measurements['dot-in-cell']).toEqual([expect.objectContaining({ width: expect.objectContaining({ measured: false }) })]);
+    expect(gradeDotInCell(tile.measurements['dot-in-cell'], AT_QUARTER).offenders).toEqual([expect.objectContaining({ key: 'dot-0', unmeasured: true })]);
+  });
+
+  it('skips a dot under a cable, a label or a machine: it is not a subject, and with no other dot the cell has none', () => {
+    const img = blank();
+    dotBlock(img, 24, 20, 5);
+    const under: Partial<CaptureFacts>[] = [
+      { cables: [[{ x: 64, y: 80 }, { x: 128, y: 80 }]] },
+      { nodes: [{ ...NODE, id: 4, cells: [[3, 2]], isLabel: true }] },
+      { nodes: [{ ...NODE, id: 5, cells: [[3, 2]] }] },
+    ];
+    for (const over of under) {
+      const tile = measureTileProperties(img, dotFacts(0.25, [{ x: 96, y: 80 }], over));
+      expect(tile.subjects['dot-in-cell'], JSON.stringify(over)).toEqual([]);
+      expect(gradeCell('dot-in-cell', AT_QUARTER, [tile]).offenders).toEqual([expect.objectContaining({ key: 'no-subjects', unmeasured: true })]);
+    }
+  });
+
+  it('a dot that a chrome panel covers in every tile is a never-clear offender, never a pass', () => {
+    const img = blank();
+    dotBlock(img, 24, 20, 3);
+    const tile = measureTileProperties(img, dotFacts(0.25, [{ x: 96, y: 80 }], { panels: [{ left: 16, top: 12, width: 20, height: 20 }] }));
+    expect(tile.subjects['dot-in-cell']).toEqual(['dot-0']);
+    expect(tile.measurements['dot-in-cell']).toEqual([]);
+    expect(gradeCell('dot-in-cell', AT_QUARTER, [tile]).offenders).toEqual([expect.objectContaining({ key: 'dot-0:never-clear', unmeasured: true })]);
+  });
+
+  it('is graded at zooms 0.25, 0.5 and 0.75 only, at every boot', () => {
+    const zooms = [...new Set(gradingCells('dot-in-cell').map((c) => c.zoom))];
+    expect(zooms).toEqual([0.25, 0.5, 0.75]);
+    expect(gradingCells('dot-in-cell')).toHaveLength(3 * CAPTURE_BOOTS.length);
+  });
+});
+
 // --- every grading cell fails when it finds nothing to grade -----------------------------------
 
 describe('a cell with no subject for its property fails', () => {
@@ -1479,6 +1596,13 @@ describe('a cell with no subject for its property fails', () => {
     const img = blank();
     bandBelt(img);
     passes('belt-band', SHIPPED_AT_1, measureTileProperties(img, facts({ nodes: [], belts: [one] })));
+  });
+
+  it('no subjects, dot-in-cell: a cell with no item dot fails, and one clean dot passes', () => {
+    noSubject('dot-in-cell', AT_QUARTER, measureTileProperties(blank(), dotFacts(0.25, [])));
+    const img = blank();
+    dotBlock(img, 24, 20, 3);
+    passes('dot-in-cell', AT_QUARTER, measureTileProperties(img, dotFacts(0.25, [{ x: 96, y: 80 }])));
   });
 
   it('declared cell: no subjects, glyph-strokes: throws and never reaches the expected-failure mark', () => {
@@ -1582,8 +1706,8 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
   const tileOf = (m: MachineOutline, antialias: boolean | null): TileRecord => ({
     scene: [{ nodeId: m.nodeId, kind: m.kind }],
     gl: { antialias, samples: antialias === true ? 4 : 0 },
-    subjects: { 'outline-sides': [String(m.nodeId)], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [] },
-    measurements: { 'outline-sides': [m], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [] },
+    subjects: { 'outline-sides': [String(m.nodeId)], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [], 'dot-in-cell': [] },
+    measurements: { 'outline-sides': [m], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [], 'dot-in-cell': [] },
   });
 
   it('fails a shipped cell whose four sides read core 3 fringe 2, which the cores alone would pass', () => {
