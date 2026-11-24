@@ -54,7 +54,7 @@
 // device-pixel boundary rather than half-covering two of them.
 
 import { BELT_DASH_PERIOD, BELT_GEOM, CELL } from '../../../shared/geometry';
-import { quantumOf, W } from '../sizeTable';
+import { guide, quantumOf, W } from '../sizeTable';
 
 /**
  * What one emitted path is FOR, so the painter can ink it.
@@ -221,7 +221,9 @@ export interface RailBand {
  *     lane is symmetric BY CONSTRUCTION. Computing the two edges independently would
  *     break symmetry: rounding a negative half-integer does not mirror rounding a
  *     positive one (`Math.round(-7.5)` is -7 while `Math.round(7.5)` is 8).
- *   - `t = max(1, round(rail * q))` - **the `max(1, ...)` IS the whole fix.** The
+ *   - `t = guide(rail, q)`, the size table's rail guide entry: `max(1, round(rail * q))`
+ *     capped at the chassis outline's width, a cap the 2 px rail never reaches against the
+ *     3 px outline. **The `max(1, ...)` IS the whole fix.** The
  *     `round` keeps apparent weight within half a device pixel of the ideal at every
  *     quantum, rather than letting the rail fatten as it must not (axis 2 is locked)
  *     or thin as it must not (this defect).
@@ -246,7 +248,7 @@ export function railBandAt(quantum: number): RailBand {
   return {
     quantum: q,
     d: Math.round(LANE * q),
-    t: Math.max(1, Math.round(BELT_GEOM.rail * q)),
+    t: guide(BELT_GEOM.rail, q),
     over: Math.ceil(HALF * q) / q - HALF,
   };
 }

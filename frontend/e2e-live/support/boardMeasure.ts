@@ -8,6 +8,7 @@ import {
   U_TO_PX,
   W,
   beltCapRadius,
+  cableWidth,
   chassisBand,
   collarRingRadius,
   collarRingStroke,
@@ -32,7 +33,6 @@ import {
   dockPort,
 } from '../../src/protocol/ports';
 import type { BeltView, NodeView } from '../../src/protocol/decode';
-import { CABLE_WIDTH } from '../../src/render/cableGeometry';
 import { DOT_SIZE, itemDotGrow, snapToDevicePixel } from '../../src/render/layers/items';
 import { railBandAt, straightTickCommands, treadBandAt } from '../../src/render/synth/beltGeometry';
 import { isDotInk, type DecodedImage } from './canvasDots';
@@ -386,14 +386,16 @@ function labelMasks(facts: CaptureFacts): MaskRect[] {
 /** Each resting cable segment, as wide as its stroke, as a device-px mask one device px wider. */
 function cableMasks(facts: CaptureFacts): MaskRect[] {
   const out: MaskRect[] = [];
-  // A cable is drawn `CABLE_WIDTH` world px wide, and never thinner than one screen px.
-  const halfCable = Math.max(CABLE_WIDTH / 2, 0.5 / facts.camera.scale);
+  // A cable is drawn the size table's cable width: its 2 world px scaled with the board in whole
+  // device px, at least one CSS px, at most the chassis outline.
+  const q = deviceScale(facts);
+  const halfCable = cableWidth(q, facts.dpr) / q / 2;
   for (const line of facts.cables) {
     for (let i = 0; i + 1 < line.length; i++) {
-      const p = line[i];
-      const q = line[i + 1];
+      const a = line[i];
+      const b = line[i + 1];
       out.push(
-        worldBoxMask(facts, Math.min(p.x, q.x) - halfCable, Math.min(p.y, q.y) - halfCable, Math.max(p.x, q.x) + halfCable, Math.max(p.y, q.y) + halfCable, 'a cable', MASK_CLEARANCE_PX),
+        worldBoxMask(facts, Math.min(a.x, b.x) - halfCable, Math.min(a.y, b.y) - halfCable, Math.max(a.x, b.x) + halfCable, Math.max(a.y, b.y) + halfCable, 'a cable', MASK_CLEARANCE_PX),
       );
     }
   }

@@ -50,11 +50,11 @@ import {
   type ResolvedNub,
 } from '../cableGeometry';
 import { NUB_HALF, PORT_ROLE } from '../../protocol/ports';
-import { HEAD_R, MIN_CABLE_SCREEN_PX } from '../sizeTable';
+import { HEAD_R, MIN_CABLE_SCREEN_PX, SIZE_TABLE, cableWidth, markerAcross, quantumOf } from '../sizeTable';
 import { machine_kind } from '../../protocol/kinds';
 import { inletGlyphRects } from './inletGlyph';
 import { plottedPolylines } from './overlay';
-import { snapToDevicePixel, itemDotGrow } from './items';
+import { snapToDevicePixel } from './items';
 import type { Skin } from '../synth/skin';
 import type { SceneState } from '../sceneState';
 import type { NodeView, TileView, WireDockView } from '../../protocol/decode';
@@ -134,50 +134,45 @@ export { CABLE_LANE_OFFSET };
 export const CABLE_ALPHA_IDLE = 1;
 
 /**
- * THE CABLE'S MINIMUM SCREEN WIDTH, in screen (device) px at a device pixel ratio of 1
- * (plan 75-10, CABLE-07, 75-WALK.md GAP LOW-ZOOM).
+ * THE CABLE'S WIDTH: the size table's cable guide rule (`sizeTable.ts` `cableWidth`).
  *
- * WHAT WAS MEASURED. Both walks on the real binary moved a cable at 25% zoom and saw
- * little or none of its re-route mark. `CABLE_WIDTH` is 2 world px, which at the camera's
- * `MIN_ZOOM` 0.25 is HALF a screen pixel. At 0.25 every cell centre lands on a whole
- * device pixel (16 x 0.25 = 4) and the lane puts the cable half a device pixel off it, so
- * a half-pixel strip covers a pixel centre at one camera origin and none at the origin
- * half a pixel over: `e2e/cable-min-zoom.spec.ts` read 32 of 64 shipped runs with EVERY
- * position empty (origins 0.5 and 0.75 device px across the line) on the unchanged layer.
+ * `CABLE_WIDTH` (2 world px) scaled with the board, in whole device px, never under one CSS px
+ * (`MIN_CABLE_SCREEN_PX` times the pixel ratio, rounded) and never wider than the chassis outline
+ * at the same quantum, so a cable never outweighs the machines it connects.
  *
- * WHY ONE. A one-pixel strip is the narrowest stroke that always covers a pixel centre
- * with antialias off, at any camera origin and any device pixel ratio of 1 or more: any
- * half-open interval one pixel long holds exactly one pixel centre. The pixel gate above
- * sweeps 16 origins and reads zero gaps at this value.
+ * WHY THE FLOOR. Both walks on the real binary moved a cable at 25% zoom and saw little or none
+ * of its re-route mark: 2 world px there is half a screen pixel, and with antialiasing off a
+ * half-pixel strip covers a pixel centre at one camera origin and none at the origin half a pixel
+ * over (`e2e/cable-min-zoom.spec.ts`). A one-pixel strip always covers one pixel centre.
  *
- * WHY ON THE ZOOM ALONE, not the device quantum. The same shape as `itemDotGrow` and
- * `nubHitRadiusWorld`: a screen-size floor that grows in world units as the camera zooms
- * out. At a device pixel ratio above 1 a screen pixel is several device pixels, so the
- * floor is conservative there, never short.
- *
- * WHAT DELIBERATELY DOES NOT FOLLOW. The lane offset (`CABLE_LANE_OFFSET`, 2 world px)
- * stays put, so at 25% a forward cable and its return, each now one screen pixel wide and
- * half a pixel apart, abut as one two-pixel band. Separating them there would mean a
- * scale-dependent route geometry, which the drag preview and the comet would then have to
- * share; the pair still reads as one connection. The prong stem, the nub squares and the
- * comets are untouched: the stem draws only at full zoom, and the comets carry their own
- * `itemDotGrow` floor.
+ * WHAT DELIBERATELY DOES NOT FOLLOW. The lane offset (`CABLE_LANE_OFFSET`, 2 world px) stays put,
+ * so at 25% a forward cable and its return abut as one band; separating them would mean a
+ * scale-dependent route geometry the drag preview and the comet would have to share. The prong
+ * stem draws only at full zoom, and the comet head has its own marker entry
+ * ({@link cometHeadGrow}).
  */
 // `MIN_CABLE_SCREEN_PX` (1 CSS px) lives in the Pixi-free size table beside the cable's guide
-// entry, which keeps the same minimum, and is re-exported here.
+// entry and is re-exported here for the machine layer's label border.
 export { MIN_CABLE_SCREEN_PX };
 
 /**
- * The world-px width BOTH cable strokes (the resting cable and the re-route mark) are
- * drawn at, for camera zoom `scale`: `CABLE_WIDTH`, or {@link MIN_CABLE_SCREEN_PX} screen
- * px in world units when that is wider. At zoom 0.5 and above it is the identity (2 world
- * px), so nothing a user sees at 50% or more moves and no pixel-guard baseline (all drawn
- * at zoom 1) moves; at 25% it is 4 world px. A non-finite or non-positive scale returns
- * `CABLE_WIDTH` rather than an infinite or negative width.
+ * The world-px width both cable strokes (the resting cable and the re-route mark) are drawn at,
+ * at device quantum `q` and pixel ratio `dpr`: the cable guide width in device px over `q`. 2 world
+ * px at zoom 0.5 and above at ratio 1; 4 world px (one device px) at zoom 0.25. A quantum that is
+ * not a finite number above 0 returns `CABLE_WIDTH`.
  */
-export function cableStrokeWidth(scale: number): number {
-  if (!Number.isFinite(scale) || !(scale > 0)) return CABLE_WIDTH;
-  return Math.max(CABLE_WIDTH, MIN_CABLE_SCREEN_PX / scale);
+export function cableStrokeWidth(q: number, dpr: number): number {
+  if (!Number.isFinite(q) || !(q > 0)) return CABLE_WIDTH;
+  return cableWidth(q, dpr) / quantumOf(q);
+}
+
+/**
+ * The comet head's grow factor at camera zoom `scale`: its own marker entry (6 across at zoom 1),
+ * so it keeps its size on screen below zoom 1 and stops at the 0.35-cell marker cap, 11.2 / 6 at
+ * zoom 0.25. It used to borrow the item dot's growth.
+ */
+export function cometHeadGrow(scale: number): number {
+  return markerAcross(SIZE_TABLE.cometHead.native, scale) / SIZE_TABLE.cometHead.native;
 }
 // `HEAD_R` (3 px, the compact bright comet head, forward AND reply) lives in the size table.
 const FORWARD_TAIL = 0.3 * CELL; // compact forward spark tail
@@ -437,7 +432,7 @@ export function createWireLayer(
     const p = pointAlong(pl, d);
     const hx = snapToDevicePixel(p.x, q);
     const hy = snapToDevicePixel(p.y, q);
-    const r = HEAD_R * grow; // low-zoom floor (the items.ts itemDotGrow discipline)
+    const r = HEAD_R * grow; // the comet head's marker entry (cometHeadGrow)
 
     if (!full) {
       // LOD low zoom: a single bright dot, NO tail (the fine comet tail smears).
@@ -598,9 +593,10 @@ export function createWireLayer(
     const full = s * CELL >= LOD_MIN_TREAD_PX;
     // Both cable strokes, the resting cable and the re-route mark, read this one width, so
     // the mark keeps the cable's width exactly at every zoom (UI-SPEC 4.2).
-    const strokeW = cableStrokeWidth(s);
     const q = quantum();
-    const grow = itemDotGrow(s); // shared low-zoom dot floor (never balloons past the lane)
+    // The pixel ratio is the quantum over the zoom (`pixiApp.ts` hands the layer resolution x zoom).
+    const strokeW = cableStrokeWidth(q, s > 0 ? q / s : 1);
+    const grow = cometHeadGrow(s);
     const { accents } = skin.palette;
 
     // THE PAINTER ORDER IS NOW GROUPED, NOT PER-WIRE INTERLEAVED, AND THAT IS A REAL

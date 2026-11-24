@@ -100,11 +100,10 @@ import {
   ParticleContainer,
   RenderTexture,
 } from 'pixi.js';
-import { CELL } from '../../../shared/geometry';
 import { beltItemPolyline, LAG_TICKS, pointAlong, slotArcLength } from '../interp';
 import { resolveFromSlots, type SceneState } from '../sceneState';
 import type { Skin } from '../synth/skin';
-import { CORE_R, snapToDevicePixel } from '../sizeTable';
+import { CORE_R, SIZE_TABLE, markerAcross, snapToDevicePixel } from '../sizeTable';
 
 /**
  * THE TRAILING-INTERPOLATION TOGGLE'S DEFAULT, AND IT IS OFF (SLOT-04, D-10).
@@ -151,23 +150,20 @@ export const ITEM_INTERPOLATION_DEFAULT = false;
 export { snapToDevicePixel } from '../sizeTable';
 
 /**
- * Item dot on-screen-size floor as a per-particle WORLD-scale grow factor (FLOW-03).
- * Dots are AUTHORED at a 2.4px core (`CORE_R`, the locked 4.8px outer); at
- * 0.25x the on-screen core is ~0.6px and vanishes (UI-SPEC C4, RESEARCH Pattern
- * 5). Mirror the ports.ts
- * `nubHitRadiusWorld` screen-px-floor shape (`1 / Math.min(1, scale)`): at zoom >= 1
- * `Math.min(1, scale) = 1` -> grow 1 (native size; NO ballooning at 4x); below zoom 1
- * the dot grows in world units so its on-screen size holds. Capped at
- * `(0.4 * CELL) / CORE_R` so the grown world core radius never exceeds `0.4 * CELL`
- * (the dot never balloons past the lane). Monotonic non-increasing over (0, 1].
+ * The item dot's grow factor at camera zoom `scale`: its size table marker entry (4.8 world px
+ * across at zoom 1) over its native size.
  *
- * Pure and display-only: the grow factor is one-way (zoom -> particle scale); nothing
- * flows back into decode.ts, a GridCommand, or scene.tick (T-31-DET, the fixed-point
- * determinism boundary holds). Single-texture batch is preserved - only per-particle
- * scaleX/scaleY change, one texture, one batch.
+ * At zoom 1 and above it is 1. Below zoom 1 the dot grows in world px so its size on screen holds,
+ * and stops where its diameter reaches the marker cap, 0.35 of a cell (11.2 world px) measured
+ * across, so a dot never reads wider than the lane it rides: at most 11.2 / 4.8 = 2.333, which at
+ * zoom 0.25 and ratio 1 is a 2.8 device px dot in an 8 px cell. A zoom that is not a finite number
+ * above 0 reads as 1.
+ *
+ * Display only: the factor flows one way, zoom to particle scale, and never into decode.ts, a
+ * GridCommand or scene.tick. One texture and one batch hold: only each particle's scale changes.
  */
 export function itemDotGrow(scale: number): number {
-  return Math.min(1 / Math.min(1, scale), (0.4 * CELL) / CORE_R);
+  return markerAcross(SIZE_TABLE.itemDot.native, scale) / SIZE_TABLE.itemDot.native;
 }
 
 export const DOT_SIZE = 10; // WORLD px of the dot's square box (the locked ringless core,
