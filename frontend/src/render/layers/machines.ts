@@ -63,7 +63,7 @@ import { makeEndpointPresenceBlock, makeLodBlocks } from './lodTints';
 import { SynthTextureCache, cacheKey, matrixToTexture, type MakeTexture } from '../synth/textureCache';
 import { GlyphContextCache, getAssetBox, getGlyphContext, type AssetName } from '../svgAssets';
 import { CHASSIS_INSET_U, drawChassis, uToPx } from './machineChassis';
-import { quantumOf, snapToDevicePixel } from '../sizeTable';
+import { curvedW, quantumOf, snapToDevicePixel, W } from '../sizeTable';
 import { glyphFit } from './glyphFit';
 import { MIN_CABLE_SCREEN_PX } from './wires';
 import {
@@ -362,9 +362,23 @@ export function nubColor(role: number, state: number, skin: Skin): number {
  *
  * Exported so `machines.test.ts` can assert the role-2 silhouette is drawn in BOTH
  * idle and faulted states (the shape does not disappear when the fill dims).
+ *
+ * THE DEVICE QUANTUM `q` (device px per world px). Given one, the Out stem strokes at the size
+ * table's nub width, `W(NUB_STROKE, q) / q` world px, and the fault ring at the curved-stroke
+ * width, `curvedW(NUB_STROKE, q) / q` (never under 1.5 device px: a one-pixel ring rasterised
+ * without antialiasing breaks up into gaps at zoom 0.75), so neither drops under one device pixel
+ * at any zoom. The ring and core centre and the stem's two ends are snapped to whole device
+ * pixels in the frame `g` is drawn in (the machine root, which sits on one). Disc and square sizes
+ * don't change. Without `q` the nub draws at the native width on the unsnapped
+ * centre, for callers that don't track the quantum (the overlay's ghost nubs). A quantum of 0,
+ * NaN or Infinity reads as 1, so the never-throws rule above holds for it too.
  */
-export function drawRoleNub(g: Graphics, spec: NubSpec, state: number, skin: Skin): void {
+export function drawRoleNub(g: Graphics, spec: NubSpec, state: number, skin: Skin, q?: number): void {
   const color = nubColor(spec.role, state, skin);
+  const qq = q === undefined ? undefined : quantumOf(q);
+  const strokeWidth = qq === undefined ? NUB_STROKE : W(NUB_STROKE, qq) / qq;
+  const ringWidth = qq === undefined ? NUB_STROKE : curvedW(NUB_STROKE, qq) / qq;
+  const snap = (v: number): number => (qq === undefined ? v : snapToDevicePixel(v, qq));
   // The MEDIUM axis. It applies to the BODY of roles 0 and 1 only: role 2's annulus is
   // a ROLE cue ("output leaves here when this machine faults") and stays an annulus at
   // every medium. An unknown or absent byte is NOT electrical, so it falls through to
@@ -389,12 +403,14 @@ export function drawRoleNub(g: Graphics, spec: NubSpec, state: number, skin: Ski
     // holds `MAX_NUB_REACH_PX` at 7.625 and keeps the role modifier one thing rather
     // than two. On an electrical Out the square (half-extent 5) simply covers more of
     // its inner run than the disc (radius 3.5) did.
-    g.moveTo(spec.x + spec.nx * NUB_R, spec.y + spec.ny * NUB_R)
-      .lineTo(spec.x + spec.nx * NUB_STEM, spec.y + spec.ny * NUB_STEM)
-      .stroke({ width: NUB_STROKE, color });
+    g.moveTo(snap(spec.x + spec.nx * NUB_R), snap(spec.y + spec.ny * NUB_R))
+      .lineTo(snap(spec.x + spec.nx * NUB_STEM), snap(spec.y + spec.ny * NUB_STEM))
+      .stroke({ width: strokeWidth, color });
   } else if (spec.role === PORT_ROLE.FAULT) {
-    g.circle(spec.x, spec.y, NUB_FAULT_CORE_R).fill({ color });
-    g.circle(spec.x, spec.y, NUB_FAULT_RING_R).stroke({ width: NUB_STROKE, color });
+    const cx = snap(spec.x);
+    const cy = snap(spec.y);
+    g.circle(cx, cy, NUB_FAULT_CORE_R).fill({ color });
+    g.circle(cx, cy, NUB_FAULT_RING_R).stroke({ width: ringWidth, color });
   } else {
     body();
   }
@@ -498,6 +514,8 @@ interface MachineEntry {
   chassisQ?: number;
   /** The device quantum the notch was last plotted at; it spans the chassis band, so it follows. */
   notchQ?: number;
+  /** The device quantum the nubs were last plotted at: their strokes and centres follow it. */
+  nubsQ?: number;
   /**
    * The art the glyph was last bound to, and the device quantum of that binding. The subject is
    * STORED rather than worked out from the glyph's context, because the context is per quantum
@@ -1029,14 +1047,16 @@ export function createMachineLayer(
     return s;
   };
 
-  const rebuildNubs = (g: Graphics, node: NodeView): void => {
+  const rebuildNubs = (g: Graphics, node: NodeView, q: number): void => {
     g.clear();
     // Nubs come EXCLUSIVELY from the authoritative wire ports[] (D-01):
     // localNubSpecs is node-root-local, and this overlay lives at node.cell*CELL,
     // so each nub lands on its declared perimeter cell/side. `rot` is in the
     // signature, so a Rotate rebuilds and the nubs visibly move (REND-06).
+    // At the draw's device quantum: the Out stem and the fault ring keep at least one device
+    // pixel and sit on whole device pixels, so a quantum change re-plots them (below).
     for (const spec of localNubSpecs(node)) {
-      drawRoleNub(g, spec, node.state, skin);
+      drawRoleNub(g, spec, node.state, skin, q);
     }
   };
 
@@ -1325,6 +1345,12 @@ export function createMachineLayer(
         drawChassis(entry.chassis, node.w, node.h, skin, node.state, q);
         entry.chassisQ = q;
       }
+      // The nubs too: their stroke width and centres are a function of the quantum. Kept out of
+      // `sig` so a zoom re-plots the nubs alone and not the gauge, ring and glyph with them.
+      if (!sigChanged && !lod && entry.nubsQ !== q) {
+        rebuildNubs(entry.nubs, node, q);
+        entry.nubsQ = q;
+      }
       // THE GLYPH BINDING. Above the cut the glyph is bound to this quantum's context for its art
       // and fit, on a signature change (kind, footprint, LOD exit) or a quantum change, never per
       // frame at a steady zoom. Below the cut it holds the empty context, so a quantum generation
@@ -1372,7 +1398,8 @@ export function createMachineLayer(
         if (lod) {
           entry.nubs.clear(); // gate off at LOD - the block carries state
         } else {
-          rebuildNubs(entry.nubs, node);
+          rebuildNubs(entry.nubs, node, q);
+          entry.nubsQ = q;
         }
         // MOTION-05: the chassis is re-plotted here, behind the same identity/
         // state/footprint/orientation guard the nubs sit behind, and above on a quantum

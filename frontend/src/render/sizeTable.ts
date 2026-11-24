@@ -60,6 +60,22 @@ export function W(w: number, q: number): number {
 }
 
 /**
+ * The thinnest a curved stroke draws, in device px. A ring one device pixel wide, rasterised with
+ * antialiasing off, drops pixels where its band falls between pixel centres and reads as broken;
+ * a ring 1.5 device px wide holds a pixel centre on every ray. Straight strokes keep the one-pixel
+ * floor, since their edges sit on whole device pixels.
+ */
+export const CURVED_STROKE_MIN_PX = 1.5;
+
+/**
+ * The curved-stroke rule: a ring or arc of world width `w` in device px at quantum `q`, the
+ * outline rule's whole device px but never under {@link CURVED_STROKE_MIN_PX}.
+ */
+export function curvedW(w: number, q: number): number {
+  return Math.max(CURVED_STROKE_MIN_PX, W(w, q));
+}
+
+/**
  * The chassis outline's stroke in `u`. The shipped design keeps the locked 3u structural
  * weight with its outer edge on the shared `INSET`, which puts the band 2..5 world px inside
  * the cell edge at zoom 1.

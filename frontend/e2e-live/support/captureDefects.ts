@@ -76,7 +76,15 @@ export interface DeclaredDefect {
  * per quantum, and the glyph grader holds each leg to that width, every glyph cell at ratios 1 and
  * 2 and at ratio 1.1818 zoom 1 passes and its row is gone. Four glyph rows stay, at ratio 1.1818
  * boot and full-screen boot, antialiasing as shipped and on, where every leg reads the table's
- * width and only a Chromium-only fringe fails. 24 rows in all. Widths are device px.
+ * width and only a Chromium-only fringe fails.
+ *
+ * Since the fault ring draws at least 1.5 device px wide on a centre snapped to a whole device pixel,
+ * no fault ring has a gap and every one is at least one device pixel wide with antialiasing on, so
+ * the rows at zoom 0.75 and 1 with antialiasing on and the ratio-2 row are gone. Five stay: three at
+ * zoom 0.5 where the hole closes on the rays at 45 degrees (the nub's radii, not the stroke; one of
+ * them, ratio 1 as shipped, passed before only because its ring drew 0.625 device px wide, under
+ * the floor), and two at ratio 1.1818 as shipped where one ring reads pixels only the page's
+ * compositing blends. 21 rows in all. Widths are device px.
  */
 export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   {
@@ -206,41 +214,24 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   {
     property: 'fault-ring',
     dpr: 1,
+    aa: 'shipped',
+    zoom: 0.5,
+    fixes: 'STRK-02',
+    offenders: [
+      '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
+    ],
+    why: 'ratio 1, antialiasing as shipped, zoom 0.5: 7 bare fault rings keep the hole on every ray but the two at 45 degrees (the hole is filled on 2 of 17 rays, 2 of 14 on machine 30), with no gap and a radial core of 1 device px on every ray. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The closing plan reports it as open',
+  },
+  {
+    property: 'fault-ring',
+    dpr: 1,
     aa: 'on',
     zoom: 0.5,
     fixes: 'STRK-02',
     offenders: [
       '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
-    why: 'ratio 1, antialiasing on, zoom 0.5: 7 bare fault rings fail (a gap, a filled hole, or a stroke under one device px on some ray): machine 3 port 1: hole filled on 4 of 17 rays, effective 0.479 px; machine 4 port 1: hole filled on 4 of 17 rays, effective 0.479 px; machine 5 port 1: hole filled on 2 of 17 rays, effective 0.451 px; machine 7 port 4: hole filled on 4 of 17 rays, effective 0.479 px; machine 9 port 1: hole filled on 4 of 17 rays, effective 0.479 px; machine 10 port 1: hole filled on 4 of 17 rays, effective 0.479 px; machine 30 port 2: hole filled on 2 of 12 rays, effective 0.479 px',
-  },
-  {
-    property: 'fault-ring',
-    dpr: 1,
-    aa: 'on',
-    zoom: 0.75,
-    fixes: 'STRK-02',
-    offenders: [
-      '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
-    ],
-    why: 'ratio 1, antialiasing on, zoom 0.75: 7 bare fault rings fail (a gap, a filled hole, or a stroke under one device px on some ray): machine 3 port 1: hole filled on 1 of 19 rays, effective 0.706 px; machine 4 port 1: hole filled on 1 of 19 rays, effective 0.706 px; machine 5 port 1: effective 0.709 px; machine 7 port 4: hole filled on 1 of 19 rays, effective 0.706 px; machine 9 port 1: hole filled on 1 of 19 rays, effective 0.706 px; machine 10 port 1: hole filled on 1 of 19 rays, effective 0.706 px; machine 30 port 2: hole filled on 1 of 19 rays, effective 0.706 px',
-  },
-  {
-    property: 'fault-ring',
-    dpr: 1,
-    aa: 'on',
-    zoom: 1,
-    fixes: 'STRK-02',
-    offenders: [
-      '3:fault-1',
-      '4:fault-1',
-      '5:fault-1',
-      '7:fault-4',
-      '9:fault-1',
-      '10:fault-1',
-      '30:fault-2',
-    ],
-    why: 'ratio 1, antialiasing on, zoom 1: 7 fault rings fail with the camera translate on whole device pixels (device px): machine 3 fault port 1: effective width 0.917 px on some ray, under 1; machine 4 fault port 1: effective width 0.917 px on some ray, under 1; machine 5 fault port 1: effective width 0.917 px on some ray, under 1; machine 7 fault port 4: effective width 0.917 px on some ray, under 1; machine 9 fault port 1: effective width 0.917 px on some ray, under 1; machine 10 fault port 1: effective width 0.917 px on some ray, under 1; machine 30 fault port 2: effective width 0.917 px on some ray, under 1',
+    why: 'ratio 1, antialiasing on, zoom 0.5: 7 bare fault rings fail on the hole alone, with no gap and an effective width of 1.502 device px on every ray: the hole is filled on 10 of 17 rays (8 of 14 on machine 30), where the antialiased ring and core blend over the one-pixel hole. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The closing plan reports it as open',
   },
   {
     property: 'fault-ring',
@@ -249,9 +240,9 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     zoom: 0.5,
     fixes: 'STRK-02',
     offenders: [
-      '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
+      '5:fault-1',
     ],
-    why: 'ratio 1.18, antialiasing as shipped, zoom 0.5: 7 bare fault rings fail (a gap, a filled hole, or a stroke under one device px on some ray): machine 3 port 1: gaps on 1 of 17 rays, radial core 0; machine 4 port 1: radial core 0; machine 5 port 1: gaps on 2 of 17 rays, radial core 0; machine 7 port 4: gaps on 1 of 17 rays, radial core 0; machine 9 port 1: radial core 0; machine 10 port 1: gaps on 1 of 17 rays, radial core 0; machine 30 port 2: gaps on 1 of 17 rays, radial core 0',
+    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.5: machine 5 port 1 reads a radial core of 0 device px on some ray, with no gap, the hole kept and an effective width of 0.979 device px; the other six rings read a core of 1. The ring reads pixels blended between the ring ink and the floor although the WebGL context is unantialiased, which only the page compositing the 1600.11 CSS px canvas at this ratio can produce; every ring at ratios 1 and 2 reads a core of at least 1 at the same zoom. The closing walk re-checks it on the real WebKitGTK binary at this ratio',
   },
   {
     property: 'fault-ring',
@@ -260,11 +251,9 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     zoom: 0.75,
     fixes: 'STRK-02',
     offenders: [
-      '3:fault-1',
-      '4:fault-1',
       '30:fault-2',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.75: 3 fault rings fail with the camera translate on whole device pixels (device px): machine 3 fault port 1: a gap in the ring on 1 of 19 rays; machine 3 fault port 1: radial core 0 px on some ray, under 1; machine 4 fault port 1: radial core 0 px on some ray, under 1; machine 30 fault port 2: radial core 0 px on some ray, under 1',
+    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.75: machine 30 port 2 reads a radial core of 0 device px on some ray in the first tile, with no gap, the hole kept and an effective width of 1.034 device px; every other ring reads a core of 1. The ring reads pixels blended between the ring ink and the floor although the WebGL context is unantialiased, which only the page compositing the 1600.11 CSS px canvas at this ratio can produce; every ring at ratios 1 and 2 reads a core of at least 1 at the same zoom. The closing walk re-checks it on the real WebKitGTK binary at this ratio',
   },
   {
     property: 'fault-ring',
@@ -273,37 +262,9 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     zoom: 0.5,
     fixes: 'STRK-02',
     offenders: [
-      '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
+      '3:fault-1', '4:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
-    why: 'ratio 1.18, antialiasing on, zoom 0.5: 7 bare fault rings fail (a gap, a filled hole, or a stroke under one device px on some ray): machine 3 port 1: hole filled on 1 of 17 rays, effective 0.63 px; machine 4 port 1: effective 0.786 px; machine 5 port 1: effective 0.634 px; machine 7 port 4: effective 0.655 px; machine 9 port 1: effective 0.677 px; machine 10 port 1: effective 0.642 px; machine 30 port 2: effective 0.511 px',
-  },
-  {
-    property: 'fault-ring',
-    dpr: FRACTIONAL_DPR,
-    aa: 'on',
-    zoom: 0.75,
-    fixes: 'STRK-02',
-    offenders: [
-      '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
-    ],
-    why: 'ratio 1.18, antialiasing on, zoom 0.75: 7 bare fault rings fail (a gap, a filled hole, or a stroke under one device px on some ray): machine 3 port 1: effective 0.789 px; machine 4 port 1: effective 0.785 px; machine 5 port 1: effective 0.903 px; machine 7 port 4: effective 0.922 px; machine 9 port 1: effective 0.804 px; machine 10 port 1: effective 0.827 px; machine 30 port 2: effective 0.867 px',
-  },
-  {
-    property: 'fault-ring',
-    dpr: 2,
-    aa: 'on',
-    zoom: 0.5,
-    fixes: 'STRK-02',
-    offenders: [
-      '3:fault-1',
-      '4:fault-1',
-      '5:fault-1',
-      '7:fault-4',
-      '9:fault-1',
-      '10:fault-1',
-      '30:fault-2',
-    ],
-    why: 'ratio 2, antialiasing on, zoom 0.5: 7 fault rings fail with the camera translate on whole device pixels (device px): machine 3 fault port 1: effective width 0.917 px on some ray, under 1; machine 4 fault port 1: effective width 0.917 px on some ray, under 1; machine 5 fault port 1: effective width 0.917 px on some ray, under 1; machine 7 fault port 4: effective width 0.917 px on some ray, under 1; machine 9 fault port 1: effective width 0.917 px on some ray, under 1; machine 10 fault port 1: effective width 0.917 px on some ray, under 1; machine 30 fault port 2: effective width 0.917 px on some ray, under 1',
+    why: 'ratio 1.1818, antialiasing on, zoom 0.5: 6 bare fault rings fail on the hole alone, filled on 2 of 17 rays each (the rays at 45 degrees), with no gap and effective widths of 1.547 to 1.618 device px; machine 5 passes. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The closing plan reports it as open',
   },
   {
     property: 'belt-dash',

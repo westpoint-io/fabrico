@@ -869,8 +869,34 @@ function ring(img: DecodedImage, opts: { holeFilled?: boolean; ringInk?: (deg: n
 }
 
 const PORT = RING_NODE.ports[0];
+/** The rays at 45 degrees to the axes among those a south-side ring reads (the two pointing outward). */
+const HALF_RING_DIAGONAL_RAYS = 2;
 
 describe('fault ring: continuous, keeps its hole, at least one device pixel wide', () => {
+  it('reads the ring the renderer draws at 0.5: 1.5 px, no gap, a core of 1, the hole closed only on the diagonal rays', () => {
+    // Scale 0.5: the anchor (16, 32.5) snaps to (16, 32), device (64, 40) after the pan, a pixel
+    // corner. Core radius 1 px, the ring 1.75 to 3.25 px. On a ray at 45 degrees from a pixel
+    // corner the pixel after the core's is already inside the ring, so no floor pixel sits between
+    // them: the hole the eye sees can't show on those rays. The nub's radii decide that, not the
+    // stroke width; the grade names it.
+    const img = blank();
+    for (let y = 30; y < 50; y++) {
+      for (let x = 54; x < 74; x++) {
+        const d = Math.hypot(x + 0.5 - 64, y + 0.5 - 40);
+        if (d <= 1 || (d >= 1.75 && d <= 3.25)) paint(img, x, y, NUB_INK);
+      }
+    }
+    const row = measureFaultRing(img, ringFacts({ camera: { x: 56, y: 24, scale: 0.5 } }), RING_NODE, PORT);
+    expect(row.ring).toMatchObject({ measured: true, gaps: 0 });
+    if (!row.ring.measured) throw new Error('not measured');
+    expect(row.ring.minCore).toBeGreaterThanOrEqual(1);
+    expect(row.ring.holeClosed).toBe(HALF_RING_DIAGONAL_RAYS);
+    const g = gradeFaultRing([row], AT_HALF, false);
+    expect(g.offenders.map((o) => o.key)).toEqual(['4:fault-2']);
+    expect(g.explain).toMatch(/hole/);
+    expect(g.explain).not.toMatch(/gap|core/);
+  });
+
   it('reads a clean ring as no gap, an open hole and a core of at least 1 on every ray, and the grade passes', () => {
     const img = blank();
     ring(img);
@@ -1207,19 +1233,20 @@ describe('a cell with no subject for its property fails', () => {
 // --- measuring bugs the first live runs found (plan 107-07, Task 1 step 8) -----------------------
 
 describe('measuring bugs found on the live board', () => {
-  it('reads an antialiased 1.25 px ring as at least 1 px wide on every ray, diagonals included', () => {
+  it('reads an antialiased 1.5 px ring as at least 1 px wide on every ray, diagonals included', () => {
     // Area coverage from 8x8 subsamples per pixel, the way MSAA blends a thin stroke. Scale 1:
-    // core radius 2, ring 4.375 to 5.625 px, centred on device (64, 40) by a pan.
+    // core radius 2, the ring at the curved-stroke floor, 4.25 to 5.75 px, centred where the
+    // renderer puts it: the anchor (16, 32.5) snapped to (16, 33), device (64, 40.5) after the pan.
     const img = blank();
     const cx = 64;
-    const cy = 40;
+    const cy = 40.5;
     for (let y = 30; y < 50; y++) {
       for (let x = 54; x < 74; x++) {
         let inside = 0;
         for (let sy = 0; sy < 8; sy++) {
           for (let sx = 0; sx < 8; sx++) {
             const d = Math.hypot(x + (sx + 0.5) / 8 - cx, y + (sy + 0.5) / 8 - cy);
-            if (d <= 2 || (d >= 4.375 && d <= 5.625)) inside++;
+            if (d <= 2 || (d >= 4.25 && d <= 5.75)) inside++;
           }
         }
         if (inside > 0) paint(img, x, y, blend(NUB_INK, inside / 64));

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { MARKER_MAX_ACROSS, SIZE_TABLE, W, chassisBand, deviceOutline, markerAcross, quantumOf } from './sizeTable.ts';
+import { MARKER_MAX_ACROSS, SIZE_TABLE, W, chassisBand, curvedW, deviceOutline, markerAcross, quantumOf } from './sizeTable.ts';
+import { NUB_STROKE } from '../protocol/ports.ts';
 
 // sizeTable.test.ts - the size table's rules, driven with plain numbers.
 //
@@ -132,6 +133,10 @@ describe('the size table at zoom 0.25, 1 and 4', () => {
   it('nub strokes are 1 / 1 / 5 and 1 / 3 / 10', () => {
     expect(at('nubStroke', 1)).toEqual([1, 1, 5]);
     expect(at('nubStroke', 2)).toEqual([1, 3, 10]);
+  });
+  it('a curved stroke never draws under 1.5 device px: the fault ring is 1.5 / 1.5 / 5 and 1.5 / 3 / 10', () => {
+    expect([0.25, 1, 4].map((z) => curvedW(NUB_STROKE, z))).toEqual([1.5, 1.5, 5]);
+    expect([0.25, 1, 4].map((z) => curvedW(NUB_STROKE, z * 2))).toEqual([1.5, 3, 10]);
   });
   it('the belt tread is 1 / 2 / 8 and 1 / 4 / 16', () => {
     expect(at('treadBand', 1)).toEqual([1, 2, 8]);

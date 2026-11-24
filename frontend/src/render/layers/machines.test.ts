@@ -366,14 +366,27 @@ describe('drawRoleNub at a device quantum: the one-pixel floor and a snapped cen
     return g;
   };
 
-  it('strokes the fault ring and the Out stem at W(1.25, q) / q world px: 2 at 0.5, 1 at 1, 5/4 at 4', () => {
+  it('strokes the Out stem at W(1.25, q) / q world px: 2 at 0.5, 1 at 1, 5/4 at 4', () => {
     for (const [q, want] of [
       [0.5, 2],
       [1, 1],
       [4, 5 / 4],
     ] as const) {
-      expect(strokeOf(draw(offGrid, q)).width, `fault ring at quantum ${q}`).toBeCloseTo(want, 12);
       expect(strokeOf(draw(outNub, q)).width, `Out stem at quantum ${q}`).toBeCloseTo(want, 12);
+    }
+  });
+
+  it('strokes the fault ring at the curved-stroke width, never under 1.5 device px: 3 at 0.5, 1.5 at 1, 5/4 at 4', () => {
+    for (const [q, want] of [
+      [0.5, 3],
+      [0.75, 2],
+      [1, 1.5],
+      [1.3027, 2 / 1.3027],
+      [4, 5 / 4],
+    ] as const) {
+      const w = strokeOf(draw(offGrid, q)).width;
+      expect(w, `fault ring at quantum ${q}`).toBeCloseTo(want, 12);
+      expect(w * q, `fault ring at quantum ${q}, device px`).toBeGreaterThanOrEqual(1.5);
     }
   });
 

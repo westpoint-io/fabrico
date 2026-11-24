@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { BELT_GEOM, CELL, INSET, NUB_PUSH, nubAnchor } from '../../shared/geometry';
-import { CHASSIS_STROKE_U, U_TO_PX, W, chassisBand } from '../../src/render/sizeTable';
+import { CHASSIS_STROKE_U, U_TO_PX, W, chassisBand, curvedW } from '../../src/render/sizeTable';
 import { cameraSnapOffset } from '../../src/render/cameraSnap';
 import { legCentre } from '../../src/render/glyphGeometry';
 import { CHASSIS_INSET_U } from '../../src/render/layers/machineChassis';
@@ -1152,14 +1152,24 @@ const SIDE_NORMALS: readonly (readonly [number, number])[] = [
   [-1, 0],
 ];
 
-/** Where a fault ring sits in device px and how far its rays reach. */
-function ringGeometry(facts: CaptureFacts, port: CapturePort) {
+/**
+ * Where a fault ring sits in device px and how far its rays reach, as the renderer draws it: the
+ * centre snapped to a whole device pixel in the machine root's frame (the root itself on one), and
+ * the ring `curvedW(NUB_STROKE, k)` device px wide around radius `NUB_FAULT_RING_R`, the size
+ * table's curved-stroke width, so the rays sample the stroke that was drawn.
+ */
+function ringGeometry(facts: CaptureFacts, node: CaptureNode, port: CapturePort) {
   const k = deviceScale(facts);
   const a = nubAnchor(port.cell_x, port.cell_y, port.side);
-  const centre = worldToDevice(facts, a.x, a.y);
+  const minX = node.cells.length > 0 ? Math.min(...node.cells.map(([x]) => x)) * CELL : 0;
+  const minY = node.cells.length > 0 ? Math.min(...node.cells.map(([, y]) => y)) * CELL : 0;
+  const rootX = snapToDevicePixel(minX, k);
+  const rootY = snapToDevicePixel(minY, k);
+  const centre = worldToDevice(facts, rootX + snapToDevicePixel(a.x - minX, k), rootY + snapToDevicePixel(a.y - minY, k));
   const coreR = NUB_FAULT_CORE_R * k;
-  const ringIn = (NUB_FAULT_RING_R - NUB_STROKE / 2) * k;
-  const ringOut = (NUB_FAULT_RING_R + NUB_STROKE / 2) * k;
+  const strokePx = curvedW(NUB_STROKE, k);
+  const ringIn = NUB_FAULT_RING_R * k - strokePx / 2;
+  const ringOut = NUB_FAULT_RING_R * k + strokePx / 2;
   const reach = ringOut + Math.max(2, Math.round(k));
   return { k, centre, coreR, ringIn, ringOut, reach };
 }
@@ -1173,7 +1183,7 @@ export function measureFaultRing(
   masks: readonly MaskRect[] = captureMasks(facts),
 ): FaultRingRow {
   const base = { nodeId: node.id, port: port.index };
-  const { k, centre: c, coreR, ringIn, ringOut, reach } = ringGeometry(facts, port);
+  const { k, centre: c, coreR, ringIn, ringOut, reach } = ringGeometry(facts, node, port);
   // The outline's band starts this far inside the anchor along the inward normal; a ray stays one
   // device px clear of it.
   const bandClear = (NUB_PUSH - INSET + chassisBandInsetsPx(k).outer) * k - 1;
@@ -1950,7 +1960,7 @@ export function measureTileProperties(image: DecodedImage, facts: CaptureFacts):
     ? bareFaultPorts(facts)
         .filter(({ node, port }) => {
           if (!ringSubjects.has(`${node.id}:fault-${port.index}`)) return false;
-          const g = ringGeometry(facts, port);
+          const g = ringGeometry(facts, node, port);
           const r = g.reach + 1;
           return clear({ x0: g.centre.x - r, y0: g.centre.y - r, x1: g.centre.x + r, y1: g.centre.y + r });
         })
