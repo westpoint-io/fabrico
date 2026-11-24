@@ -38,7 +38,7 @@ import {
   type NubSpec,
 } from '../../protocol/ports.ts';
 import { INSET, NUB_PUSH } from '../../../shared/geometry.ts';
-import { MAX_NUB_REACH_PX } from './machineState.ts';
+import { MAX_NUB_REACH_PX, drawAlertRing } from './machineState.ts';
 
 // The real token values from LOCKED_SKIN (locked.ts) - the test asserts the honest
 // idle-dim vs live-fault fills against the shipped palette, never an inlined guess.
@@ -341,11 +341,59 @@ describe('drawRoleNub draws a SQUARE for an electrical port', () => {
 // Phase 76 (SHAPE-10, UI-SPEC 3.4). This file mocks pixi.js away, so the label box's
 // PLOT cases live in `machineVector.test.ts`, which drives the real Graphics; the pure
 // width rule is pinned here.
-describe('the label box stroke width (phase 76)', () => {
-  it('is the plan 75-10 cable floor over the 2u detail weight', () => {
+describe('the label box stroke width (phase 76, on the outline rule since phase 108)', () => {
+  // A label box is an outline: W(2u, q) device px over the quantum q, so whole device px and
+  // never under one. The second argument is the device quantum, not the zoom.
+  it('is 2 world px at q 1, 2 at q 0.5 (1 device px), 4 at q 0.25 (1 device px) and 2 at q 2 (4 device px)', () => {
     expect(labelStrokeWidth(LOCKED_SKIN, 1)).toBe(2);
     expect(labelStrokeWidth(LOCKED_SKIN, 0.5)).toBe(2);
     expect(labelStrokeWidth(LOCKED_SKIN, 0.25)).toBe(4);
+    expect(labelStrokeWidth(LOCKED_SKIN, 2)).toBe(2);
+  });
+  it('is 3 device px at the boot quantum 1.3027', () => {
+    expect(labelStrokeWidth(LOCKED_SKIN, 1.3027) * 1.3027).toBeCloseTo(3, 9);
+  });
+  it('a quantum of 0, NaN or Infinity gives the quantum-1 width', () => {
+    for (const bad of [0, Number.NaN, Number.POSITIVE_INFINITY]) expect(labelStrokeWidth(LOCKED_SKIN, bad)).toBe(2);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * The faulted machine's alert ring as a device-space outline
+ * ------------------------------------------------------------------ */
+
+describe('drawAlertRing: four filled rects of one width, outside the box, on whole device pixels', () => {
+  type Rect = [number, number, number, number];
+  const rectsOf = (g: { calls: Call[] }): Rect[] => g.calls.filter((c) => c.op === 'rect').map((c) => c.args as Rect);
+  const whole = (v: number) => Math.abs(v - Math.round(v)) < 1e-6;
+
+  it('at q 1 it fills four rects spanning 4 to 2 world px outside a 1x1 box, in the fault accent', () => {
+    const g = makeStubGraphics();
+    drawAlertRing(g as never, 1, 1, LOCKED_SKIN, 1);
+    const rects = rectsOf(g);
+    expect(rects).toHaveLength(4);
+    expect(g.calls.filter((c) => c.op === 'stroke')).toHaveLength(0);
+    const fills = g.calls.filter((c) => c.op === 'fill').map((c) => (c.args[0] as { color: number }).color);
+    expect(fills).toEqual([LOCKED_SKIN.palette.accents.fault]);
+    const [top, right, bottom, left] = rects;
+    expect(top).toEqual([-4, -4, 40, 2]);
+    expect(right).toEqual([34, -4, 2, 40]);
+    expect(bottom).toEqual([-4, 34, 40, 2]);
+    expect(left).toEqual([-4, -4, 2, 40]);
+  });
+
+  it('at the boot quantum 1.3027 every side is W(2, 1.3027) = 3 device px and every edge is whole', () => {
+    const q = 1.3027;
+    const g = makeStubGraphics();
+    drawAlertRing(g as never, 2, 3, LOCKED_SKIN, q);
+    const rects = rectsOf(g);
+    expect(rects).toHaveLength(4);
+    const [top, right, bottom, left] = rects;
+    expect([top[3], right[2], bottom[3], left[2]].map((v) => Math.round(v * q))).toEqual([3, 3, 3, 3]);
+    for (const [x, y, w, h] of rects) {
+      for (const v of [x, y, x + w, y + h]) expect(whole(v * q), `edge ${v} at q ${q}`).toBe(true);
+    }
+    expect(top[1] + top[3], 'the inner edge sits outside the box').toBeLessThan(0);
   });
 });
 
