@@ -317,6 +317,15 @@ export function cssRectMask(facts: CaptureFacts, r: CaptureRect, what: string): 
   return { x0: r.left * facts.dpr, y0: r.top * facts.dpr, x1: (r.left + r.width) * facts.dpr, y1: (r.top + r.height) * facts.dpr, what };
 }
 
+/**
+ * Every chrome rectangle over the board, in CSS px: the panels and the overlays (the status strip
+ * below the toolbar). A subject is measured only in a tile where its sampling area misses all of
+ * them, so one under the strip in this tile is left for a tile where it is whole.
+ */
+function chromeRects(facts: CaptureFacts): CaptureRect[] {
+  return [...facts.panels, ...(facts.overlays ?? [])];
+}
+
 /** How far past a drawn shape a mask reaches, in device px, so its edge pixels are covered too. */
 export const MASK_CLEARANCE_PX = 1;
 
@@ -343,6 +352,7 @@ function worldBoxMask(facts: CaptureFacts, x0: number, y0: number, x1: number, y
 export function captureMasks(facts: CaptureFacts): MaskRect[] {
   const out: MaskRect[] = [];
   for (const p of facts.panels) out.push(cssRectMask(facts, p, 'a chrome panel'));
+  for (const o of facts.overlays ?? []) out.push(cssRectMask(facts, o, 'the status strip'));
   for (const w of facts.labelWords) out.push(cssRectMask(facts, w, 'label words'));
   // A label's box is drawn on the chassis inset with a detail-weight border that never drops under
   // one screen px (`labelStrokeWidth` in the machine layer), so its ink starts that far inside the
@@ -513,7 +523,7 @@ export function sceneMachines(facts: CaptureFacts): SceneMachine[] {
 /**
  * True when the whole outline of `node` can be read in this capture: its chassis band, widened by
  * the sample margin every line reads past it, lies on the canvas, inside the image, and outside
- * every chrome panel. A machine half off the canvas or partly under the toolbar is graded in a
+ * every chrome panel and overlay. A machine half off the canvas or partly under the toolbar is graded in a
  * later tile where it is whole, or not at all.
  */
 export function outlineClearOfChrome(facts: CaptureFacts, node: CaptureNode, imageSize: { width: number; height: number }): boolean {
@@ -528,8 +538,8 @@ export function outlineClearOfChrome(facts: CaptureFacts, node: CaptureNode, ima
   const x1 = Math.min(imageSize.width, canvas.x1);
   const y1 = Math.min(imageSize.height, canvas.y1);
   if (box.x0 < x0 || box.y0 < y0 || box.x1 > x1 || box.y1 > y1) return false;
-  return facts.panels.every((p) => {
-    const m = cssRectMask(facts, p, 'a chrome panel');
+  return chromeRects(facts).every((p) => {
+    const m = cssRectMask(facts, p, 'chrome');
     return box.x1 <= m.x0 || box.x0 >= m.x1 || box.y1 <= m.y0 || box.y0 >= m.y1;
   });
 }
@@ -875,13 +885,13 @@ interface DeviceBox {
   y1: number;
 }
 
-/** True when the device-px box lies on the canvas, inside the image and off every chrome panel. */
+/** True when the device-px box lies on the canvas, inside the image and off every chrome panel and overlay. */
 export function deviceBoxClear(facts: CaptureFacts, imageSize: { width: number; height: number }, box: DeviceBox): boolean {
   const canvas = cssRectMask(facts, facts.clientRect, 'the canvas');
   if (box.x0 < Math.max(0, canvas.x0) || box.y0 < Math.max(0, canvas.y0)) return false;
   if (box.x1 > Math.min(imageSize.width, canvas.x1) || box.y1 > Math.min(imageSize.height, canvas.y1)) return false;
-  return facts.panels.every((p) => {
-    const m = cssRectMask(facts, p, 'a chrome panel');
+  return chromeRects(facts).every((p) => {
+    const m = cssRectMask(facts, p, 'chrome');
     return box.x1 <= m.x0 || box.x0 >= m.x1 || box.y1 <= m.y0 || box.y0 >= m.y1;
   });
 }
@@ -1424,7 +1434,10 @@ export function plugMasks(facts: CaptureFacts, beltId?: number, stems = true): M
         out.push(worldBoxMask(facts, m.centre.x - collarR, m.centre.y - collarR, m.centre.x + collarR, m.centre.y + collarR, 'a belt end plug', MASK_CLEARANCE_PX));
         continue;
       }
-      out.push(worldBoxMask(facts, m.centre.x - capR, m.centre.y - capR, m.centre.x + capR, m.centre.y + capR, 'a belt end plug', MASK_CLEARANCE_PX));
+      // A fault-exit cap is a ring stroked `capR / 3` wide on radius `capR`, so it reaches half
+      // that stroke past the disc caps' radius.
+      const r = m.role === PORT_ROLE.FAULT ? capR + capR / 6 : capR;
+      out.push(worldBoxMask(facts, m.centre.x - r, m.centre.y - r, m.centre.x + r, m.centre.y + r, 'a belt end plug', MASK_CLEARANCE_PX));
       if (stems && belt.tiles.length > 1 && m.anchor !== undefined) {
         const [ex, ey] = beltEndCell(belt.tiles, m.end);
         const sx = ex * CELL + CELL / 2;

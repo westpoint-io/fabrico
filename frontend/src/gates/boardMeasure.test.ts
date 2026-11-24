@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CELL } from '../../shared/geometry';
 import { state_tag } from '../protocol/kinds';
+import { FAULT_PORT } from '../protocol/ports';
 import { chassisInk } from '../render/layers/machineChassis';
 import { LOCKED_SKIN } from '../render/synth/skins/locked';
 import {
@@ -421,6 +422,9 @@ describe('tiles: each machine is graded in the first tile that holds its whole o
     expect(outlineClearOfChrome(facts({ camera: { x: 40, y: 0, scale: 1 } }), NODE, wholeImage)).toBe(false);
     // A canvas narrower than the image: the machine is in the image but not on the canvas.
     expect(outlineClearOfChrome(facts({ clientRect: { left: 0, top: 0, width: 90, height: SIZE } }), NODE, wholeImage)).toBe(false);
+    // The status strip hanging over the band counts as chrome too, and its clean twin stops short.
+    expect(outlineClearOfChrome(facts({ overlays: [{ left: 60, top: 0, width: 40, height: 34 }] }), NODE, wholeImage)).toBe(false);
+    expect(outlineClearOfChrome(facts({ overlays: [{ left: 60, top: 0, width: 40, height: 20 }] }), NODE, wholeImage)).toBe(true);
   });
 
   it('leaves a machine under a panel out of the tile, and keeps the clear one', () => {
@@ -1098,6 +1102,43 @@ describe('belt band: the lane between the rails reads one step off the board', (
     const g = gradeBeltBand(rows, SHIPPED_AT_1);
     expect(g.offenders).toHaveLength(3);
     expect(g.offenders.every((o) => o.unmeasured)).toBe(true);
+  });
+
+  it('masks the status strip that hangs over the board, and fails the same lane with no strip listed', () => {
+    const img = blank();
+    bandBelt(img);
+    fillRect(img, 70, 36, 100, 44, LOCKED_SKIN.palette.ramp[2]);
+    const strip = { left: 68, top: 30, width: 36, height: 16 };
+    expect(gradeBeltBand(measureBeltBand(img, bandFacts({ overlays: [strip] }), DASH_BELT), SHIPPED_AT_1).offenders).toEqual([]);
+    expect(gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), SHIPPED_AT_1).offenders.map((o) => o.key)).toEqual(['7:band-1', '7:band-2']);
+  });
+
+  it("masks a fault-exit cap out to its ring's outer edge, half the ring's stroke past the cap radius", () => {
+    // Scale 2, a machine on cell (0,1) with a fault exit on its east side and a two-tile belt
+    // whose Tail plugs into it. The cap is a ring of radius 12 device px stroked 4 wide, so it
+    // reaches 14 px from its centre at device (65, 96), across the lane strip at rows 82 to 84.
+    const node: CaptureNode = { ...NODE, id: 3, cells: [[0, 1]], ports: [{ index: 0, cell_x: 0, cell_y: 1, side: 1, role: 2 }] };
+    const belt: CaptureBelt = { id: 9, tiles: [straight(1, 1), straight(2, 1)], docks: [{ end: 'Tail', node: 3, port: FAULT_PORT }], collars: [] };
+    const size = 200;
+    const img = blank(size);
+    fillRect(img, 64, 78, 191, 113, BAND_INK);
+    for (let y = 0; y < size; y++) {
+      for (let x = 64; x < size; x++) {
+        const r = Math.hypot(x + 0.5 - 65, y + 0.5 - 96);
+        if ((r >= 10 && r <= 14) || r <= 4) paint(img, x, y, LOCKED_SKIN.palette.ramp[3]);
+      }
+    }
+    const f = facts({
+      backing: { width: size, height: size },
+      client: { width: size, height: size },
+      clientRect: { left: 0, top: 0, width: size, height: size },
+      camera: { x: 0, y: 0, scale: 2 },
+      nodes: [node],
+      belts: [belt],
+    });
+    const rows = measureBeltBand(img, f, belt);
+    expect(rows[0].band).toMatchObject({ measured: true, offPx: 0 });
+    expect(gradeBeltBand(rows, SHIPPED_AT_1).offenders).toEqual([]);
   });
 
   it('below the switch zoom, reads the centre rows outside the tick too', () => {

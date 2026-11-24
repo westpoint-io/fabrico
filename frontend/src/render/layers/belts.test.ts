@@ -2319,8 +2319,9 @@ describe('belts - the band under every belt', () => {
     const band = bandGraphics(layer);
     const treads = tileSpritesRaw(layer);
     expect(band).toHaveLength(tiles.length);
+    const at = (p: { x: number; y: number }) => ({ x: p.x, y: p.y });
     band.forEach((g, i) => {
-      expect(g.position, `tile ${i} position`).toEqual(treads[i].position);
+      expect(at(g.position), `tile ${i} position`).toEqual(at(treads[i].position));
       expect(g.rotation, `tile ${i} rotation`).toBe(treads[i].rotation);
       expect(g.context, `tile ${i} band is bound`).toBeDefined();
       expect(g.context, `tile ${i} band is not the rail`).not.toBe(railBoundOf(treads[i]));
@@ -2329,9 +2330,13 @@ describe('belts - the band under every belt', () => {
     expect(band[2].context).not.toBe(band[0].context);
     expect(band[1].context).toBe(band[0].context);
     // Positions follow the snap on a quantum change, like the tiles.
+    const before = band.map((g) => at(g.position));
     q.v = 0.85;
     layer.draw(tileScene(tiles), 1);
-    bandGraphics(layer).forEach((g, i) => expect(g.position).toEqual(tileSpritesRaw(layer)[i].position));
+    const moved = tileSpritesRaw(layer);
+    const after = bandGraphics(layer).map((g) => at(g.position));
+    expect(after, 'the re-snap moved the band').not.toEqual(before);
+    after.forEach((p, i) => expect(p).toEqual(at(moved[i].position)));
   });
 
   it('holds five band entries per painter: one straight, two corners and two low-zoom corners', () => {
@@ -2814,9 +2819,12 @@ describe('belt tread stays batched as the belt gets longer (VEC-04)', () => {
     // ... and the same is true of the rail half, which is the whole reason it may be a
     // second display object at all: twelve tiles, ONE rail tessellation.
     expect(new Set(tiles.map(railBoundOf)).size).toBe(1);
-    // And each cache plotted a single context for the whole run, not one per tile.
+    // The lane fill likewise: twelve band Graphics, one band tessellation.
+    expect(new Set(bandGraphics(layer).map((g) => g.context)).size).toBe(1);
+    // And each cache plotted a single context per family for the whole run, not one per
+    // tile: one tread, and in the quantum-lived cache one rail and one band.
     expect(contexts.created).toBe(1);
-    expect(rails.created).toBe(1);
+    expect(rails.created).toBe(2);
   });
 });
 

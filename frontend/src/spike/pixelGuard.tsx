@@ -570,14 +570,38 @@ function beltScene(tiles: TileView[]): ReturnType<typeof createSceneState> {
   return scene;
 }
 
+/** How far each channel of a pixel may sit from the rail ink and still count as ink. */
+const RAIL_INK_TOLERANCE = 24;
+const RAIL_INK = [
+  (LOCKED_SKIN.palette.ramp[4] >> 16) & 0xff,
+  (LOCKED_SKIN.palette.ramp[4] >> 8) & 0xff,
+  LOCKED_SKIN.palette.ramp[4] & 0xff,
+] as const;
+
+/**
+ * True when the pixel at byte offset `i` is rail or tread ink: opaque and within
+ * {@link RAIL_INK_TOLERANCE} of `ramp[4]` on every channel. Alpha alone no longer
+ * separates them, because the lane between the rails is filled (`ramp[1]`) and every
+ * lane pixel is opaque; the fill differs from the ink by far more than the tolerance.
+ */
+function isRailInk(pixels: Uint8ClampedArray, i: number): boolean {
+  return (
+    pixels[i + 3] > 0 &&
+    Math.abs(pixels[i] - RAIL_INK[0]) <= RAIL_INK_TOLERANCE &&
+    Math.abs(pixels[i + 1] - RAIL_INK[1]) <= RAIL_INK_TOLERANCE &&
+    Math.abs(pixels[i + 2] - RAIL_INK[2]) <= RAIL_INK_TOLERANCE
+  );
+}
+
 /**
  * Measure one rail band's continuity from raw RGBA device pixels.
  *
- * A pixel counts as INKED on alpha alone. The rail and the tread resolve to the SAME
- * ramp step (`BELT_INK.railRamp` and `.inkRamp` are both 4), so colour cannot
- * separate them and the separation is by ROW instead: the tread band is a 2 world px
- * strip on the tile centreline, so the rows within `q` device px of the snapped centre
- * are excluded and everything above / below that is the band being measured.
+ * A pixel counts as INKED when it reads the rail ink (`isRailInk`), which tells a rail
+ * from the lane fill under it. The rail and the tread resolve to the SAME ramp step
+ * (`BELT_INK.railRamp` and `.inkRamp` are both 4), so colour cannot separate those two
+ * and the separation is by ROW instead: the tread band is a 2 world px strip on the tile
+ * centreline, so the rows within `q` device px of the snapped centre are excluded and
+ * everything above / below that is the band being measured.
  */
 function measureRailBand(
   pixels: Uint8ClampedArray,
@@ -591,7 +615,7 @@ function measureRailBand(
     if (!rowsOf(y)) continue;
     let any = false;
     for (let x = 0; x < width; x++) {
-      if (pixels[(y * width + x) * 4 + 3] > 0) {
+      if (isRailInk(pixels, (y * width + x) * 4)) {
         covered[x] = true;
         any = true;
       }
@@ -636,7 +660,7 @@ function measureSeams(
 ): SeamReport[] {
   const SEARCH = 2;
   const inked = (x: number, y: number): boolean =>
-    x >= 0 && y >= 0 && x < width && y < height && pixels[(y * width + x) * 4 + 3] > 0;
+    x >= 0 && y >= 0 && x < width && y < height && isRailInk(pixels, (y * width + x) * 4);
   // The SNAPPED device centre of a tile - `belts.ts` runs every tile position through
   // `snapToDevicePixel` at this quantum, so this is where the tile actually is.
   const centre = (tile: TileView): { x: number; y: number } => ({

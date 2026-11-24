@@ -81,6 +81,13 @@ export interface CaptureFacts {
   nodes: CaptureNode[];
   /** Client rectangles of the `.fab-panel` chrome panels, in CSS px. */
   panels: CaptureRect[];
+  /**
+   * Client rectangles of chrome that floats over the board without claiming a canvas edge, in
+   * CSS px: the toolbar's status strip, which hangs below the toolbar while it holds the status
+   * or the scene badge. Only masked, never cut off the canvas, so the tile plan is unchanged.
+   * Absent on facts recorded before it was collected.
+   */
+  overlays?: CaptureRect[];
   /** The live context's `getContextAttributes().antialias` and `SAMPLES`; null with no context. */
   gl: { antialias: boolean | null; samples: number | null };
   /** `window.__fabrico.cablePolylines()`: each resting cable's plotted polyline, in world px. */
@@ -157,6 +164,9 @@ export function collectCaptureFacts(): CaptureFacts {
       };
     }),
     panels: Array.from(document.querySelectorAll('.fab-panel')).map(rectOf),
+    overlays: Array.from(document.querySelectorAll('[data-fab-status-strip]'))
+      .map(rectOf)
+      .filter((r) => r.width > 0 && r.height > 0),
     gl: {
       antialias: ctx === null ? null : (ctx.getContextAttributes()?.antialias ?? null),
       samples: ctx === null ? null : (ctx.getParameter(ctx.SAMPLES) as number),

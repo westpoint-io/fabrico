@@ -62,6 +62,8 @@ import {
   BELT_MARCH_BUCKET_COUNTS,
   BELT_MARCH_QUANTUM_TICKS,
   LOD_ARC_SAMPLES,
+  bandCommands,
+  cornerBandCommands,
   cornerCommands,
   cornerRailCommands,
   cornerTickCommands,
@@ -86,17 +88,17 @@ import type { Skin } from './skin.ts';
  * clamp semantics on the locked indices - the locked coordinates, never a per-skin
  * re-derivation.
  *
- * The values are transcribed verbatim from 53-BELT-LOCK.md (axis 2: rail ramp 4
- * INVERTED over interior ramp 0; axis 6: ink ramp 4 = accent ramp 4, single-ink). The
- * interior index has no consumer on the vector path - a vector tread strokes and fills
- * only what it draws and never floods a hollow interior - so it is recorded here as the
- * third coordinate of the locked look rather than exported as a live colour.
+ * The rail and ink values are transcribed from 53-BELT-LOCK.md (axis 2: rail ramp 4;
+ * axis 6: ink ramp 4 = accent ramp 4, single-ink). The interior index is the lane fill,
+ * the `'band'` role: one step off the board's `ramp[0]`, so a belt reads as a filled
+ * body at every zoom with its rails and dash on top. It re-locks the old lock's hollow
+ * `ramp[0]` interior (see `docs/style-bible.md`, the belt row).
  */
 export const BELT_INK = Object.freeze({
   /** Ramp index of both side rails / both corner rail arcs. Locked: 4 (inverted). */
   railRamp: 4,
-  /** Ramp index of the flat lane interior. Locked: 0 (hollow darkest step). */
-  interiorRamp: 0,
+  /** Ramp index of the lane fill under the rails and tread: 1, one step off the board. */
+  interiorRamp: 1,
   /** Ramp index of the tread ink. Locked: 4 (maximum line contrast, 8.44:1). */
   inkRamp: 4,
 });
@@ -125,9 +127,10 @@ function buildBeltContext(
   const steps = skin.palette.ramp;
   const railColor = rampStep(steps, BELT_INK.railRamp);
   const treadColor = rampStep(steps, BELT_INK.inkRamp);
+  const bandColor = rampStep(steps, BELT_INK.interiorRamp);
   const ctx = new GraphicsContext();
   for (const cmd of commands) {
-    const color = cmd.role === 'rail' ? railColor : treadColor;
+    const color = cmd.role === 'rail' ? railColor : cmd.role === 'band' ? bandColor : treadColor;
     ctx.poly(cmd.points as number[], cmd.close);
     if (cmd.style.mode === 'fill') {
       ctx.fill({ color });
@@ -226,6 +229,15 @@ export interface BeltPainter {
    * shape `cornerTick` already takes beside `corner`.
    */
   cornerRailTick(skin: Skin, quantum: number, chirality: 'cw' | 'ccw'): GraphicsContext;
+  /**
+   * The lane fill under a straight tile at the live quantum, rail outer edge to rail outer
+   * edge. Same lifetime as the rails: the layer replaces it when the quantum changes.
+   */
+  band(skin: Skin, quantum: number): GraphicsContext;
+  /** The lane fill under a corner, between the corner rails' outer edges (full detail). */
+  cornerBand(skin: Skin, quantum: number, chirality: 'cw' | 'ccw'): GraphicsContext;
+  /** The corner lane fill at the low-zoom sample count, matching `cornerRailTick`. */
+  cornerBandTick(skin: Skin, quantum: number, chirality: 'cw' | 'ccw'): GraphicsContext;
   /** The phase-INDEPENDENT bold corner bend-cue tick, per chirality (RENDER-02). */
   cornerTick(skin: Skin, chirality: 'cw' | 'ccw', cell: number): GraphicsContext;
 }
@@ -317,6 +329,22 @@ function shippedPainterAt(buckets: number, id: string): BeltPainter {
       buildBeltContext(
         `belt|corner-rail-tick|${chirality}|q=${quantum}`,
         cornerRailCommands(LOD_ARC_SAMPLES, quantum, chirality),
+        skin,
+      ),
+    // The lane fill, built through the same `buildBeltContext` so the vertex budget net
+    // covers it, at the same sample counts as the rails it sits between.
+    band: (skin: Skin, quantum: number): GraphicsContext =>
+      buildBeltContext(`belt|band|none|q=${quantum}`, bandCommands(quantum), skin),
+    cornerBand: (skin: Skin, quantum: number, chirality: 'cw' | 'ccw'): GraphicsContext =>
+      buildBeltContext(
+        `belt|corner-band|${chirality}|q=${quantum}`,
+        cornerBandCommands(ARC_SAMPLES, quantum, chirality),
+        skin,
+      ),
+    cornerBandTick: (skin: Skin, quantum: number, chirality: 'cw' | 'ccw'): GraphicsContext =>
+      buildBeltContext(
+        `belt|corner-band-tick|${chirality}|q=${quantum}`,
+        cornerBandCommands(LOD_ARC_SAMPLES, quantum, chirality),
         skin,
       ),
     cornerTick: (skin: Skin, chirality: 'cw' | 'ccw', _cell: number): GraphicsContext =>

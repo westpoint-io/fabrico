@@ -85,7 +85,15 @@ export interface DeclaredDefect {
  * zoom 0.5 where the hole closes on the rays at 45 degrees (the nub's radii, not the stroke; one of
  * them, ratio 1 as shipped, passed before only because its ring drew 0.625 device px wide, under
  * the floor), and two at ratio 1.1818 as shipped where one ring reads pixels only the page's
- * compositing blends. 21 rows in all. Widths are device px.
+ * compositing blends. 21 rows in all.
+ *
+ * Since a belt's lane is filled with `ramp[1]`, every belt-band cell at ratios 1 and 2 passes, and
+ * ratio 1.1818 as shipped at zoom 1. The other 15 ratio-1.1818 cells are declared: each failing tile
+ * reads blends of the band and the rail ink on the lane row beside a rail, from the page's
+ * compositing, with no board-coloured column and no unmeasured tile. The status strip under the
+ * toolbar is chrome for the tile picker now, so the two ratio-1.1818 full-screen boot outline rows
+ * lost machines 3 and 7, which read clean in the tile that measures them. 36 rows in all. Widths
+ * are device px.
  */
 export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   {
@@ -117,15 +125,13 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     offenders: [
       '1:bottom',
       '2:bottom',
-      '3:right', '3:left',
       '5:bottom',
-      '7:right', '7:left',
       '9:right', '9:left',
       '10:top', '10:right', '10:bottom', '10:left',
       '29:top', '29:bottom',
       '30:top', '30:bottom',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, full-screen boot zoom (scale 2.8853): every machine reads the same core on all four sides, 10 device px, the width the size table gives at this quantum. 17 sides on 9 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 3 right, machine 3 left, machine 5 bottom, machine 7 right, machine 7 left, machine 9 right, machine 9 left, machine 10 top, machine 10 right, machine 10 bottom, machine 10 left, machine 29 top, machine 29 bottom, machine 30 top, machine 30 bottom. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real WebKitGTK binary read these sides with no fringe; the closing walk re-checks them on the real binary at this ratio',
+    why: 'ratio 1.1818, antialiasing as shipped, full-screen boot zoom (scale 2.8853): every machine reads the same core on all four sides, 10 device px, the width the size table gives at this quantum. 13 sides on 7 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 5 bottom, machine 9 right, machine 9 left, machine 10 top, machine 10 right, machine 10 bottom, machine 10 left, machine 29 top, machine 29 bottom, machine 30 top, machine 30 bottom. Machines 3 and 7 read no fringe since the tile that measures them is clear of the status strip. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real WebKitGTK binary read these sides with no fringe; the closing walk re-checks them on the real binary at this ratio',
   },
   {
     property: 'outline-sides',
@@ -156,15 +162,13 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     offenders: [
       '1:bottom',
       '2:bottom',
-      '3:right',
       '5:bottom',
-      '7:right',
       '9:right',
       '10:right', '10:bottom',
       '29:bottom',
       '30:bottom',
     ],
-    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom (scale 2.8853): every machine reads the same core on all four sides, 10 device px, the width the size table gives at this quantum. 10 sides on 9 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 3 right, machine 5 bottom, machine 7 right, machine 9 right, machine 10 right, machine 10 bottom, machine 29 bottom, machine 30 bottom. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real WebKitGTK binary read these sides with no fringe; the closing walk re-checks them on the real binary at this ratio',
+    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom (scale 2.8853): every machine reads the same core on all four sides, 10 device px, the width the size table gives at this quantum. 8 sides on 7 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 5 bottom, machine 9 right, machine 10 right, machine 10 bottom, machine 29 bottom, machine 30 bottom. Machines 3 and 7 read no fringe since the tile that measures them is clear of the status strip. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real WebKitGTK binary read these sides with no fringe; the closing walk re-checks them on the real binary at this ratio',
   },
   {
     property: 'glyph-strokes',
@@ -373,6 +377,204 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '26:collar-0', '26:collar-1', '27:collar-0', '27:collar-1', '28:collar-0', '28:collar-1',
     ],
     why: 'ratio 2, antialiasing on, zoom 0.25: 22 belt end caps are wider than their 16 px cell (9 x 24 px, 7 x 26 px, 3 x 23 px, 1 x 28 px, 1 x 27 px, 1 x 29 px)',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 0.25,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '21:band-0', '21:band-1',
+      '22:band-1', '23:band-0', '23:band-1', '24:band-0', '24:band-1', '25:band-2', '25:band-3', '25:band-4',
+      '26:band-0', '26:band-1', '26:band-2', '26:band-3', '27:band-0', '27:band-1', '28:band-1', '28:band-3',
+    ],
+    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.25: 24 of 24 straight tiles read 1 to 10 lane px (of 4 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 0.5,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
+      '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
+      '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
+      '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.5: 31 of 31 straight tiles read 10 to 32 lane px (of 62 to 176 read per tile) off the band colour 0x2a2f3a, most often 0x3a3f4b, 0x393e4a, 0x343945, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 0.75,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
+      '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
+      '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '27:band-0',
+      '28:band-1',
+    ],
+    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.75: 25 of 31 straight tiles read 23 to 50 lane px (of 190 to 420 read per tile) off the band colour 0x2a2f3a, most often 0x3d434f, 0x3c414d, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 2,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '20:band-2', '28:band-1', '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing as shipped, zoom 2: 6 of 31 straight tiles read 75 to 76 lane px (of 1924 to 2888 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x333844, 0x363b47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 4,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-4', '21:band-0', '21:band-1',
+      '21:band-2', '22:band-0', '22:band-1', '22:band-2', '24:band-0', '24:band-1', '27:band-0', '27:band-1',
+      '27:band-2', '28:band-1', '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing as shipped, zoom 4: 20 of 31 straight tiles read 151 to 248 lane px (of 7228 to 11248 read per tile) off the band colour 0x2a2f3a, most often 0x393e4a, 0x333843, 0x323843, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 'boot',
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
+      '21:band-1', '21:band-2', '23:band-0', '23:band-1', '24:band-0', '24:band-1', '25:band-2', '25:band-3',
+      '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3', '26:band-4', '27:band-0', '27:band-1',
+      '27:band-2', '28:band-1', '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing as shipped, boot zoom: 28 of 31 straight tiles read 57 to 82 lane px (of 632 to 1100 read per tile) off the band colour 0x2a2f3a, most often 0x373c48, 0x343945, 0x383e49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '21:band-0', '21:band-1', '21:band-2',
+      '22:band-2', '25:band-2', '25:band-3', '25:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1',
+      '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing as shipped, full-screen boot zoom: 18 of 31 straight tiles read 1 to 110 lane px (of 4028 to 5940 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x353b46, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 0.25,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '21:band-0', '21:band-1',
+      '22:band-1', '23:band-0', '23:band-1', '24:band-0', '24:band-1', '25:band-2', '25:band-3', '25:band-4',
+      '26:band-0', '26:band-1', '26:band-2', '26:band-3', '27:band-0', '27:band-1', '28:band-1', '28:band-3',
+    ],
+    why: 'ratio 1.1818, antialiasing on, zoom 0.25: 24 of 24 straight tiles read 1 to 12 lane px (of 4 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 0.5,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
+      '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
+      '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
+      '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing on, zoom 0.5: 31 of 31 straight tiles read 9 to 31 lane px (of 62 to 176 read per tile) off the band colour 0x2a2f3a, most often 0x3a3f4b, 0x393e4a, 0x3a404c, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 0.75,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
+      '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
+      '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '27:band-0',
+      '28:band-1',
+    ],
+    why: 'ratio 1.1818, antialiasing on, zoom 0.75: 25 of 31 straight tiles read 23 to 50 lane px (of 190 to 420 read per tile) off the band colour 0x2a2f3a, most often 0x3d434f, 0x3c414d, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 1,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
+      '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
+      '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
+      '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing on, zoom 1: 31 of 31 straight tiles read 10 to 48 lane px (of 422 to 760 read per tile) off the band colour 0x2a2f3a, most often 0x4b515e, 0x4b515d, 0x505663, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 2,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '20:band-2', '28:band-1', '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing on, zoom 2: 6 of 31 straight tiles read 76 lane px (of 1924 to 2888 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x333844, 0x363b47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 4,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-4', '21:band-0', '21:band-1',
+      '21:band-2', '22:band-0', '22:band-1', '22:band-2', '24:band-0', '24:band-1', '27:band-0', '27:band-1',
+      '27:band-2', '28:band-1', '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing on, zoom 4: 20 of 31 straight tiles read 151 to 246 lane px (of 7228 to 11248 read per tile) off the band colour 0x2a2f3a, most often 0x393e4a, 0x323843, 0x333843, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 'boot',
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
+      '21:band-1', '21:band-2', '23:band-0', '23:band-1', '24:band-0', '24:band-1', '25:band-2', '25:band-3',
+      '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3', '26:band-4', '27:band-0', '27:band-1',
+      '27:band-2', '28:band-1', '28:band-3', '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing on, boot zoom: 28 of 31 straight tiles read 49 to 77 lane px (of 632 to 1100 read per tile) off the band colour 0x2a2f3a, most often 0x373c48, 0x343945, 0x383e49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'belt-band',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-04',
+    offenders: [
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '21:band-0', '21:band-1', '21:band-2',
+      '25:band-2', '25:band-3', '25:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3',
+      '28:band-4',
+    ],
+    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom: 17 of 31 straight tiles read 109 to 176 lane px (of 4028 to 5940 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x353b46, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
   },
 ];
 

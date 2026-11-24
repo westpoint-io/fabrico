@@ -65,7 +65,7 @@ import { BELT_DASH_PERIOD, BELT_GEOM, CELL } from '../../../shared/geometry';
  * `generators.ts` to `beltPainter.ts` in plan 61-07, with the raster bakes it belonged
  * to; the two-field shape and the ramp-INDEX discipline moved with it unchanged.)
  */
-export type BeltPathRole = 'rail' | 'tread';
+export type BeltPathRole = 'rail' | 'tread' | 'band';
 
 /**
  * How one emitted path is realised: a filled area, or a stroked centreline.
@@ -274,6 +274,21 @@ export function railCommands(quantum: number): BeltPathCommand[] {
     rect(x0, -d / q, w, t / q, 'rail'),
     rect(x0, (d - t) / q, w, t / q, 'rail'),
   ];
+}
+
+/**
+ * The lane fill under a straight tile, at the live device quantum: one rect from rail
+ * outer edge to rail outer edge.
+ *
+ * It comes from the SAME `railBandAt` call the rails use, so its across-flow edges are
+ * the rails' outer edges at device `-d` and `+d` and no board-coloured row can open
+ * between fill and rail. Along flow it takes the rails' overhang, so neighbouring tiles'
+ * fills abut or overlap at every quantum and no board-coloured column shows at a seam.
+ */
+export function bandCommands(quantum: number): BeltPathCommand[] {
+  const { quantum: q, d, over } = railBandAt(quantum);
+  const x0 = -(HALF + over);
+  return [rect(x0, -d / q, 2 * (HALF + over), (2 * d) / q, 'band')];
 }
 
 /**
@@ -610,12 +625,11 @@ export function bucketOf(
 /**
  * THE FULL-DETAIL STRAIGHT TILE: two rails plus the marching centreline dash.
  *
- * The tile is the two rail rectangles plus N dash rectangles. There is NO interior
- * rectangle, and its absence is a decision rather than an omission: the belt's
- * interior is hollow `ramp[0]` (53-BELT-LOCK axis 2) and the board it sits on is the
- * SAME `ramp[0]` (61-UI-SPEC A7.1), so an interior fill would be an invisible
- * rectangle that spends tessellated vertices out of the VEC-04 budget to draw
- * nothing. The narrowing therefore reads purely as the rails moving inward.
+ * The tile is the two rail rectangles plus N dash rectangles. The lane between the
+ * rails is filled one ramp step off the board, so a belt reads as a body when zoomed
+ * out and not only as two hairlines. That fill is NOT emitted here: it is its own
+ * asset ({@link bandCommands}), drawn by the layer under every tile of the belt, so a
+ * fill that overhangs into the next tile can never cover that tile's dash.
  *
  * DASHES ARE CLIPPED TO THE TILE, NEVER DROPPED. The walk starts at the NEGATED
  * wrapped entry phase and steps by the full period, so a run that begins before the
@@ -870,6 +884,31 @@ export function cornerRailCommands(
       alignment: 0.5,
     },
   }));
+  return chirality === 'ccw' ? out.map(mirrorX) : out;
+}
+
+/**
+ * The lane fill under a corner tile, at the live device quantum: the quarter annulus
+ * between the two corner rails' outer edges.
+ *
+ * Its radii are `elbowR - d/q` and `elbowR + d/q`, which is exactly where the rail
+ * strokes of {@link cornerRailCommands} put their outer edges, and it is sampled at the
+ * same `samples` over the same overhung sweep. So the fill edge and the rail edge share
+ * their vertices and no board-coloured sliver opens between them on the curve. The point
+ * list runs along the outer edge, then back along the inner edge, like a dash sector.
+ */
+export function cornerBandCommands(
+  samples: number,
+  quantum: number,
+  chirality: 'cw' | 'ccw',
+): BeltPathCommand[] {
+  const { quantum: q, d, over } = railBandAt(quantum);
+  const dt = over / BELT_GEOM.elbowR;
+  const outer = arcPoints(BELT_GEOM.elbowR + d / q, -dt, QUARTER + dt, samples);
+  const inner = arcPoints(BELT_GEOM.elbowR - d / q, -dt, QUARTER + dt, samples);
+  const points = [...outer];
+  for (let i = samples; i >= 0; i--) points.push(inner[i * 2], inner[i * 2 + 1]);
+  const out: BeltPathCommand[] = [{ op: 'poly', points, close: true, role: 'band', style: FILL }];
   return chirality === 'ccw' ? out.map(mirrorX) : out;
 }
 

@@ -132,6 +132,15 @@ const COLLAR_R_MAX = NUB_RING_R / MIN_SCALE; // = 28: the collar ring radius at 
 export const TREAD_CHILD = 0;
 export const RAIL_CHILD = 1;
 
+// A belt's root holds three parts, bottom to top: the BAND container (one lane-fill
+// `Graphics` per tile), the TILES container (each tile's tread and rails) and the ENDS
+// `Graphics` (stems, caps, collars). The band sits in its own container under every tile
+// of the belt, not inside each tile, because a band overhangs its tile along flow by up to
+// a device pixel to close the seam, and inside tile i+1 it would paint over tile i's dash.
+export const BAND_PART = 0;
+export const TILES_PART = 1;
+export const ENDS_PART = 2;
+
 /**
  * THE PUBLISHED RESYNC LURCH METRIC (plan 61-04), in world px, PER BELT since Phase 62.
  *
@@ -587,6 +596,7 @@ export const anchorKey = (a: EndAnchor | null): string => (a ? `${a.kind},${a.x}
 /** One belt: a root holding the per-tile tread Sprites + the docked-end plugs. */
 interface BeltSprite {
   root: Container;
+  band: Container; // one lane-fill Graphics per belt tile, under every tile
   tiles: Container; // one oriented chevron-tread Sprite per belt tile
   ends: Graphics; // docked-end plug connectors + role caps
   geoKey: string;
@@ -874,6 +884,26 @@ export function createBeltLayer(
       () => painter.cornerRailTick(skin, q, chirality),
     ) as GraphicsContext;
 
+  // The BAND families: the lane fill, plotted at the live quantum like the rails it sits
+  // between, so it shares their lifetime and lives in `railContexts` under its own key
+  // prefix. One straight, two corner chiralities and two low-zoom corner chiralities: 5
+  // band entries per painter beside the 5 rail entries, with no quantum key term.
+  const beltBandContext = (q: number): GraphicsContext =>
+    railContexts.get(`${beltContextKey('belt-band', 'none', 0)}|${painter.id}`, () =>
+      painter.band(skin, q),
+    ) as GraphicsContext;
+
+  const beltCornerBandContext = (chirality: 'cw' | 'ccw', q: number): GraphicsContext =>
+    railContexts.get(`${beltContextKey('belt-corner-band', chirality, 0)}|${painter.id}`, () =>
+      painter.cornerBand(skin, q, chirality),
+    ) as GraphicsContext;
+
+  const beltCornerBandTickContext = (chirality: 'cw' | 'ccw', q: number): GraphicsContext =>
+    railContexts.get(
+      `${beltContextKey('belt-corner-band-tick', chirality, 0)}|${painter.id}`,
+      () => painter.cornerBandTick(skin, q, chirality),
+    ) as GraphicsContext;
+
   /**
    * The whole-sprite rotation for one belt tile, ALWAYS a 90-degree multiple
    * (pixel-exact). The native tread chevron points WEST. STRAIGHTS share one
@@ -970,6 +1000,10 @@ export function createBeltLayer(
     // the same terms as its tread. A separate callback rather than a second return
     // value from `assetAt`, so the tread call site is byte-unchanged.
     railAt: (index: number, isCorner: boolean, chirality: 'cw' | 'ccw' | null) => GraphicsContext,
+    // The tile's lane fill, one `Graphics` per tile in the belt's band container, at the
+    // tile's position and rotation.
+    bandContainer: Container,
+    bandAt: (index: number, isCorner: boolean, chirality: 'cw' | 'ccw' | null) => GraphicsContext,
   ): Pick<BeltSprite, 'centers' | 'kinds'> => {
     // DESTROY THE TILE'S CHILDREN WITH IT (plan 61-09). A bare `destroy()` used to be
     // right when a tile was one leaf object; a tile now carries a rail child, and a
@@ -981,6 +1015,7 @@ export function createBeltLayer(
     for (const child of container.removeChildren()) {
       (child as Container).destroy({ children: true });
     }
+    for (const child of bandContainer.removeChildren()) (child as Container).destroy();
     const centers: BeltSprite['centers'] = [];
     const kinds: BeltSprite['kinds'] = [];
     tiles.forEach((t, i) => {
@@ -1015,6 +1050,10 @@ export function createBeltLayer(
       // Index-aware: straights derive flow polarity from tiles[] adjacency (FLOW-01).
       node.rotation = tileRotation(t, i, tiles);
       container.addChild(node);
+      const fill = new Graphics(bandAt(i, isCorner, chirality));
+      fill.position.set(c.x, c.y);
+      fill.rotation = node.rotation;
+      bandContainer.addChild(fill);
     });
     // Return the unsnapped centers + kind tags so the caller can device-pixel snap
     // (FLOW-06) and family-swap (FLOW-05) per frame without re-deriving geometry.
@@ -1033,7 +1072,10 @@ export function createBeltLayer(
     // the end tile center to the resolved nub center (a neutral ramp stem, cap
     // round) plus a role-colored end cap. Undocked or null-resolved ends draw
     // NOTHING extra - docked vs undocked stays visually distinct by contract.
-    const stem = skin.palette.ramp[1]; // dark belt-body ramp step for the plug
+    // The board's own ramp step: on the ramp[1] lane fill the stem reads as a dark socket
+    // leading into the cap, so every cap keeps its contrast against what surrounds it (a
+    // ramp[1] stem would vanish into the fill).
+    const stem = skin.palette.ramp[0];
     // FLOW-07 dominant role cap: the cap is now the belt-end's dominant element -
     // native radius CAP_R (6, was 2.5) so the role read (Out = the brightest ramp disc,
     // In = a neutral disc, Fault = a neutral RING around a core: shape carries the role,
@@ -1084,7 +1126,7 @@ export function createBeltLayer(
         // edge second. The disc is the substrate an item dot crosses (items ride a
         // layer ABOVE belts), which is the whole reason it is `ramp[0]` and not the
         // cap's `ramp[4]`. Both colours are read off `skin`, never a hex, exactly as
-        // the stem above reads `ramp[1]`.
+        // the stem above reads `ramp[0]`.
         g.circle(sx, sy, collarDiscR(collarR)).fill(skin.palette.ramp[0]);
         g.circle(sx, sy, collarR).stroke({
           width: NUB_RING_STROKE,
@@ -1256,6 +1298,22 @@ export function createBeltLayer(
       }
       return ctx;
     };
+    // The BAND asset, memoised and lazy on the same terms as the rail asset, and on the
+    // same LOD cut, so a corner's fill always matches the sample count of its rails.
+    const bandMemo = new Map<string, GraphicsContext>();
+    const bandAsset = (isCorner: boolean, chirality: 'cw' | 'ccw' | null): GraphicsContext => {
+      const key = isCorner ? `corner|${chirality}|${full ? 1 : 0}` : 'straight';
+      let ctx = bandMemo.get(key);
+      if (ctx === undefined) {
+        ctx = isCorner
+          ? full
+            ? beltCornerBandContext(chirality as 'cw' | 'ccw', q)
+            : beltCornerBandTickContext(chirality as 'cw' | 'ccw', q)
+          : beltBandContext(q);
+        bandMemo.set(key, ctx);
+      }
+      return ctx;
+    };
     for (const [handle, sprite] of sprites) {
       if (!scene.belts.has(handle)) {
         layer.removeChild(sprite.root);
@@ -1295,10 +1353,12 @@ export function createBeltLayer(
       let sprite = sprites.get(belt.id);
       if (!sprite) {
         const root = new Container();
+        const band = new Container();
         const tiles = new Container();
         const ends = new Graphics();
-        root.addChild(tiles, ends);
-        sprite = { root, tiles, ends, geoKey: '', centers: [], kinds: [], offsets: [], drawn: [] };
+        // Bottom to top: band, tiles, ends (`BAND_PART`, `TILES_PART`, `ENDS_PART`).
+        root.addChild(band, tiles, ends);
+        sprite = { root, band, tiles, ends, geoKey: '', centers: [], kinds: [], offsets: [], drawn: [] };
         sprites.set(belt.id, sprite);
         layer.addChild(root);
       }
@@ -1350,6 +1410,8 @@ export function createBeltLayer(
               : straightAsset(bucket);
           },
           (_i, isCorner, chirality) => railAsset(isCorner, chirality),
+          sprite.band,
+          (_i, isCorner, chirality) => bandAsset(isCorner, chirality),
         );
         sprite.centers = built.centers;
         sprite.kinds = built.kinds;
@@ -1418,6 +1480,9 @@ export function createBeltLayer(
         // foot of this function, every holder in the scene has been moved onto the
         // new generation. Constructing and destroying nothing, exactly like the tread.
         (parts[RAIL_CHILD] as Graphics).context = railAsset(kind.corner, kind.chirality);
+        // The lane fill rebinds on the same path, so a quantum change moves every holder
+        // onto the new band generation before the old one is freed below.
+        (sprite.band.children[i] as Graphics).context = bandAsset(kind.corner, kind.chirality);
       }
       // FLOW-06 device-pixel tread snap pass: re-seat each tile object onto the
       // whole-device-pixel grid from its UNSNAPPED center. Runs when the quantum
@@ -1429,12 +1494,13 @@ export function createBeltLayer(
       // property of neither in particular - it belongs to the display object.
       if (qChanged || rebuilt) {
         const children = sprite.tiles.children;
+        const fills = sprite.band.children;
         for (let i = 0; i < children.length; i++) {
           const c = sprite.centers[i];
-          (children[i] as Container).position.set(
-            snapToDevicePixel(c.x, q),
-            snapToDevicePixel(c.y, q),
-          );
+          const x = snapToDevicePixel(c.x, q);
+          const y = snapToDevicePixel(c.y, q);
+          (children[i] as Container).position.set(x, y);
+          (fills[i] as Container).position.set(x, y);
         }
       }
     }
