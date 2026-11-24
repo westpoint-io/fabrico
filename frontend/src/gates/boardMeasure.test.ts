@@ -29,9 +29,12 @@ import {
   gradeDotInCell,
   gradeFaultRing,
   gradeGlyphStrokes,
+  gradeAlertRing,
   gradeOutlineSides,
+  gradeOverlayRings,
   gradeRailVsOutline,
   liveAntialias,
+  measureAlertRing,
   measureBeltBand,
   measureBeltDash,
   measureCapWidth,
@@ -39,6 +42,7 @@ import {
   measureDotWidth,
   measureFaultRing,
   measureGlyphStrokes,
+  measureOverlayRings,
   measureRailWidth,
   measureTile,
   measureTileProperties,
@@ -50,6 +54,8 @@ import {
   type GlyphLegRow,
   type GlyphSegment,
   type MachineOutline,
+  type OverlaySidesRow,
+  type RotateRingRow,
   type Rgb,
   type SideName,
   type TileRecord,
@@ -72,6 +78,7 @@ import {
   bootId,
   captureBootCeilingMs,
   captureLimitProblems,
+  capturePassFor,
   gradingCells,
   type PropertyId,
 } from '../../e2e-live/support/captureMatrix';
@@ -649,6 +656,8 @@ describe('the declared rows', () => {
       'cap-in-cell': /^\d+:collar-\d+$/,
       'belt-band': /^\d+:band-\d+$/,
       'dot-in-cell': /^dot-\d+$/,
+      'overlay-rings': /^((hover|selection):\d+:(top|right|bottom|left)|rotate:\d+)$/,
+      'alert-ring': /^\d+:alert-(top|right|bottom|left)$/,
     };
     const tagOf: Record<PropertyId, DeclaredDefect['fixes']> = {
       'outline-sides': 'STRK-01',
@@ -659,6 +668,8 @@ describe('the declared rows', () => {
       'cap-in-cell': 'STRK-03',
       'belt-band': 'STRK-04',
       'dot-in-cell': 'STRK-03',
+      'overlay-rings': 'STRK-02',
+      'alert-ring': 'STRK-02',
     };
     for (const row of DECLARED_DEFECTS) {
       expect(row.offenders.length, row.why).toBeGreaterThan(0);
@@ -1798,5 +1809,239 @@ describe('the capture tests time limits', () => {
     expect(captureLimitProblems({ ...CAPTURE_BOOT_CEILING_MS, 'dpr3-aa-on': 60_000 })).toEqual(
       expect.arrayContaining(['the ceiling for dpr3-aa-on belongs to no boot']),
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Overlay rings and the alert ring (plan 108-07)
+// ---------------------------------------------------------------------------
+
+const BUILD = LOCKED_SKIN.palette.accents.build;
+const FAULT = LOCKED_SKIN.palette.accents.fault;
+const DISC = LOCKED_SKIN.palette.ramp[1];
+const HOVER_INK = LOCKED_SKIN.palette.ramp[4];
+
+/** A one-cell idle machine on cell (1,1): world px 32 to 64, the chassis on pixels 34 to 36 and 59 to 61. */
+const HOVER_NODE: CaptureNode = { id: 6, kind: 7, state: state_tag.IDLE, cells: [[1, 1]], ports: [], isLabel: false, glyph: null };
+
+/** The hover ring plus the chassis, merged: one more pixel outside the chassis, 33 to 36 and 59 to 62. */
+const MERGED4 = [HOVER_INK, HOVER_INK, HOVER_INK, HOVER_INK];
+
+describe('overlay rings: the hover ring beside its chassis', () => {
+  it('passes a merged run of hover ring and chassis equal on four sides with no fringe, and fails one side a pixel thinner, naming it', () => {
+    const img = blank();
+    outline(img, MERGED4, {}, 33, 62);
+    const f = facts({ nodes: [HOVER_NODE] });
+    const rows = measureOverlayRings(img, f, { hover: HOVER_NODE.id });
+    const hover = rows.find((r) => r.subject === 'hover') as OverlaySidesRow;
+    expect(hover.sides.left).toMatchObject({ measured: true, core: 4, fringe: 0 });
+    expect(hover.sides.right).toMatchObject({ measured: true, core: 4, fringe: 0 });
+    expect(gradeOverlayRings(rows, SHIPPED_AT_1, false).offenders).toEqual([]);
+    expect(gradeOverlayRings(rows, BOOT_SHIPPED, false).offenders).toEqual([]);
+
+    const thin = blank();
+    outline(thin, MERGED4, { right: [FLOOR, HOVER_INK, HOVER_INK, HOVER_INK] }, 33, 62);
+    const thinRows = measureOverlayRings(thin, f, { hover: HOVER_NODE.id });
+    const g = gradeOverlayRings(thinRows, SHIPPED_AT_1, false);
+    expect(g.offenders.map((o) => [o.key, o.unmeasured])).toEqual([[`hover:${HOVER_NODE.id}:right`, false]]);
+    expect(g.offenders[0].text).toMatch(/right/);
+  });
+
+  it('fails a chassis with no hover ring beside it: four equal sides, but no wider than the chassis alone', () => {
+    const img = blank();
+    outline(img, SOLID3, {}, 34, 61);
+    const rows = measureOverlayRings(img, facts({ nodes: [HOVER_NODE] }), { hover: HOVER_NODE.id });
+    const g = gradeOverlayRings(rows, SHIPPED_AT_1, false);
+    expect(g.offenders.map((o) => o.key)).toEqual(['top', 'right', 'bottom', 'left'].map((s) => `hover:${HOVER_NODE.id}:${s}`));
+    expect(g.offenders.every((o) => !o.unmeasured)).toBe(true);
+  });
+
+  it('leaves out a side whose straight part a docked belt plug covers, and grades the other three', () => {
+    // An In port on the east edge, with a belt docked to it: its plug covers the side's straight part.
+    const port = { index: 0, cell_x: 1, cell_y: 1, side: 1, role: 0 };
+    const node: CaptureNode = { ...HOVER_NODE, ports: [port] };
+    const belt: CaptureBelt = { id: 8, tiles: [straight(2, 1), straight(3, 1)], docks: [{ end: 'Head', node: node.id, port: 0 }], collars: [] };
+    const img = blank();
+    outline(img, MERGED4, {}, 33, 62);
+    const rows = measureOverlayRings(img, facts({ nodes: [node], belts: [belt] }), { hover: node.id });
+    const hover = rows.find((r) => r.subject === 'hover') as OverlaySidesRow;
+    expect(hover.sides.right).toMatchObject({ measured: false, covered: true });
+    expect(hover.sides.left).toMatchObject({ measured: true, core: 4 });
+    expect(gradeOverlayRings(rows, SHIPPED_AT_1, false).offenders).toEqual([]);
+  });
+});
+
+/** The 2x2 NODE's selection outline: build-accent band 1 to 3 px outside the chassis band's outer edge, pixels 33, 34 and 93, 94. */
+function selection(img: DecodedImage, override: Partial<Record<SideName, number[]>> = {}): void {
+  outline(img, SOLID3);
+  outline(img, [BUILD, BUILD], override, 33, 94);
+}
+
+describe('overlay rings: the selection outline', () => {
+  it('passes four build-accent sides of equal core over a grey chassis, and fails a side with a 1 px fringe at boot zoom', () => {
+    const img = blank();
+    selection(img);
+    const rows = measureOverlayRings(img, facts(), { select: NODE.id });
+    const sel = rows.find((r) => r.subject === 'selection') as OverlaySidesRow;
+    for (const side of ['top', 'right', 'bottom', 'left'] as const) expect(sel.sides[side], side).toMatchObject({ measured: true, core: 2, fringe: 0 });
+    const graded = (r: typeof rows) => r.filter((x) => x.subject === 'selection');
+    expect(gradeOverlayRings(graded(rows), BOOT_SHIPPED, false).offenders).toEqual([]);
+
+    const fringed = blank();
+    selection(fringed, { right: [blend(BUILD, 0.5), BUILD, BUILD] });
+    // The override paints from the outer pixel inward: the right side reads 94 at half coverage, then 93 and 92.
+    const fr = measureOverlayRings(fringed, facts(), { select: NODE.id });
+    const g = gradeOverlayRings(graded(fr), BOOT_SHIPPED, false);
+    expect(g.offenders.map((o) => [o.key, o.unmeasured])).toEqual([[`selection:${NODE.id}:right`, false]]);
+    expect(g.explain).toMatch(/fringe/);
+  });
+
+  it('reads a missing selection as a core of 0, a measured offender, not as an unmeasured side', () => {
+    const img = blank();
+    outline(img, SOLID3);
+    const rows = measureOverlayRings(img, facts(), { select: NODE.id }).filter((r) => r.subject === 'selection');
+    const g = gradeOverlayRings(rows, SHIPPED_AT_1, false);
+    expect(g.offenders).toHaveLength(4);
+    expect(g.offenders.every((o) => !o.unmeasured)).toBe(true);
+  });
+});
+
+/** The 2x2 NODE's rotate handle: centre (100, 28), a disc r 7 in the panel ramp, the ring at r 7 in the build accent. */
+function rotateRing(img: DecodedImage, opts: { ringInk?: (deg: number) => number | null; half?: number } = {}): void {
+  const cx = 100;
+  const cy = 28;
+  const half = opts.half ?? 0.5;
+  for (let y = cy - 12; y <= cy + 12; y++) {
+    for (let x = cx - 12; x <= cx + 12; x++) {
+      const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+      const deg = ((Math.atan2(y + 0.5 - cy, x + 0.5 - cx) * 180) / Math.PI + 360) % 360;
+      if (d < 7 - half) paint(img, x, y, DISC);
+      else if (d <= 7 + half) {
+        const ink = opts.ringInk ? opts.ringInk(deg) : BUILD;
+        paint(img, x, y, ink ?? DISC);
+      }
+    }
+  }
+}
+
+describe('overlay rings: the rotate handle ring', () => {
+  const rotateOf = (rows: ReturnType<typeof measureOverlayRings>) => rows.filter((r): r is RotateRingRow => r.subject === 'rotate');
+
+  it('passes a continuous 1 px ring', () => {
+    const img = blank();
+    rotateRing(img);
+    const rows = rotateOf(measureOverlayRings(img, facts(), { select: NODE.id }));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].ring).toMatchObject({ measured: true, gaps: 0 });
+    if (!rows[0].ring.measured) throw new Error('not measured');
+    expect(rows[0].ring.minCore).toBeGreaterThanOrEqual(1);
+    expect(gradeOverlayRings(rows, AT_HALF, false).offenders).toEqual([]);
+  });
+
+  it('fails a ring with a 30 degree gap, on its gaps', () => {
+    const img = blank();
+    rotateRing(img, { ringInk: (deg) => (deg >= 80 && deg <= 110 ? null : BUILD) });
+    const rows = rotateOf(measureOverlayRings(img, facts(), { select: NODE.id }));
+    const g = gradeOverlayRings(rows, AT_HALF, false);
+    expect(g.offenders).toEqual([expect.objectContaining({ key: `rotate:${NODE.id}`, unmeasured: false })]);
+    expect(g.explain).toMatch(/gap/);
+  });
+
+  it('fails a ring whose radial core is 0 at some angle, on the one-pixel floor', () => {
+    const img = blank();
+    rotateRing(img, { ringInk: (deg) => (deg >= 80 && deg <= 110 ? blend(BUILD, 0.5) : BUILD) });
+    const rows = rotateOf(measureOverlayRings(img, facts(), { select: NODE.id }));
+    expect(rows[0].ring).toMatchObject({ measured: true, gaps: 0, minCore: 0 });
+    const g = gradeOverlayRings(rows, AT_HALF, false);
+    expect(g.offenders.map((o) => o.key)).toEqual([`rotate:${NODE.id}`]);
+    expect(g.explain).toMatch(/core/);
+  });
+});
+
+/** A faulted 2x2 on cells (1,1) to (2,2): its alert ring 2 to 4 px outside the box, pixels 28, 29 and 98, 99. */
+const FAULT_NODE: CaptureNode = { ...NODE, id: 3, state: state_tag.FAULTED };
+
+function alertRing(img: DecodedImage, opts: { alpha?: number; gapBottom?: [number, number] } = {}): void {
+  const ink = blend(FAULT, opts.alpha ?? 0.8);
+  const chassis = chassisInk(state_tag.FAULTED, LOCKED_SKIN);
+  outline(img, [chassis, chassis, chassis]);
+  for (let a = 28; a <= 99; a++) {
+    for (const k of [28, 29]) {
+      paint(img, k, a, ink);
+      paint(img, a, k, ink);
+    }
+    for (const k of [98, 99]) {
+      paint(img, k, a, ink);
+      if (opts.gapBottom === undefined || a < opts.gapBottom[0] || a > opts.gapBottom[1]) paint(img, a, k, ink);
+    }
+  }
+}
+
+describe('alert ring: four equal sides, continuous, at least one device pixel wide', () => {
+  it('passes four equal fault-accent sides at alpha 0.8 over the floor', () => {
+    const img = blank();
+    alertRing(img);
+    const row = measureAlertRing(img, facts({ nodes: [FAULT_NODE] }), FAULT_NODE);
+    for (const side of ['top', 'right', 'bottom', 'left'] as const) expect(row.sides[side], side).toMatchObject({ measured: true, core: 2, gaps: 0 });
+    expect(row.alpha).toBeCloseTo(0.8, 1);
+    expect(gradeAlertRing([row], SHIPPED_AT_1, false).offenders).toEqual([]);
+    expect(gradeAlertRing([row], AT_HALF, false).offenders).toEqual([]);
+  });
+
+  it('fails a side missing a 3 px stretch, on continuity', () => {
+    const img = blank();
+    alertRing(img, { gapBottom: [60, 62] });
+    const row = measureAlertRing(img, facts({ nodes: [FAULT_NODE] }), FAULT_NODE);
+    expect(row.sides.bottom).toMatchObject({ measured: true, gaps: 3 });
+    const g = gradeAlertRing([row], AT_HALF, false);
+    expect(g.offenders).toEqual([expect.objectContaining({ key: `${FAULT_NODE.id}:alert-bottom`, unmeasured: false })]);
+    expect(g.explain).toMatch(/gap/);
+  });
+
+  it('refuses a ring drawn far below its peak alpha rather than reading a thinner ring', () => {
+    const img = blank();
+    alertRing(img, { alpha: 0.25 });
+    const row = measureAlertRing(img, facts({ nodes: [FAULT_NODE] }), FAULT_NODE);
+    expect(Object.values(row.sides).every((s) => !s.measured)).toBe(true);
+    expect(gradeAlertRing([row], SHIPPED_AT_1, false).offenders.every((o) => o.unmeasured)).toBe(true);
+  });
+});
+
+describe('the ring properties: their pass, their cells and a cell with nothing to grade', () => {
+  it('grades both from the rings pass, at 0.5, 0.75, 1, boot, 2, full-screen boot and 4 in every boot', () => {
+    expect(capturePassFor('overlay-rings')).toBe('rings');
+    expect(capturePassFor('alert-ring')).toBe('rings');
+    for (const property of ['overlay-rings', 'alert-ring'] as const) {
+      const cells = gradingCells(property);
+      expect(cells).toHaveLength(7 * CAPTURE_BOOTS.length);
+      expect(cells.some((c) => c.zoom === 0.25)).toBe(false);
+    }
+  });
+
+  it('a capture with no rings targets has no ring subjects, so the board and items passes carry none', () => {
+    const tile = measureTileProperties(blank(), facts());
+    expect(tile.subjects['overlay-rings']).toEqual([]);
+    expect(tile.subjects['alert-ring']).toEqual([]);
+    expect(tile.measurements['overlay-rings']).toEqual([]);
+    expect(tile.measurements['alert-ring']).toEqual([]);
+  });
+
+  it('no subjects: a rings cell with no hovered or selected machine fails overlay-rings, one with no faulted machine fails alert-ring', () => {
+    const noOverlay = measureTileProperties(blank(), facts({ nodes: [FAULT_NODE] }), { fault: FAULT_NODE.id });
+    expect(gradeCell('overlay-rings', SHIPPED_AT_1, [noOverlay]).offenders).toEqual([expect.objectContaining({ key: 'no-subjects', unmeasured: true })]);
+    expect(noOverlay.subjects['alert-ring']).toEqual([`${FAULT_NODE.id}:alert`]);
+    const noFault = measureTileProperties(blank(), facts(), { select: NODE.id });
+    expect(gradeCell('alert-ring', SHIPPED_AT_1, [noFault]).offenders).toEqual([expect.objectContaining({ key: 'no-subjects', unmeasured: true })]);
+    expect(noFault.subjects['overlay-rings']).toEqual([`selection:${NODE.id}`, `rotate:${NODE.id}`]);
+  });
+
+  it('grades one clean alert ring through gradeCell, and fails its gapped twin', () => {
+    const img = blank();
+    alertRing(img);
+    const f = facts({ nodes: [FAULT_NODE] });
+    expect(gradeCell('alert-ring', AT_HALF, [measureTileProperties(img, f, { fault: FAULT_NODE.id })]).offenders).toEqual([]);
+    const gapped = blank();
+    alertRing(gapped, { gapBottom: [60, 62] });
+    expect(gradeCell('alert-ring', AT_HALF, [measureTileProperties(gapped, f, { fault: FAULT_NODE.id })]).offenders.map((o) => o.key)).toEqual([`${FAULT_NODE.id}:alert-bottom`]);
   });
 });
