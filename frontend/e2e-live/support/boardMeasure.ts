@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { BELT_GEOM, CELL, INSET, NUB_PUSH, nubAnchor } from '../../shared/geometry';
-import { CHASSIS_STROKE_U, U_TO_PX, W, chassisBand, curvedW } from '../../src/render/sizeTable';
+import { CAP_R, CHASSIS_STROKE_U, MARKER_MAX_ACROSS, MIN_SCALE, SIZE_TABLE, U_TO_PX, W, chassisBand, curvedW } from '../../src/render/sizeTable';
 import { cameraSnapOffset } from '../../src/render/cameraSnap';
 import { legCentre } from '../../src/render/glyphGeometry';
 import { CHASSIS_INSET_U } from '../../src/render/layers/machineChassis';
@@ -25,7 +25,7 @@ import { DOT_SIZE, itemDotGrow, snapToDevicePixel } from '../../src/render/layer
 import { railBandAt, straightTickCommands, treadBandAt } from '../../src/render/synth/beltGeometry';
 import type { DecodedImage } from './canvasDots';
 import type { CaptureBelt, CaptureFacts, CaptureNode, CapturePort, CaptureRect } from './captureFacts';
-import { isBootZoom, machinesDrawnAsVectors, shippedConst, treadDrawnAsDash, zoomId, type CaptureCell, type PropertyId } from './captureMatrix';
+import { isBootZoom, machinesDrawnAsVectors, treadDrawnAsDash, zoomId, type CaptureCell, type PropertyId } from './captureMatrix';
 
 // boardMeasure.ts - pure measuring and grading over a decoded board capture.
 //
@@ -803,6 +803,12 @@ export interface RailRow {
 
 export type CapResult = { measured: true; widthPx: number; offsetPx: number } | { measured: false; reason: string };
 
+/**
+ * A plug cap's centre colour against the band one cell along its belt, each as `0xrrggbb`, and
+ * their RGB distance.
+ */
+export type CapBandResult = { read: true; centre: number; band: number; distance: number } | { read: false; reason: string };
+
 /** One belt end mark (a plug cap on a machine port, or a junction collar) against one cell. */
 export interface CapRow {
   beltId: number;
@@ -810,7 +816,14 @@ export interface CapRow {
   end: 'Head' | 'Tail';
   mark: 'cap' | 'collar';
   cellPx: number;
+  /**
+   * The widest the size table lets this mark be, in device px: `ceil(max(native, MARKER_MAX_ACROSS)
+   * x q) + 1`, native 12 for a cap and 16 for a collar. Graded at zooms 0.25, 0.5 and 0.75.
+   */
+  tablePx: number;
   cap: CapResult;
+  /** A plug cap's contrast with the band beside it. A collar has none: its centre is a board-coloured disc by design. */
+  band?: CapBandResult;
 }
 
 /** Every property's rows for one tile. */
@@ -1331,29 +1344,17 @@ export function gradeFaultRing(rows: readonly FaultRingRow[], cell: CaptureCell,
 // Belt end marks: plug caps and junction collars, and the masks they make
 // ---------------------------------------------------------------------------
 
-/** The belt layer's plug cap radius at zoom 1 and its minimum zoom (`belts.ts`). */
-const CAP_R = shippedConst('layers/belts.ts', 'CAP_R');
-const CAP_MIN_SCALE = shippedConst('layers/belts.ts', 'MIN_SCALE');
-
-/**
- * The plug stem's stroke width in world px, read off its one draw call in `belts.ts` (the stem is a
- * round-capped line in the `stem` ink; the width has no name of its own there).
- */
-const STEM_WIDTH: number = (() => {
-  const src = readFileSync(fileURLToPath(new URL('../../src/render/layers/belts.ts', import.meta.url)), 'utf8');
-  const m = /\.stroke\(\{ width: (\d+(?:\.\d+)?), color: stem, alpha: 1, cap: 'round' \}\)/.exec(src);
-  if (m === null) throw new Error("boardMeasure: no `.stroke({ width: <n>, color: stem, alpha: 1, cap: 'round' })` plug stem in src/render/layers/belts.ts");
-  return Number(m[1]);
-})();
+/** The plug stem's stroke width in world px at zoom 1: its size table entry. */
+const STEM_WIDTH = SIZE_TABLE.plugStem.native;
 
 /** The plug cap's radius in world px at a camera scale, on the belt layer's own floor formula. */
 function capRadius(scale: number): number {
-  return Math.min(CAP_R / Math.min(1, Math.max(scale, CAP_MIN_SCALE)), CAP_R / CAP_MIN_SCALE);
+  return Math.min(CAP_R / Math.min(1, Math.max(scale, MIN_SCALE)), CAP_R / MIN_SCALE);
 }
 
 /** The junction collar's outer radius in world px (ring radius plus half its stroke), on the same formula. */
 function collarRadius(scale: number): number {
-  return Math.min(NUB_RING_R / Math.min(1, Math.max(scale, CAP_MIN_SCALE)), NUB_RING_R / CAP_MIN_SCALE) + NUB_RING_STROKE / 2;
+  return Math.min(NUB_RING_R / Math.min(1, Math.max(scale, MIN_SCALE)), NUB_RING_R / MIN_SCALE) + NUB_RING_STROKE / 2;
 }
 
 /** One mark a belt draws at an end: a plug cap on a machine port, or a junction collar on a seam. */
@@ -1996,7 +1997,10 @@ export function measureCapWidth(
   const rows: CapRow[] = [];
   for (const m of beltEndMarks(facts, belt)) {
     if (!keep(m.n)) continue;
-    const base = { beltId: belt.id, n: m.n, end: m.end, mark: m.mark, cellPx: round3(cellPx) };
+    const native = m.mark === 'cap' ? SIZE_TABLE.beltCap.native : SIZE_TABLE.collar.native;
+    const tablePx = Math.ceil(Math.max(native, MARKER_MAX_ACROSS) * q) + 1;
+    const band = m.mark === 'cap' ? readCapBand(image, facts, belt, m, masks) : undefined;
+    const base = { beltId: belt.id, n: m.n, end: m.end, mark: m.mark, cellPx: round3(cellPx), tablePx, ...(band === undefined ? {} : { band }) };
     const scan = capScan(facts, m);
     const coords: { x: number; y: number }[] = [];
     for (let j = -reach; j <= reach; j++) coords.push(scan.alongX ? { x: scan.centre + j, y: scan.line } : { x: scan.line, y: scan.centre + j });
@@ -2093,6 +2097,93 @@ function capScan(facts: CaptureFacts, m: BeltEndMark): { alongX: boolean; line: 
   return { alongX: false, line: out(d.x, nx), centre: Math.floor(d.y), offset };
 }
 
+/** How far along the belt either side of its sampling point the band is read, in world px. */
+const BAND_SAMPLE_HALF = 4;
+
+/**
+ * The device-px box the band beside a plug cap is read from, or null when the belt has no lane to
+ * read there. On a belt of more than one tile it straddles the seam between the end tile and its
+ * neighbour, `BAND_SAMPLE_HALF` world px either way: one cell along from the cap, which sits at
+ * the end tile's outer edge, and clear of both tiles' plug stems, whose round ends reach 4 world px
+ * past a tile centre. On a one-tile straight belt it sits on the tile centre, where no stem is
+ * drawn. Across the lane it keeps one device px inside each rail's inner edge.
+ */
+function capBandBox(facts: CaptureFacts, belt: CaptureBelt, m: BeltEndMark): DeviceBox | null {
+  if (m.mark !== 'cap') return null;
+  const q = deviceScale(facts);
+  const tiles = belt.tiles;
+  const endAt = m.end === 'Head' ? tiles.length - 1 : 0;
+  const end = tiles[endAt];
+  let dx: number;
+  let dy: number;
+  let at: number;
+  if (tiles.length > 1) {
+    const next = tiles[m.end === 'Head' ? endAt - 1 : 1];
+    dx = Math.sign(next.cell_x - end.cell_x);
+    dy = Math.sign(next.cell_y - end.cell_y);
+    at = CELL / 2;
+  } else if ('Straight' in end.kind) {
+    dx = end.kind.Straight.axis === 0 ? 1 : 0;
+    dy = 1 - dx;
+    at = 0;
+  } else {
+    return null;
+  }
+  const c = worldToDevice(facts, snapToDevicePixel(end.cell_x * CELL + CELL / 2, q), snapToDevicePixel(end.cell_y * CELL + CELL / 2, q));
+  const horizontal = dx !== 0;
+  const sign = horizontal ? dx : dy;
+  const cAlong = horizontal ? c.x : c.y;
+  const cAcross = Math.round(horizontal ? c.y : c.x);
+  const a = cAlong + sign * (at - BAND_SAMPLE_HALF) * q;
+  const b = cAlong + sign * (at + BAND_SAMPLE_HALF) * q;
+  const along0 = Math.ceil(Math.min(a, b));
+  const along1 = Math.floor(Math.max(a, b));
+  const rb = railBandAt(q);
+  const inner = rb.d - rb.t;
+  const across0 = cAcross - inner + 1;
+  const across1 = cAcross + inner - 1;
+  if (along1 <= along0 || across1 <= across0) return null;
+  return horizontal ? { x0: along0, y0: across0, x1: along1, y1: across1 } : { x0: across0, y0: along0, x1: across1, y1: along1 };
+}
+
+const rgbNumber = (c: Rgb): number => (c[0] << 16) | (c[1] << 8) | c[2];
+
+/**
+ * A plug cap's centre colour against the band one cell along its belt. The band is the most
+ * common colour among the unmasked pixels of `capBandBox` (on a tie, the darker), so a tread dash
+ * or an item dot crossing part of the box doesn't stand in for the fill.
+ */
+function readCapBand(image: DecodedImage, facts: CaptureFacts, belt: CaptureBelt, m: BeltEndMark, masks: readonly MaskRect[]): CapBandResult {
+  const box = capBandBox(facts, belt, m);
+  if (box === null) return { read: false, reason: 'the belt has no straight lane beside this cap to read the band from' };
+  const d = worldToDevice(facts, m.centre.x, m.centre.y);
+  const cx = Math.floor(d.x);
+  const cy = Math.floor(d.y);
+  if (box.x0 < 0 || box.y0 < 0 || box.x1 > image.width || box.y1 > image.height || cx < 0 || cy < 0 || cx >= image.width || cy >= image.height) {
+    return { read: false, reason: 'the band or the cap centre lies off the capture' };
+  }
+  const counts = new Map<number, { n: number; c: Rgb }>();
+  for (let y = box.y0; y < box.y1; y++) {
+    for (let x = box.x0; x < box.x1; x++) {
+      if (maskHit(masks, x, y, x, y) !== undefined) continue;
+      const c = pixelAt(image, x, y);
+      const k = rgbNumber(c);
+      const had = counts.get(k);
+      counts.set(k, { n: (had?.n ?? 0) + 1, c });
+    }
+  }
+  let best: { n: number; c: Rgb } | undefined;
+  for (const v of counts.values()) {
+    if (best === undefined || v.n > best.n || (v.n === best.n && lightness(v.c) < lightness(best.c))) best = v;
+  }
+  if (best === undefined) return { read: false, reason: 'every pixel of the band beside it is under a mask' };
+  const centre = pixelAt(image, cx, cy);
+  return { read: true, centre: rgbNumber(centre), band: rgbNumber(best.c), distance: round3(dist(centre, best.c)) };
+}
+
+/** The zooms the size table bound is graded at: below zoom 1, where caps used to grow. */
+const CAP_SIZE_ZOOMS: readonly number[] = [0.25, 0.5, 0.75];
+
 /** The device-px box one end mark's scan reads. */
 function capScanBox(facts: CaptureFacts, m: BeltEndMark): DeviceBox {
   const reach = capReach(facts);
@@ -2100,14 +2191,28 @@ function capScanBox(facts: CaptureFacts, m: BeltEndMark): DeviceBox {
   return s.alongX ? { x0: s.centre - reach, y0: s.line, x1: s.centre + reach + 1, y1: s.line + 1 } : { x0: s.line, y0: s.centre - reach, x1: s.line + 1, y1: s.centre + reach + 1 };
 }
 
-/** Grade the cap-in-cell property: a mark fails when it is wider than one cell. A mark that wasn't measured is an offender. */
+/**
+ * Grade the cap-in-cell property. A mark fails when it is wider than one cell; at zooms 0.25, 0.5
+ * and 0.75 also when it is wider than the size table's bound (`tablePx`); and a plug cap fails at
+ * every zoom when its centre colour is less than `MIN_CONTRAST` from the band one cell along its
+ * belt. A mark that wasn't measured, or a cap whose band wasn't read, is an offender.
+ */
 export function gradeCapInCell(rows: readonly CapRow[], cell: CaptureCell): Grade {
   const off = offenderList();
+  const sized = typeof cell.zoom === 'number' && CAP_SIZE_ZOOMS.includes(cell.zoom);
   for (const row of rows) {
     const key = `${row.beltId}:collar-${row.n}`;
     const who = `belt ${row.beltId} ${row.end} ${row.mark}`;
     if (!row.cap.measured) off.add(key, true, `${who}: not measured (${row.cap.reason})`);
-    else if (row.cap.widthPx > row.cellPx) off.add(key, false, `${who}: ${row.cap.widthPx} device px wide in a cell of ${row.cellPx} px`);
+    else {
+      if (row.cap.widthPx > row.cellPx) off.add(key, false, `${who}: ${row.cap.widthPx} device px wide in a cell of ${row.cellPx} px`);
+      if (sized && row.cap.widthPx > row.tablePx) off.add(key, false, `${who}: ${row.cap.widthPx} device px wide, over the size table's ${row.tablePx} px`);
+    }
+    if (row.band === undefined) continue;
+    if (!row.band.read) off.add(key, true, `${who}: band contrast not read (${row.band.reason})`);
+    else if (row.band.distance < MIN_CONTRAST) {
+      off.add(key, false, `${who}: centre ${hexOf(rgbOf(row.band.centre))} is ${row.band.distance} from the band one cell along the belt (${hexOf(rgbOf(row.band.band))}), under ${MIN_CONTRAST}`);
+    }
   }
   const offenders = off.list();
   return gradeOf(`caps against cells at ${cellLabel(cell)}: ${rows.length} marks, ${offenders.length} offenders`, offenders);
@@ -2208,7 +2313,9 @@ export function measureTileProperties(image: DecodedImage, facts: CaptureFacts):
     const marks = new Map(beltEndMarks(facts, b).map((m) => [m.n, m]));
     return measureCapWidth(image, facts, b, masks, (n) => {
       const m = marks.get(n);
-      return m !== undefined && clear(capScanBox(facts, m));
+      if (m === undefined || !clear(capScanBox(facts, m))) return false;
+      const band = capBandBox(facts, b, m);
+      return band === null || clear(band);
     });
   });
 

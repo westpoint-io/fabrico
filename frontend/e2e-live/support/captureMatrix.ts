@@ -1,6 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { CELL } from '../../shared/geometry';
+// The machine and tread detail cuts, imported from the size table, which imports nothing from
+// Pixi, so the Playwright runner can load it.
+import { LOD_MIN_MACHINE_PX, LOD_MIN_TREAD_PX } from '../../src/render/sizeTable';
 import type { SceneMachine, TileMeasurements } from './boardMeasure';
 
 // captureMatrix.ts - what the board capture set boots, which zooms it captures at, and which
@@ -207,32 +209,6 @@ export const CAPTURE_ROOT = fileURLToPath(new URL('../../test-results/capture/',
 export function captureDir(boot: CaptureBoot): string {
   return `${CAPTURE_ROOT}${bootId(boot)}`;
 }
-
-/**
- * A number the renderer declares as `const NAME = <n>;` (or `export const`), read out of the
- * shipped source as text. Read, not imported, because the render layers pull in the SVG assets
- * through Vite's `?raw` imports, which the Playwright runner can't load, and some of these numbers
- * aren't exported. Reading the shipped line keeps each number single-sourced: a file with no such
- * line throws by name rather than defaulting.
- */
-export function shippedConst(file: string, name: string): number {
-  const src = readFileSync(fileURLToPath(new URL(`../../src/render/${file}`, import.meta.url)), 'utf8');
-  const m = new RegExp(`^(?:export )?const ${name} = (\\d+(?:\\.\\d+)?);`, 'm').exec(src);
-  if (m === null) throw new Error(`captureMatrix: no \`const ${name} = <n>;\` line in src/render/${file}`);
-  return Number(m[1]);
-}
-
-/**
- * The renderer's machine detail cut (`machines.ts`): below `scale x CELL < LOD_MIN_MACHINE_PX` a
- * machine draws as a solid block with no outline, glyph or port nubs.
- */
-export const LOD_MIN_MACHINE_PX: number = shippedConst('layers/machines.ts', 'LOD_MIN_MACHINE_PX');
-
-/**
- * The belt layer's tread detail cut (`belts.ts`): at `scale x CELL >= LOD_MIN_TREAD_PX` a straight
- * tile draws the marching 10-on, 6-off dash, and below it one static tick on the tile centre.
- */
-export const LOD_MIN_TREAD_PX: number = shippedConst('layers/belts.ts', 'LOD_MIN_TREAD_PX');
 
 /** True when straight belt tiles draw the full dash at this camera scale (else the low-zoom tick). */
 export function treadDrawnAsDash(scale: number): boolean {

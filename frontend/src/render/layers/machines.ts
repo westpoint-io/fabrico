@@ -63,7 +63,7 @@ import { makeEndpointPresenceBlock, makeLodBlocks } from './lodTints';
 import { SynthTextureCache, cacheKey, matrixToTexture, type MakeTexture } from '../synth/textureCache';
 import { GlyphContextCache, getAssetBox, getGlyphContext, type AssetName } from '../svgAssets';
 import { CHASSIS_INSET_U, drawChassis, uToPx } from './machineChassis';
-import { curvedW, quantumOf, snapToDevicePixel, W } from '../sizeTable';
+import { LOD_MIN_MACHINE_PX, curvedW, quantumOf, snapToDevicePixel, W } from '../sizeTable';
 import { glyphFit } from './glyphFit';
 import { MIN_CABLE_SCREEN_PX } from './wires';
 import {
@@ -134,9 +134,10 @@ import type { NodeView } from '../../protocol/decode';
 // are two different keyspaces, and the endpoint is precisely the node that is in one and
 // not the other. It is now drawn at BOTH zooms without either table growing.
 //
-// EXPORTED (plan 58-01) so a spec reads the SHIPPED constant rather than a copy of
-// it. A mirrored literal in a test agrees with itself forever.
-export const LOD_MIN_MACHINE_PX = 16;
+// The number itself lives in `sizeTable.ts`, beside the other cuts the capture set reads, and
+// is re-exported here so a spec reads the SHIPPED constant rather than a copy of it. A
+// mirrored literal in a test agrees with itself forever.
+export { LOD_MIN_MACHINE_PX };
 
 // TWO KEYSPACES, DELIBERATELY NOT ONE - and the matching count is a trap, so read this
 // before "simplifying" either table into the other.

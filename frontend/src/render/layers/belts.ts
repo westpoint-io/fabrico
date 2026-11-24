@@ -77,6 +77,7 @@ import type { SceneState } from '../sceneState';
 import type { BeltEnd, BeltView, NodeView, TileView } from '../../protocol/decode';
 import { pendingSeamTiles } from '../pendingSeams';
 import { plottedCircles } from '../plotRead';
+import { CAP_R, LOD_MIN_TREAD_PX, MIN_SCALE } from '../sizeTable';
 
 const HALF = CELL / 2;
 // ELBOW_R is imported from shared/geometry (FLOW-05 single source): the preview
@@ -92,21 +93,20 @@ const HALF = CELL / 2;
 // RENDER-02: raised 16 -> 24 so the now full-width corner arc bands do not smear in
 // the 0.5-1.0x zoom band (below the cut a corner falls back to the bold bend-cue
 // tick). This is the BELT cut only; wires.ts keeps its own separate 16 (comet tails,
-// not corner arcs) - do NOT couple them.
-const LOD_MIN_TREAD_PX = 24;
+// not corner arcs) - do NOT couple them. The number lives in `sizeTable.ts` (LOD_MIN_TREAD_PX).
 
 // FLOW-07 dominant dock cap (UI-SPEC C7, RESEARCH Pattern 9): the native cap radius
 // (px @ zoom 1), enlarged from the old 2.5px dot so the role colour is the DOMINANT
 // belt-end element. Floored on-screen via `CAP_R / Math.min(1, scale)` so the read
 // survives low zoom - the same screen-px-floor shape as ports.ts nubHitRadiusWorld.
-const CAP_R = 6;
+// CAP_R lives in `sizeTable.ts`.
 
 // FLOW-07 cap floor guard (WR-03): `CAP_R / Math.min(1, scale)` is otherwise unbounded
 // and diverges to Infinity at scale 0 (camera-init transient, or if the min-zoom clamp
 // is ever relaxed). Mirror the items.ts itemDotGrow discipline (an explicit upper cap):
 // clamp the effective scale to the camera's minimum zoom and ceiling the radius at its
 // value there, so the cap never balloons past the lane and is always finite.
-const MIN_SCALE = 0.25; // mirrors the camera's minimum zoom clamp
+// MIN_SCALE (sizeTable.ts) mirrors the camera's minimum zoom clamp.
 const CAP_R_MAX = CAP_R / MIN_SCALE; // = 24: the on-lane cap radius at min zoom
 
 // The JUNCTION COLLAR (Phase 74, LINK-03; 74-UI-SPEC 2.1). A filled disc with a ring

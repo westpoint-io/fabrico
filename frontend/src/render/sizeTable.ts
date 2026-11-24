@@ -164,6 +164,32 @@ export const HEAD_R = 3;
  */
 export const MIN_CABLE_SCREEN_PX = 1;
 
+/**
+ * A belt plug cap's radius in world px at zoom 1: the role-coloured disc where a belt end plugs
+ * into a machine port, sized so the role reads as the end's dominant element. Moved here from the
+ * belt layer so the capture measurer imports it instead of reading the layer's source.
+ */
+export const CAP_R = 6;
+
+/** The camera's minimum zoom. Moved here from the belt layer, which clamped its cap growth to it. */
+export const MIN_SCALE = 0.25;
+
+/**
+ * The belt layer's tread detail cut, in device px per cell (`scale x CELL`): at or above it a
+ * straight tile draws the marching 10-on, 6-off dash, and below it one static tick on the tile
+ * centre, because the fine dash smears into a blur. One inclusive threshold, no hysteresis. It is
+ * 24 rather than the machine cut's 16 so the full-width corner tread doesn't smear between zoom
+ * 0.5 and 1 (below the cut a corner draws the bend cue tick). The wire layer keeps its own 16.
+ */
+export const LOD_MIN_TREAD_PX = 24;
+
+/**
+ * The machine detail cut, in device px per cell (`scale x CELL`): below it a machine draws as a
+ * solid block with no outline, glyph or port nubs, since a 2u detail stroke would fall under one
+ * device pixel. The machine layer re-exports it for its existing importers.
+ */
+export const LOD_MIN_MACHINE_PX = 16;
+
 // ---------------------------------------------------------------------------
 // The three role rules
 // ---------------------------------------------------------------------------
