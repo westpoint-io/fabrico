@@ -50,6 +50,7 @@ import {
   type ResolvedNub,
 } from '../cableGeometry';
 import { NUB_HALF, PORT_ROLE } from '../../protocol/ports';
+import { HEAD_R, MIN_CABLE_SCREEN_PX } from '../sizeTable';
 import { machine_kind } from '../../protocol/kinds';
 import { inletGlyphRects } from './inletGlyph';
 import { plottedPolylines } from './overlay';
@@ -162,7 +163,9 @@ export const CABLE_ALPHA_IDLE = 1;
  * comets are untouched: the stem draws only at full zoom, and the comets carry their own
  * `itemDotGrow` floor.
  */
-export const MIN_CABLE_SCREEN_PX = 1;
+// `MIN_CABLE_SCREEN_PX` (1 CSS px) lives in the Pixi-free size table beside the cable's guide
+// entry, which keeps the same minimum, and is re-exported here.
+export { MIN_CABLE_SCREEN_PX };
 
 /**
  * The world-px width BOTH cable strokes (the resting cable and the re-route mark) are
@@ -176,7 +179,7 @@ export function cableStrokeWidth(scale: number): number {
   if (!Number.isFinite(scale) || !(scale > 0)) return CABLE_WIDTH;
   return Math.max(CABLE_WIDTH, MIN_CABLE_SCREEN_PX / scale);
 }
-const HEAD_R = 3; // compact bright comet head (forward AND reply)
+// `HEAD_R` (3 px, the compact bright comet head, forward AND reply) lives in the size table.
 const FORWARD_TAIL = 0.3 * CELL; // compact forward spark tail
 const REPLY_GLOW = 1.5 * CELL; // the reply comet's "coming home" trailing glow
 const REPLY_GLOW_ALPHA = 0.9; // glow head alpha, fading to 0 along the tail

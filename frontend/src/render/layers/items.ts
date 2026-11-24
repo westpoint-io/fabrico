@@ -104,7 +104,7 @@ import { CELL } from '../../../shared/geometry';
 import { beltItemPolyline, LAG_TICKS, pointAlong, slotArcLength } from '../interp';
 import { resolveFromSlots, type SceneState } from '../sceneState';
 import type { Skin } from '../synth/skin';
-import { snapToDevicePixel } from '../sizeTable';
+import { CORE_R, snapToDevicePixel } from '../sizeTable';
 
 /**
  * THE TRAILING-INTERPOLATION TOGGLE'S DEFAULT, AND IT IS OFF (SLOT-04, D-10).
@@ -179,7 +179,9 @@ export const DOT_SIZE = 10; // WORLD px of the dot's square box (the locked ring
 // never move on a bucket change.
 const DOT_SCALE = 1; // 1:1 world px (scale unsnapped; the dot POSITION is
 // device-pixel-quantized via snapToDevicePixel, MOTION-07)
-export const CORE_R = 2.4; // opaque core radius (px) -> a crisp 4.8px-outer ringless dot
+// `CORE_R` is the opaque core radius (px) -> a crisp 4.8px-outer ringless dot. It lives in the
+// Pixi-free size table, where the item dot's marker entry reads it, and is re-exported here.
+export { CORE_R };
 // (exported so the FLOW-03 itemDotGrow cap and its unit test read the SAME core
 // radius, not a copy). Locked cell: 2.4, the airiest dot of the five. The perceived
 // gap at full bunch is the slot pitch minus the 4.8px outer diameter, so it is now

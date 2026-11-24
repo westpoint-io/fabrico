@@ -19,7 +19,9 @@
 // width is split around a centre, one side gets `floor(W / 2)` and the other the rest, never
 // `Math.round` of a negative half, because `Math.round(-7.5)` is -7 while `Math.round(7.5)` is 8.
 
-import { CELL, INSET } from '../../shared/geometry';
+import { BELT_GEOM, CELL, INSET } from '../../shared/geometry';
+import { NUB_RING_R, NUB_RING_STROKE, NUB_STROKE } from '../protocol/ports';
+import { CABLE_WIDTH } from './cableGeometry';
 import { LOCKED_SKIN } from './synth/skins/locked';
 
 /** The authoring grid: `u` per cell. Machine art and the style rules are written in `u`. */
@@ -126,3 +128,158 @@ export function deviceOutline(
     left: { x: d(o), y: d(o), w: d(t), h: d(y1 - o) },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Native sizes that used to live in Pixi layer modules
+// ---------------------------------------------------------------------------
+
+/**
+ * The item dot's opaque core radius, world px: a 4.8 px ringless dot. Moved here from the item
+ * layer, which re-exports it, so the size table can read it without importing Pixi.
+ */
+export const CORE_R = 2.4;
+
+/** The comet head's radius, world px, forward and reply. Moved here from the wire layer. */
+export const HEAD_R = 3;
+
+/**
+ * The thinnest a cable is drawn, in CSS px. Moved here from the wire layer, which re-exports it;
+ * the cable's guide entry keeps it as its minimum.
+ */
+export const MIN_CABLE_SCREEN_PX = 1;
+
+// ---------------------------------------------------------------------------
+// The three role rules
+// ---------------------------------------------------------------------------
+
+/**
+ * The chassis outline's width in device px at quantum `q`. Guides are capped at it, so a rail or
+ * a cable never outweighs the outlines it connects.
+ */
+export function chassisOutlineW(q: number): number {
+  return W(CHASSIS_STROKE_U * U_TO_PX, q);
+}
+
+/**
+ * The guide rule: a world width `w` in whole device px at quantum `q`, at least 1 and at most the
+ * chassis outline's width at the same quantum.
+ */
+export function guide(w: number, q: number): number {
+  return Math.min(W(w, q), chassisOutlineW(q));
+}
+
+/**
+ * A cable's width in device px: `CABLE_WIDTH` scaled with the board, never under
+ * `MIN_CABLE_SCREEN_PX` CSS px at pixel ratio `dpr`, and at most the chassis outline's width.
+ */
+export function cableWidth(q: number, dpr: number): number {
+  const qq = quantumOf(q);
+  const floor = Math.max(1, Math.round(MIN_CABLE_SCREEN_PX * (dpr > 0 && Number.isFinite(dpr) ? dpr : 1)));
+  return Math.min(Math.max(Math.round(CABLE_WIDTH * qq), floor), chassisOutlineW(qq));
+}
+
+/**
+ * The widest a marker may be drawn, world px across: 0.35 of a cell (11.2 at the shipped
+ * `CELL = 32`). Measured across, so a marker can't read as wider than the cell it sits in.
+ */
+export const MARKER_MAX_ACROSS = 0.35 * CELL;
+
+/**
+ * The marker rule: a marker's diameter in world px at camera zoom `zoom`. Its native size at
+ * zoom 1 and above; below zoom 1 it grows to keep its size on screen, and stops at
+ * `MARKER_MAX_ACROSS`. A marker already wider than the cap at zoom 1 never grows. Unrounded: a
+ * marker is a filled shape, not a stroke. A zoom that is not a finite number above 0 reads as 1.
+ */
+export function markerAcross(native: number, zoom: number): number {
+  const z = zoom > 0 && Number.isFinite(zoom) ? zoom : 1;
+  return Math.max(native, Math.min(native / Math.min(1, z), MARKER_MAX_ACROSS));
+}
+
+/**
+ * The belt lane in device px: twice `round(laneHalf * q)`, so the lane is symmetric about the
+ * tile centre by construction. The same `d` the rail band uses.
+ */
+export function laneWidth(q: number): number {
+  return 2 * Math.round(BELT_GEOM.laneHalf * quantumOf(q));
+}
+
+// ---------------------------------------------------------------------------
+// The entries
+// ---------------------------------------------------------------------------
+
+/** Which rule an entry follows. */
+export type SizeRole = 'outline' | 'body' | 'guide' | 'marker';
+
+/** One size table entry. */
+export interface SizeEntry {
+  role: SizeRole;
+  /** The native size in world px at zoom 1: a stroke's width, or a marker's or a body's width across. */
+  native: number;
+  /**
+   * The drawn size in device px at camera zoom `zoom` and pixel ratio `dpr`. Whole for strokes,
+   * bodies and guides; a marker's diameter is a filled shape's and is not rounded.
+   */
+  device(zoom: number, dpr: number): number;
+}
+
+function outline(native: number): SizeEntry {
+  return { role: 'outline', native, device: (zoom, dpr) => W(native, zoom * dpr) };
+}
+
+function marker(native: number): SizeEntry {
+  return { role: 'marker', native, device: (zoom, dpr) => markerAcross(native, zoom) * quantumOf(zoom * dpr) };
+}
+
+/**
+ * Every drawn size the board uses, one named entry each.
+ *
+ * Several native numbers are still held by the layer that draws them as well (the overlay's ring
+ * widths, the belt layer's cap radius and plug stem width); those layers move to reading this
+ * table entry by entry, and until then the two must agree.
+ */
+export const SIZE_TABLE = {
+  /** The machine chassis outline: the skin's 3u structural stroke. */
+  chassisOutline: outline(CHASSIS_STROKE_U * U_TO_PX),
+  /** Glyph strokes: the skin's 2u detail stroke. */
+  glyphStroke: outline(LOCKED_SKIN.strokeDetail * U_TO_PX),
+  /** A label box's border: a label box is an outline, at the detail weight. */
+  labelBorder: outline(LOCKED_SKIN.strokeDetail * U_TO_PX),
+  /** A faulted machine's alert ring, at the detail weight. */
+  alertRing: outline(LOCKED_SKIN.strokeDetail * U_TO_PX),
+  /** The selection outline and its corner ticks. */
+  selection: outline(2),
+  /** The hover ring. */
+  hoverRing: outline(1),
+  /** The rotate handle's ring. */
+  rotateRing: outline(1.5),
+  /** The rotate handle's hover halo. */
+  rotateHalo: outline(1),
+  /** The rotate handle's arrow arc. */
+  rotateArc: outline(1.25),
+  /** A belt-end grab handle's rim. */
+  grabRim: outline(1.5),
+  /** The overlay ring on a stranded dock. */
+  strandedDockRing: outline(2),
+  /** Port nub strokes: the Out stem and the fault-port ring. */
+  nubStroke: outline(NUB_STROKE),
+  /** The junction collar's ring stroke. */
+  collarRing: outline(NUB_RING_STROKE),
+  /** The belt tread: the dash and the low-zoom tick. */
+  treadBand: outline(BELT_GEOM.band),
+  /** A belt's plug stem into a port. */
+  plugStem: outline(8),
+  /** The belt lane between the rails. */
+  lane: { role: 'body', native: 2 * BELT_GEOM.laneHalf, device: (zoom, dpr) => laneWidth(zoom * dpr) } as SizeEntry,
+  /** The belt rails. */
+  rail: { role: 'guide', native: BELT_GEOM.rail, device: (zoom, dpr) => guide(BELT_GEOM.rail, zoom * dpr) } as SizeEntry,
+  /** Cables, with their one-CSS-px minimum. */
+  cable: { role: 'guide', native: CABLE_WIDTH, device: (zoom, dpr) => cableWidth(zoom * dpr, dpr) } as SizeEntry,
+  /** A belt end cap, 12 across: wider than the marker cap, so it scales with the board. */
+  beltCap: marker(12),
+  /** A junction collar: ring radius plus half its stroke, doubled. Wider than the cap, so it scales with the board. */
+  collar: marker(2 * (NUB_RING_R + NUB_RING_STROKE / 2)),
+  /** An item dot. */
+  itemDot: marker(2 * CORE_R),
+  /** A comet head. */
+  cometHead: marker(2 * HEAD_R),
+} satisfies Record<string, SizeEntry>;
