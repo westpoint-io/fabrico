@@ -348,3 +348,77 @@ describe('the label box stroke width (phase 76)', () => {
     expect(labelStrokeWidth(LOCKED_SKIN, 0.25)).toBe(4);
   });
 });
+
+/* ------------------------------------------------------------------ *
+ * The fault ring and the Out stem on whole device pixels, never under one device pixel
+ * ------------------------------------------------------------------ */
+
+describe('drawRoleNub at a device quantum: the one-pixel floor and a snapped centre', () => {
+  const strokeOf = (g: { calls: Call[] }) => g.calls.find((c) => c.op === 'stroke')!.args[0] as { width: number };
+  const circles = (g: { calls: Call[] }) => g.calls.filter((c) => c.op === 'circle').map((c) => c.args as number[]);
+  /** A fault nub off a whole device pixel at every quantum below: x 10.3, y 33.7 in the root's frame. */
+  const offGrid: NubSpec = { x: 10.3, y: 33.7, nx: 0, ny: 1, role: ROLE_FAULT, side: 2 } as NubSpec;
+  const outNub: NubSpec = { x: 10.3, y: 33.7, nx: 0, ny: 1, role: ROLE_OUT, side: 2 } as NubSpec;
+  const draw = (spec: NubSpec, q?: number) => {
+    const g = makeStubGraphics();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    drawRoleNub(g as any, spec, state_tag.IDLE, LOCKED_SKIN, q);
+    return g;
+  };
+
+  it('strokes the fault ring and the Out stem at W(1.25, q) / q world px: 2 at 0.5, 1 at 1, 5/4 at 4', () => {
+    for (const [q, want] of [
+      [0.5, 2],
+      [1, 1],
+      [4, 5 / 4],
+    ] as const) {
+      expect(strokeOf(draw(offGrid, q)).width, `fault ring at quantum ${q}`).toBeCloseTo(want, 12);
+      expect(strokeOf(draw(outNub, q)).width, `Out stem at quantum ${q}`).toBeCloseTo(want, 12);
+    }
+  });
+
+  it('places the ring and core centre on a whole device pixel at quantum 1.3027', () => {
+    const q = 1.3027;
+    const [core, ring] = circles(draw(offGrid, q));
+    for (const [x, y] of [core, ring]) {
+      expect(Math.abs(x * q - Math.round(x * q))).toBeLessThan(1e-9);
+      expect(Math.abs(y * q - Math.round(y * q))).toBeLessThan(1e-9);
+    }
+    // The radii stay as shipped: nubs don't grow.
+    expect([core[2], ring[2]]).toEqual([NUB_FAULT_CORE_R, NUB_FAULT_RING_R]);
+  });
+
+  it("puts both ends of the Out stem on whole device pixels at quantum 1.3027", () => {
+    const q = 1.3027;
+    const g = draw(outNub, q);
+    const ends = g.calls.filter((c) => c.op === 'moveTo' || c.op === 'lineTo').map((c) => c.args as number[]);
+    expect(ends).toHaveLength(2);
+    for (const [x, y] of ends) {
+      expect(Math.abs(x * q - Math.round(x * q))).toBeLessThan(1e-9);
+      expect(Math.abs(y * q - Math.round(y * q))).toBeLessThan(1e-9);
+    }
+  });
+
+  it('with no quantum draws exactly as before: 1.25 px strokes on the unsnapped centre', () => {
+    const g = draw(offGrid);
+    expect(strokeOf(g).width).toBe(NUB_STROKE);
+    expect(circles(g)).toEqual([
+      [10.3, 33.7, NUB_FAULT_CORE_R],
+      [10.3, 33.7, NUB_FAULT_RING_R],
+    ]);
+    const stem = draw(outNub).calls.filter((c) => c.op === 'moveTo' || c.op === 'lineTo').map((c) => c.args as number[]);
+    expect(stem).toEqual([
+      [10.3, 33.7 + NUB_R],
+      [10.3, 33.7 + 6.5],
+    ]);
+  });
+
+  it('with a quantum of 0, NaN or Infinity draws the quantum-1 geometry and does not throw', () => {
+    const at1 = draw(offGrid, 1).calls;
+    for (const bad of [0, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => draw(offGrid, bad)).not.toThrow();
+      expect(draw(offGrid, bad).calls).toEqual(at1);
+      expect(() => draw(outNub, bad)).not.toThrow();
+    }
+  });
+});
