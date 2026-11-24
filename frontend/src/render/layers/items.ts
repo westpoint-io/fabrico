@@ -56,7 +56,7 @@
 // here put a dot up to 2.003px from its sim slot on a three-tile L and 33.91px out on
 // a spiral, which is the SKIN-03 invariant this file's own header claims.
 //
-// The layer re-uploads positions EVERY frame (dynamicProperties.position), so the
+// The layer re-uploads positions and scales EVERY frame (`ITEM_PARTICLE_PROPERTIES`), so the
 // analytic per-frame recompute path is preserved for smooth motion.
 //
 // ===========================================================================
@@ -540,6 +540,16 @@ export interface ItemLayer {
 }
 
 /**
+ * Which particle attributes the item layer re-uploads every frame. `position` and `vertex` are:
+ * each draw sets every dot's position and its scale (`itemDotGrow`). In Pixi v8 a particle's
+ * scale, anchor and texture size are the `vertex` attribute; there is no `scale` key, and an
+ * unknown key is ignored, which left the scale static: a quad kept the scale it had at the last
+ * add or remove, so a held board zoomed out kept its dots at the old size. Colour and rotation
+ * stay static. Still one texture and one batch.
+ */
+export const ITEM_PARTICLE_PROPERTIES = { position: true, vertex: true, color: false, rotation: false } as const;
+
+/**
  * Build the item render layer against a single `activeSkin`. The layer owns ONE
  * dot texture at a time, NOT a SynthTextureCache - unlike the belt/machine layers,
  * its single dot is the whole texture inventory, so a cache would be dead weight.
@@ -607,13 +617,7 @@ export function createItemLayer(
   dots: ItemDotSpec = SHIPPED_DOTS,
   paint: DotTexturePainter = unwiredDotPainter,
 ): ItemLayer {
-  // dynamicProperties.position + scale are re-uploaded every frame; color/rotation
-  // stay static. FLOW-03: `scale` is enabled so each Particle's scaleX/scaleY can be
-  // set per draw to the itemDotGrow zoom-floor - still ONE texture, ONE batch (only a
-  // per-frame vertex upload is added, RESEARCH Pattern 5 watch).
-  const layer = new ParticleContainer({
-    dynamicProperties: { position: true, color: false, rotation: false, scale: true },
-  });
+  const layer = new ParticleContainer({ dynamicProperties: { ...ITEM_PARTICLE_PROPERTIES } });
   const skin = activeSkin;
 
   // Pool of Particle objects, reused across frames; `active` are currently in the

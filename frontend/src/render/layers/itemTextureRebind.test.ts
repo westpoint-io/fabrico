@@ -79,6 +79,7 @@ import {
   DOT_SIZE,
   SHIPPED_DOTS,
   dotVectorContext as shippedDotVectorContext,
+  ITEM_PARTICLE_PROPERTIES,
 } from './items';
 
 /**
@@ -231,10 +232,7 @@ function bindAll(pc: ParticleContainer, particles: Particle[], texture: Texture)
 
 /** A container with `n` particles already bound to `texture`, in the shipped configuration. */
 function container(texture: Texture, n = 3): { pc: ParticleContainer; particles: Particle[] } {
-  const pc = new ParticleContainer({
-    // Byte-identical to `items.ts:271-273`.
-    dynamicProperties: { position: true, color: false, rotation: false, scale: true },
-  });
+  const pc = new ParticleContainer({ dynamicProperties: { ...ITEM_PARTICLE_PROPERTIES } });
   const particles = Array.from(
     { length: n },
     () => new Particle({ texture, anchorX: 0.5, anchorY: 0.5, scaleX: 1, scaleY: 1 }),
@@ -335,7 +333,8 @@ describe('H5: the item dot texture can be re-bound on a live ParticleContainer',
   it('quads follow each PARTICLE texture, so a bucket rebind must move both halves and free last', () => {
     // Found while probing, and load-bearing for plan 61-05 in three separate ways.
     // `container.texture._source` is only the SAMPLER; the per-particle quad corners
-    // (`aVertex`) are built from `p.texture.orig` into the STATIC attribute buffer. So the
+    // (`aVertex`) are built from `p.texture.orig` into the attribute buffer (the dynamic one,
+    // since the item layer uploads `vertex` every frame for the dot's scale). So the
     // container's texture and the particles' textures are two DIFFERENT bindings that a
     // rebind has to keep in step.
     const old = retiredBake();
@@ -343,9 +342,10 @@ describe('H5: the item dot texture can be re-bound on a live ParticleContainer',
     const h = harness(pc);
     h.pass();
 
-    const buffers = (pc as unknown as { _gpuData: Record<number, { staticAttributeBuffer: { float32View: Float32Array } }> })
+    const buffers = (pc as unknown as { _gpuData: Record<number, { dynamicAttributeBuffer: { float32View: Float32Array } }> })
       ._gpuData[FAKE_RENDERER.uid];
-    const snapshot = (): number[] => Array.from(buffers.staticAttributeBuffer.float32View.slice(0, 32));
+    // Read through the buffer object on every call: a pass can replace its view.
+    const snapshot = (): number[] => Array.from(buffers.dynamicAttributeBuffer.float32View.slice(0, 32));
     const atOld = snapshot();
 
     // (1) THE ACTUAL ROUTE IS SIZE-SAFE BY CONSTRUCTION, and this is the good news.
@@ -435,6 +435,34 @@ describe('H5: the item dot texture can be re-bound on a live ParticleContainer',
 // This block drives the SAME real `ParticleContainerPipe` and the SAME real
 // `ParticleShader` as the rest of the file, with the pass removed. It fails on the
 // pre-fix shape and passes on the shipped one.
+describe('the dot size a draw sets reaches the vertex buffer on the next frame', () => {
+  // Pixi v8 names a particle's scale, anchor and texture size `vertex` in `dynamicProperties`;
+  // there is no `scale` key, and an unknown key is ignored. With `vertex` static, the quads keep
+  // the scale they had at the last add or remove, so a held board drawn at a new zoom kept its
+  // dots at the old size. The item layer sets each particle's scale per draw and calls no
+  // `update()`, so the scale must ride the per-frame upload.
+  it('re-uploads a scale set after the first frame without an update() call', () => {
+    const { pc, particles } = container(retiredBake(), 1);
+    const h = harness(pc);
+    const props = (pc as unknown as { _properties: Record<string, { dynamic: boolean }> })._properties;
+    expect(props.vertex.dynamic, 'the vertex attribute (scale) is dynamic').toBe(true);
+    const corner = (): number => {
+      const buf = (pc as unknown as { _gpuData: Record<number, { dynamicAttributeBuffer: { float32View: Float32Array } }> })._gpuData[FAKE_RENDERER.uid];
+      // `vertex` is the first property in Pixi's particle layout, so float 0 is the first corner's x.
+      return buf.dynamicAttributeBuffer.float32View[0];
+    };
+    h.pass();
+    const before = corner();
+    expect(before).not.toBe(0);
+    for (const p of particles) {
+      p.scaleX = 3;
+      p.scaleY = 3;
+    }
+    h.pass();
+    expect(corner()).toBeCloseTo(3 * before, 6);
+  });
+});
+
 describe('REGRESSION: freeing a source that is STILL BOUND kills the particle shader', () => {
   it('destroys the shader bind group, so the NEXT pass throws even with a live texture', () => {
     const outgoing = dotRenderTexture(1);
