@@ -160,23 +160,26 @@ export function isBootZoom(zoom: CaptureZoom): boolean {
 // A capture test's limit grows with its own work: the config's 90 s, every wait's budget, and the
 // boot and per-tile shares `board.capture.ts` adds. Those budgets are sized for a runner several
 // times slower than any seen, so a boot's limit reached about 27 minutes, six times a normal boot,
-// and the six boots' limits summed to about 160 minutes against the 65-minute `globalTimeout`. A
-// browser wedged late in a boot burned that slack, and a wedge in boot 3 or later hit the global
+// and the six boots' limits summed to about 160 minutes against what was then a 65-minute
+// `globalTimeout`. A browser wedged late in a boot burned that slack, and a wedge in boot 3 or later hit the global
 // limit first, which ends the run with a top-level error that names no test. So each test is also
 // held under a CEILING of its own: the slowest wall time measured for that boot, doubled (the walk's
 // rule), and the ceilings plus the share kept for the rest of the run fit inside `globalTimeout`
 // (`captureLimitProblems`, checked when the capture file loads and in `boardMeasure.test.ts`).
 
 /**
- * The capture config's `globalTimeout`: the ceiling on one whole run (the config says why 65). The
- * config keeps its own literal; `boardMeasure.test.ts` checks the two agree.
+ * The capture config's `globalTimeout`: the ceiling on one whole run. It is the six ceilings below
+ * (113.4 min) plus `CAPTURE_OTHER_SHARE_MS` (2 min), 115.4 min, rounded up to the next five minutes.
+ * The config keeps its own literal; `boardMeasure.test.ts` checks the two agree.
  */
-export const CAPTURE_GLOBAL_TIMEOUT_MS = 65 * 60_000;
+export const CAPTURE_GLOBAL_TIMEOUT_MS = 120 * 60_000;
 
 /**
- * The share of `CAPTURE_GLOBAL_TIMEOUT_MS` kept for everything that isn't a capture test: the 216
- * grading tests (7.5 s on CI run 44867588480, about 14 s on the slower runner of run 45022991094,
- * doubled to 28 s) and Playwright's own start and the servers it waits for, rounded up to 2 minutes.
+ * The share of `CAPTURE_GLOBAL_TIMEOUT_MS` kept for everything that isn't a capture test: the
+ * grading tests and Playwright's own start and the servers it waits for. When there were 216
+ * grading tests they took 7.5 s on CI run 44867588480 and about 14 s on the slower runner of run
+ * 45022991094; the 372 there are now read only manifests and took 0.2 s of test time in a local
+ * run, about 26 s with the runner's start. Rounded up to 2 minutes.
  */
 export const CAPTURE_OTHER_SHARE_MS = 2 * 60_000;
 
@@ -190,23 +193,33 @@ export const CAPTURE_OTHER_SHARE_MS = 2 * 60_000;
 export const CAPTURE_WAIT_OVERSHOOT_MS = 12_000;
 
 /**
- * Each capture test's ceiling in ms, by boot id: the slowest wall time measured for that boot,
- * doubled. The slowest runs on record are CI run 45022991094 on 1df4880 (a runner 1.6 to 1.9 times
- * slower than usual: 2.4, 2.9, 3.2 and 3.8 min for the ratio-1 and ratio-1.1818 boots, 7.4 min for
- * ratio 2 as shipped, and 8.7 min for ratio 2 with antialiasing on before its old limit stopped it,
- * with its last zoom, about 138 s on that runner, still to go, so about 11.0 min) and plan 107-10's
- * local run on one core under a 75% CPU quota (8.0 min for ratio 2 as shipped, 10.0 with
- * antialiasing on). The slowest of the two, doubled: 4.8, 5.8, 6.4, 7.6, 16.0 and 22.0 minutes, 62.6
- * in all. A normal CI run takes 2.0 to 6.7 minutes per boot (run 45046568896), a local one 0.4 to
- * 1.3.
+ * Each capture test's ceiling in ms, by boot id: the board and items passes' share plus the rings
+ * pass's share, each the slowest wall time measured for it, doubled.
+ *
+ * The board and items passes: the slowest runs on record are CI run 45022991094 on 1df4880 (a
+ * runner 1.6 to 1.9 times slower than usual: 2.4, 2.9, 3.2 and 3.8 min for the ratio-1 and
+ * ratio-1.1818 boots, 7.4 min for ratio 2 as shipped, and 8.7 min for ratio 2 with antialiasing on
+ * before its old limit stopped it, with its last zoom, about 138 s on that runner, still to go, so
+ * about 11.0 min) and a local run on one core under a 75% CPU quota (8.0 min for ratio 2 as shipped,
+ * 10.0 with antialiasing on). The slowest of the two, doubled: 288, 348, 384, 456, 960 and 1320 s.
+ *
+ * The rings pass (`CAPTURE_RINGS_DONE ... ringsMs=` in the log): a normal local run took 54.5, 60.5,
+ * 53.7, 59.8, 66.2 and 69.6 s, and a local run on one core under a 75% CPU quota 95.9, 107.5, 107.0,
+ * 137.9, 408.1 and 666.6 s, in boot order. The quota run is the slower for every boot; doubled that
+ * adds 191.9, 215.1, 214.0, 275.8, 816.1 and 1333.1 s. Most of it is the Steps to a faulted tick,
+ * whose count is chance (31 to 279 of `FAULT_STEP_BOUND`'s 400 across the runs measured) at up to
+ * 1.6 s a Step under the quota, so a run that needs more Steps takes longer.
+ *
+ * The sums, rounded up to the next second: 8.0, 9.4, 10.0, 12.2, 29.6 and 44.2 minutes, 113.4 in
+ * all. A normal local run of a whole boot, rings pass included, takes 1.6 to 2.8 minutes.
  */
 export const CAPTURE_BOOT_CEILING_MS: Readonly<Record<string, number>> = {
-  'dpr1-aa-shipped': 288_000,
-  'dpr1-aa-on': 348_000,
-  'dpr1.181793212890625-aa-shipped': 384_000,
-  'dpr1.181793212890625-aa-on': 456_000,
-  'dpr2-aa-shipped': 960_000,
-  'dpr2-aa-on': 1_320_000,
+  'dpr1-aa-shipped': 480_000,
+  'dpr1-aa-on': 564_000,
+  'dpr1.181793212890625-aa-shipped': 598_000,
+  'dpr1.181793212890625-aa-on': 732_000,
+  'dpr2-aa-shipped': 1_777_000,
+  'dpr2-aa-on': 2_654_000,
 };
 
 /** The ceiling for one boot's capture test. Throws for a boot with none, so a new boot can't run unlimited. */

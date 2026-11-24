@@ -150,9 +150,12 @@ const ITEMS_PASS_MIN_DOTS = 12;
 /**
  * The test-limit share for the rings pass's hold: Pause, up to `FAULT_STEP_BOUND` Steps until a
  * machine reads FAULTED, picking the three machines, and the click that selects one. None of those
- * waits adds a budget (`pauseAtFault` is called with `ownBudget: false`).
+ * waits adds a budget (`pauseAtFault` is called with `ownBudget: false`). The slowest hold measured
+ * was 446.2 s (`CAPTURE_RINGS ... holdMs=`: ratio 2 with antialiasing on, 279 Steps, on one core
+ * under a 75% CPU quota; a normal local run takes 40 to 46 s for 151 to 255 Steps). Doubled that is
+ * 892.4 s, rounded up to 895.
  */
-const RINGS_WORK_BUDGET_MS = 120_000;
+const RINGS_WORK_BUDGET_MS = 895_000;
 
 /** What the rings pass's share pays for, as its budget annotation names it. */
 const RINGS_WORK = 'Pause, Step to a faulted tick, pick the three machines and select one';

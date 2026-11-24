@@ -20,13 +20,17 @@ import {
 // row found in that cell (the grader's keys: `<node id>:<side>` for an outline side,
 // `<node id>:leg-<n>` for a glyph leg, `<node id>:fault-<port>` for a fault ring,
 // `<belt id>:tile-<n>` for a belt tile's dash, `<belt id>:rail` and `<belt id>:collar-<n>` for an end
-// cap, `<belt id>:band-<n>` for a belt tile's lane, `dot-<n>` for an item dot), and why, with the
-// widths that run measured.
+// cap, `<belt id>:band-<n>` for a belt tile's lane, `dot-<n>` for an item dot, `hover:<node id>:<side>`
+// and `selection:<node id>:<side>` for a side of the hover ring or the selection outline,
+// `rotate:<node id>` for the rotate handle's ring, `<node id>:alert-<side>` for a side of a faulted
+// machine's alert ring), and why, with the widths that run measured.
 //
 // WHICH TAG. Fixed by property: outline-sides and glyph-strokes STRK-01 (even strokes at zoom 1 and
-// boot zoom), fault-ring and belt-dash STRK-02 (no stroke under one screen pixel, continuous at 0.5),
-// rail-vs-outline, cap-in-cell and dot-in-cell STRK-03 (sizes from one table, no cap or dot wider than
-// its cell), belt-band STRK-04 (a belt reads as a filled band one step off the board at every zoom).
+// boot zoom), fault-ring, belt-dash, overlay-rings and alert-ring STRK-02 (no stroke under one screen
+// pixel, continuous at 0.5; the hover, selection, rotate and alert rings are on that requirement's
+// list), rail-vs-outline, cap-in-cell and dot-in-cell STRK-03 (sizes from one table, no cap or dot
+// wider than its cell), belt-band STRK-04 (a belt reads as a filled band one step off the board at
+// every zoom).
 //
 // WHAT A ROW DOES. A declared grading test keeps CI green while it fails on exactly the offenders
 // its row names. If it starts passing, Playwright reports it as an unexpected pass and CI goes red,
@@ -108,6 +112,17 @@ export interface DeclaredDefect {
  * hiding seven end tiles from the belt-band check: at ratio 1.1818 and zoom 0.25 those tiles read
  * the same band and rail blends on the lane row beside a rail as the rest, so both rows there
  * were copied again from that run, 31 tiles each. 27 rows in all. Widths are device px.
+ *
+ * The rings pass gave the hover ring, the selection outline, the rotate handle and the alert ring
+ * their first captures, and overlay-rings and alert-ring grade them at 42 cells each. On the build
+ * before any ring fix, 19 overlay-rings cells and 11 alert-ring cells fail, all on measured sides:
+ * the hover ring is centred on the chassis's outer edge and drawn 1 world px wide, so beside the
+ * chassis it shows on some sides and not others, with a fringe where antialiasing is on; the
+ * selection outline and the alert ring scale with the board unfloored, so they read off the table
+ * width at fractional quanta; and the rotate ring is 0.75 device px at zoom 0.5, with gaps. The
+ * pass hovers machine 0 (the Source, its right side under its belt's plug), selects machine 5 (the
+ * Rejects Sink, its top under its In belt's plug and its left under its fault nub, so its selection
+ * is read on the right and bottom), and holds machine 1 (the Factory) faulted. 57 rows in all.
  */
 export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   {
@@ -470,6 +485,276 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '28:band-4',
     ],
     why: 'ratio 1.1818, antialiasing on, full-screen boot zoom: 17 of 31 straight tiles read 109 to 176 lane px (of 4028 to 5940 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x353b46, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 1,
+    aa: 'shipped',
+    zoom: 0.5,
+    fixes: 'STRK-02',
+    offenders: ['rotate:5'],
+    why: "Ratio 1, antialiasing as shipped, zoom 0.5 (quantum 0.5), widths in device px. Machine 5's rotate handle ring: a gap in the ring on 6 of 29 rays; radial core 0 device px on some ray, under 1",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 1,
+    aa: 'shipped',
+    zoom: 1,
+    fixes: 'STRK-02',
+    offenders: ['hover:0:top'],
+    why: "Ratio 1, antialiasing as shipped, zoom 1 (quantum 1), widths in device px. The hover ring with machine 0's chassis, top: core 3, off the chassis outline's 3 plus 1 to plus the hover ring's 1 (4); core 3 against the other sides (top 3, bottom 4, left 4)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 1,
+    aa: 'shipped',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['hover:0:left'],
+    why: "Ratio 1, antialiasing as shipped, full-screen boot zoom (quantum 2.885), widths in device px. The hover ring with machine 0's chassis, left: core 10 against the other sides (top 11, bottom 11, left 10)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 1,
+    aa: 'on',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    offenders: ['hover:0:bottom', 'hover:0:left', 'selection:5:right', 'selection:5:bottom'],
+    why: "Ratio 1, antialiasing on, boot zoom (quantum 1.303), widths in device px. The hover ring with machine 0's chassis, bottom: effective width 4.73, off the chassis outline's 4 plus 1 to plus the hover ring's 1 (5); effective widths spread 0.758 px, over 0.25 (top 5, bottom 4.73, left 5.488); grey fringe at zoom boot (fringe top 0, bottom 1, left 1). The hover ring with machine 0's chassis, left: effective width 5.488, off the chassis outline's 4 plus 1 to plus the hover ring's 1 (5); effective widths spread 0.758 px, over 0.25 (top 5, bottom 4.73, left 5.488); grey fringe at zoom boot (fringe top 0, bottom 1, left 1). Machine 5's selection outline, right: effective width 2.495, off the table width (3); grey fringe at zoom boot (fringe right 1, bottom 1). Machine 5's selection outline, bottom: effective width 2.745, off the table width (3); grey fringe at zoom boot (fringe right 1, bottom 1)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 1,
+    aa: 'on',
+    zoom: 0.5,
+    fixes: 'STRK-02',
+    offenders: ['rotate:5'],
+    why: "Ratio 1, antialiasing on, zoom 0.5 (quantum 0.5), widths in device px. Machine 5's rotate handle ring: effective width 0.762 device px on some ray, under 1",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 1,
+    aa: 'on',
+    zoom: 1,
+    fixes: 'STRK-02',
+    offenders: ['hover:0:top', 'hover:0:bottom', 'hover:0:left'],
+    why: "Ratio 1, antialiasing on, zoom 1 (quantum 1), widths in device px. The hover ring with machine 0's chassis, top: effective width 3.473, off the chassis outline's 3 plus 1 to plus the hover ring's 1 (4); grey fringe at zoom 1 (fringe top 1, bottom 1, left 1). The hover ring with machine 0's chassis, bottom: effective width 3.473, off the chassis outline's 3 plus 1 to plus the hover ring's 1 (4); grey fringe at zoom 1 (fringe top 1, bottom 1, left 1). The hover ring with machine 0's chassis, left: effective width 3.473, off the chassis outline's 3 plus 1 to plus the hover ring's 1 (4); grey fringe at zoom 1 (fringe top 1, bottom 1, left 1)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 1,
+    aa: 'on',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['hover:0:top', 'hover:0:bottom', 'hover:0:left', 'selection:5:right', 'selection:5:bottom'],
+    why: "Ratio 1, antialiasing on, full-screen boot zoom (quantum 2.885), widths in device px. The hover ring with machine 0's chassis, top: grey fringe at zoom fullscreen-boot (fringe top 1, bottom 0, left 1). The hover ring with machine 0's chassis, bottom: effective widths spread 0.816 px, over 0.25 (top 10.737, bottom 11, left 10.184). The hover ring with machine 0's chassis, left: effective widths spread 0.816 px, over 0.25 (top 10.737, bottom 11, left 10.184); grey fringe at zoom fullscreen-boot (fringe top 1, bottom 0, left 1). Machine 5's selection outline, right: effective width 5.745, off the table width (6); grey fringe at zoom fullscreen-boot (fringe right 1, bottom 1). Machine 5's selection outline, bottom: effective width 5.745, off the table width (6); grey fringe at zoom fullscreen-boot (fringe right 1, bottom 1)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    offenders: ['hover:0:left', 'selection:5:bottom'],
+    why: "Ratio 1.1818, antialiasing as shipped, boot zoom (quantum 1.54), widths in device px. The hover ring with machine 0's chassis, left: core 5, off the chassis outline's 5 plus 1 to plus the hover ring's 2 (6 to 7); core 5 against the other sides (top 6, bottom 6, left 5). Machine 5's selection outline, bottom: grey fringe at zoom boot (fringe right 0, bottom 1)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 0.5,
+    fixes: 'STRK-02',
+    offenders: ['rotate:5'],
+    why: "Ratio 1.1818, antialiasing as shipped, zoom 0.5 (quantum 0.591), widths in device px. Machine 5's rotate handle ring: a gap in the ring on 3 of 30 rays; radial core 0 device px on some ray, under 1",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 1,
+    fixes: 'STRK-02',
+    offenders: ['hover:0:top', 'hover:0:bottom', 'hover:0:left', 'selection:5:right', 'selection:5:bottom'],
+    why: "Ratio 1.1818, antialiasing as shipped, zoom 1 (quantum 1.182), widths in device px. The hover ring with machine 0's chassis, top: core 4, off the chassis outline's 4 plus 1 to plus the hover ring's 1 (5). The hover ring with machine 0's chassis, bottom: core 5 against the other sides (top 4, bottom 5, left 4). The hover ring with machine 0's chassis, left: core 4, off the chassis outline's 4 plus 1 to plus the hover ring's 1 (5). Machine 5's selection outline, right: core 3, off the table width (2). Machine 5's selection outline, bottom: core 2 against the other sides (right 3, bottom 2); grey fringe at zoom 1 (fringe right 0, bottom 1)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['selection:5:bottom'],
+    why: "Ratio 1.1818, antialiasing as shipped, full-screen boot zoom (quantum 3.41), widths in device px. Machine 5's selection outline, bottom: grey fringe at zoom fullscreen-boot (fringe right 0, bottom 1)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    offenders: ['hover:0:top', 'hover:0:bottom', 'hover:0:left', 'selection:5:right', 'selection:5:bottom'],
+    why: "Ratio 1.1818, antialiasing on, boot zoom (quantum 1.54), widths in device px. The hover ring with machine 0's chassis, top: effective width 5.674, off the chassis outline's 5 plus 1 to plus the hover ring's 2 (6 to 7). The hover ring with machine 0's chassis, bottom: effective width 5.642, off the chassis outline's 5 plus 1 to plus the hover ring's 2 (6 to 7); grey fringe at zoom boot (fringe top 0, bottom 1, left 1). The hover ring with machine 0's chassis, left: effective width 5.438, off the chassis outline's 5 plus 1 to plus the hover ring's 2 (6 to 7); grey fringe at zoom boot (fringe top 0, bottom 1, left 1). Machine 5's selection outline, right: effective widths spread 0.268 px, over 0.25 (right 2.945, bottom 3.214). Machine 5's selection outline, bottom: effective widths spread 0.268 px, over 0.25 (right 2.945, bottom 3.214); grey fringe at zoom boot (fringe right 0, bottom 1)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 0.5,
+    fixes: 'STRK-02',
+    offenders: ['rotate:5'],
+    why: "Ratio 1.1818, antialiasing on, zoom 0.5 (quantum 0.591), widths in device px. Machine 5's rotate handle ring: effective width 0.828 device px on some ray, under 1",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 1,
+    fixes: 'STRK-02',
+    offenders: ['hover:0:top', 'hover:0:bottom', 'hover:0:left', 'selection:5:right', 'selection:5:bottom'],
+    why: "Ratio 1.1818, antialiasing on, zoom 1 (quantum 1.182), widths in device px. The hover ring with machine 0's chassis, top: effective width 3.91, off the chassis outline's 4 plus 1 to plus the hover ring's 1 (5); effective widths spread 0.53 px, over 0.25 (top 3.91, bottom 4.389, left 4.44). The hover ring with machine 0's chassis, bottom: effective width 4.389, off the chassis outline's 4 plus 1 to plus the hover ring's 1 (5); grey fringe at zoom 1 (fringe top 0, bottom 1, left 1). The hover ring with machine 0's chassis, left: effective width 4.44, off the chassis outline's 4 plus 1 to plus the hover ring's 1 (5); grey fringe at zoom 1 (fringe top 0, bottom 1, left 1). Machine 5's selection outline, right: effective width 2.46, off the table width (2); grey fringe at zoom 1 (fringe right 1, bottom 2). Machine 5's selection outline, bottom: effective width 2.472, off the table width (2); grey fringe at zoom 1 (fringe right 1, bottom 2)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['hover:0:top', 'hover:0:bottom', 'hover:0:left', 'selection:5:right', 'selection:5:bottom'],
+    why: "Ratio 1.1818, antialiasing on, full-screen boot zoom (quantum 3.41), widths in device px. The hover ring with machine 0's chassis, top: effective widths spread 1.004 px, over 0.25 (top 11.418, bottom 12.422, left 11.705); grey fringe at zoom fullscreen-boot (fringe top 1, bottom 1, left 1). The hover ring with machine 0's chassis, bottom: effective widths spread 1.004 px, over 0.25 (top 11.418, bottom 12.422, left 11.705); grey fringe at zoom fullscreen-boot (fringe top 1, bottom 1, left 1). The hover ring with machine 0's chassis, left: grey fringe at zoom fullscreen-boot (fringe top 1, bottom 1, left 1). Machine 5's selection outline, right: effective width 6.713, off the table width (7); grey fringe at zoom fullscreen-boot (fringe right 2, bottom 2). Machine 5's selection outline, bottom: grey fringe at zoom fullscreen-boot (fringe right 2, bottom 2)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 2,
+    aa: 'shipped',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    offenders: ['hover:0:bottom', 'selection:5:right', 'selection:5:bottom'],
+    why: "Ratio 2, antialiasing as shipped, boot zoom (quantum 2.605), widths in device px. The hover ring with machine 0's chassis, bottom: core 10 against the other sides (top 9, bottom 10, left 9). Machine 5's selection outline, right: core 6, off the table width (5). Machine 5's selection outline, bottom: core 5 against the other sides (right 6, bottom 5)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 2,
+    aa: 'shipped',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['hover:0:left', 'selection:5:right', 'selection:5:bottom', 'selection:5:left'],
+    why: "Ratio 2, antialiasing as shipped, full-screen boot zoom (quantum 5.771), widths in device px. The hover ring with machine 0's chassis, left: core 21 against the other sides (top 20, bottom 20, left 21). Machine 5's selection outline, right: core 11, off the table width (12). Machine 5's selection outline, bottom: core 11, off the table width (12). Machine 5's selection outline, left: core 12 against the other sides (right 11, bottom 11, left 12)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 2,
+    aa: 'on',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    offenders: ['hover:0:bottom', 'hover:0:left', 'selection:5:right', 'selection:5:bottom'],
+    why: "Ratio 2, antialiasing on, boot zoom (quantum 2.605), widths in device px. The hover ring with machine 0's chassis, bottom: effective widths spread 0.75 px, over 0.25 (top 9, bottom 9.473, left 8.722); grey fringe at zoom boot (fringe top 0, bottom 1, left 1). The hover ring with machine 0's chassis, left: effective width 8.722, off the chassis outline's 8 plus 1 to plus the hover ring's 3 (9 to 11); effective widths spread 0.75 px, over 0.25 (top 9, bottom 9.473, left 8.722); grey fringe at zoom boot (fringe top 0, bottom 1, left 1). Machine 5's selection outline, right: grey fringe at zoom boot (fringe right 2, bottom 1). Machine 5's selection outline, bottom: grey fringe at zoom boot (fringe right 2, bottom 1)",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: 2,
+    aa: 'on',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['hover:0:top', 'hover:0:bottom', 'hover:0:left', 'selection:5:right', 'selection:5:bottom', 'selection:5:left'],
+    why: "Ratio 2, antialiasing on, full-screen boot zoom (quantum 5.771), widths in device px. The hover ring with machine 0's chassis, top: grey fringe at zoom fullscreen-boot (fringe top 1, bottom 0, left 1). The hover ring with machine 0's chassis, bottom: effective widths spread 0.73 px, over 0.25 (top 20.162, bottom 20, left 20.73). The hover ring with machine 0's chassis, left: effective widths spread 0.73 px, over 0.25 (top 20.162, bottom 20, left 20.73); grey fringe at zoom fullscreen-boot (fringe top 1, bottom 0, left 1). Machine 5's selection outline, right: effective width 11.498, off the table width (12); grey fringe at zoom fullscreen-boot (fringe right 2, bottom 2, left 1). Machine 5's selection outline, bottom: effective width 11.498, off the table width (12); grey fringe at zoom fullscreen-boot (fringe right 2, bottom 2, left 1). Machine 5's selection outline, left: effective width 11.497, off the table width (12); grey fringe at zoom fullscreen-boot (fringe right 2, bottom 2, left 1)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: 1,
+    aa: 'shipped',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
+    why: "Ratio 1, antialiasing as shipped, boot zoom (quantum 1.303), widths in device px. Machine 1's alert ring, top: core 2, off the table width (3). Machine 1's alert ring, right: core 2, off the table width (3). Machine 1's alert ring, bottom: core 2, off the table width (3). Machine 1's alert ring, left: core 2, off the table width (3)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: 1,
+    aa: 'on',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
+    why: "Ratio 1, antialiasing on, boot zoom (quantum 1.303), widths in device px. Machine 1's alert ring, top: effective width 2.739, off the table width (3). Machine 1's alert ring, right: effective width 2.494, off the table width (3). Machine 1's alert ring, bottom: effective width 2.494, off the table width (3). Machine 1's alert ring, left: effective width 2.494, off the table width (3)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: 1,
+    aa: 'on',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
+    why: "Ratio 1, antialiasing on, full-screen boot zoom (quantum 2.885), widths in device px. Machine 1's alert ring, top: effective width 5.73, off the table width (6). Machine 1's alert ring, right: effective width 5.73, off the table width (6). Machine 1's alert ring, bottom: effective width 5.73, off the table width (6). Machine 1's alert ring, left: effective width 5.73, off the table width (6)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: FRACTIONAL_DPR,
+    aa: 'shipped',
+    zoom: 1,
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
+    why: "Ratio 1.1818, antialiasing as shipped, zoom 1 (quantum 1.182), widths in device px. Machine 1's alert ring, top: core 3, off the table width (2). Machine 1's alert ring, right: core 2 against the other sides (top 3, right 2, bottom 2, left 3). Machine 1's alert ring, bottom: core 2 against the other sides (top 3, right 2, bottom 2, left 3). Machine 1's alert ring, left: core 3, off the table width (2)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    offenders: ['1:alert-bottom'],
+    why: "Ratio 1.1818, antialiasing on, boot zoom (quantum 1.54), widths in device px. Machine 1's alert ring, bottom: effective widths spread 0.332 px, over 0.25 (top 3.217, right 3.225, bottom 2.893, left 3.225)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 0.5,
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom'],
+    why: "Ratio 1.1818, antialiasing on, zoom 0.5 (quantum 0.591), widths in device px. Machine 1's alert ring, top: effective width 0.973 device px on some line, under 1. Machine 1's alert ring, right: effective width 0.942 device px on some line, under 1. Machine 1's alert ring, bottom: effective width 0.892 device px on some line, under 1",
+  },
+  {
+    property: 'alert-ring',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 1,
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
+    why: "Ratio 1.1818, antialiasing on, zoom 1 (quantum 1.182), widths in device px. Machine 1's alert ring, top: effective width 2.432, off the table width (2). Machine 1's alert ring, right: effective width 2.477, off the table width (2). Machine 1's alert ring, bottom: effective width 2.473, off the table width (2). Machine 1's alert ring, left: effective widths spread 0.273 px, over 0.25 (top 2.432, right 2.477, bottom 2.473, left 2.204)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
+    why: "Ratio 1.1818, antialiasing on, full-screen boot zoom (quantum 3.41), widths in device px. Machine 1's alert ring, top: effective width 6.702, off the table width (7). Machine 1's alert ring, right: effective width 6.669, off the table width (7). Machine 1's alert ring, bottom: effective width 6.661, off the table width (7). Machine 1's alert ring, left: effective widths spread 0.286 px, over 0.25 (top 6.702, right 6.669, bottom 6.661, left 6.947)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: 2,
+    aa: 'shipped',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
+    why: "Ratio 2, antialiasing as shipped, boot zoom (quantum 2.605), widths in device px. Machine 1's alert ring, top: core 5 against the other sides (top 5, right 6, bottom 6, left 5). Machine 1's alert ring, right: core 6, off the table width (5). Machine 1's alert ring, bottom: core 6, off the table width (5). Machine 1's alert ring, left: core 5 against the other sides (top 5, right 6, bottom 6, left 5)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: 2,
+    aa: 'shipped',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
+    why: "Ratio 2, antialiasing as shipped, full-screen boot zoom (quantum 5.771), widths in device px. Machine 1's alert ring, top: core 11, off the table width (12). Machine 1's alert ring, right: core 12 against the other sides (top 11, right 12, bottom 11, left 11). Machine 1's alert ring, bottom: core 11, off the table width (12). Machine 1's alert ring, left: core 11, off the table width (12)",
+  },
+  {
+    property: 'alert-ring',
+    dpr: 2,
+    aa: 'on',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
+    why: "Ratio 2, antialiasing on, full-screen boot zoom (quantum 5.771), widths in device px. Machine 1's alert ring, top: effective width 11.463, off the table width (12). Machine 1's alert ring, right: effective width 11.463, off the table width (12). Machine 1's alert ring, bottom: effective width 11.463, off the table width (12). Machine 1's alert ring, left: effective width 11.463, off the table width (12)",
   },
 ];
 

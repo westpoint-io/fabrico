@@ -74,6 +74,7 @@ import {
   CAPTURE_BOOT_CEILING_MS,
   CAPTURE_BOOTS,
   CAPTURE_GLOBAL_TIMEOUT_MS,
+  CAPTURE_OTHER_SHARE_MS,
   PROPERTY_IDS,
   bootId,
   captureBootCeilingMs,
@@ -1785,8 +1786,8 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
 // --- each capture test's ceiling, and the ceilings against the global limit (review WR-05) -------
 
 describe('the capture tests time limits', () => {
-  it('gives every boot a ceiling, and the ceilings with the rest of the run fit the 65 min global limit', () => {
-    expect(CAPTURE_GLOBAL_TIMEOUT_MS).toBe(65 * 60_000);
+  it('gives every boot a ceiling, and the ceilings with the rest of the run fit the 120 min global limit', () => {
+    expect(CAPTURE_GLOBAL_TIMEOUT_MS).toBe(120 * 60_000);
     expect(captureLimitProblems()).toEqual([]);
     for (const boot of CAPTURE_BOOTS) expect(captureBootCeilingMs(boot)).toBeGreaterThan(0);
   });
@@ -1801,8 +1802,10 @@ describe('the capture tests time limits', () => {
 
   it('names ceilings that sum past the global limit, a boot with no ceiling and a ceiling for no boot', () => {
     const ratio2On = bootId({ dpr: 2, aa: 'on' });
-    const over = captureLimitProblems({ ...CAPTURE_BOOT_CEILING_MS, [ratio2On]: CAPTURE_BOOT_CEILING_MS[ratio2On] + 3 * 60_000 });
-    expect(over).toEqual([expect.stringContaining('over the 65 min globalTimeout')]);
+    // One minute past the slack the ceilings leave today.
+    const slack = CAPTURE_GLOBAL_TIMEOUT_MS - CAPTURE_OTHER_SHARE_MS - Object.values(CAPTURE_BOOT_CEILING_MS).reduce((a, b) => a + b, 0);
+    const over = captureLimitProblems({ ...CAPTURE_BOOT_CEILING_MS, [ratio2On]: CAPTURE_BOOT_CEILING_MS[ratio2On] + slack + 60_000 });
+    expect(over).toEqual([expect.stringContaining('over the 120 min globalTimeout')]);
     const missing = Object.fromEntries(Object.entries(CAPTURE_BOOT_CEILING_MS).filter(([id]) => id !== ratio2On));
     expect(captureLimitProblems(missing)).toEqual([`boot ${ratio2On} has no ceiling`]);
     expect(() => captureBootCeilingMs({ dpr: 2, aa: 'on' }, missing)).toThrow(/has no entry/);

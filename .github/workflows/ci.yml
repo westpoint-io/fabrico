@@ -1276,15 +1276,15 @@ jobs:
   # WHY ITS OWN JOB. The live suite's job already runs close to its limit, so the capture set gets a
   # runner and a time limit of its own.
   #
-  # THE LIMIT. The slowest recorded run is CI run 45022991094 on 1df4880, on a runner 1.6 to 1.9
-  # times slower than run 44867588480's (18.5 job minutes). Its capture test for ratio 2 with
-  # antialiasing on hit its own per-test limit and the job ended at 29.8 minutes; the part that
-  # never ran, timed on the same runner, comes to about 2.6 more, so 32.4 job minutes in all (the
-  # arithmetic is in the capture config). Doubled that is 64.8, rounded up to the next five
-  # minutes the way the walk's 58.4 became 60, which gives the 65 minute `globalTimeout` in the
-  # capture config, so an overrun writes a report before the runner is killed. This job's limit is
-  # those 65 plus 15 for the build. They replace 40 and 55 from run 44867588480, which that slower runner showed were too
-  # close: 40 minutes was 1.2 times its run.
+  # THE LIMIT. Each capture test has a ceiling, the slowest wall time measured for its boot
+  # doubled, and the capture config's `globalTimeout` is those six ceilings plus 2 minutes for the
+  # grading tests, rounded up to the next five minutes, so an overrun writes a report before the
+  # runner is killed. Each boot now also holds the board on a faulted tick, selects a machine and
+  # captures seven more zooms, which took up to 666.6 s for ratio 2 with antialiasing on, measured
+  # on one core under a 75% CPU quota. With that, the ceilings sum to 113.4 minutes and
+  # `globalTimeout` is 120 (frontend/e2e-live/support/captureMatrix.ts has the per-boot numbers).
+  # This job's limit is those 120 plus 15 for the build. They replace 65 and 80, which came from CI
+  # run 45022991094 on 1df4880 (32.4 job minutes doubled) before the rings pass existed.
   #
   # ITS VERDICT IS THE EXIT CODE. A failed capture or grading test fails the suite step and the
   # job. The page step and the uploads run on `!cancelled()`, so a red suite still gets its page
@@ -1296,7 +1296,7 @@ jobs:
   e2e-capture:
     name: board capture set (real headless host)
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 135
     steps:
       - name: Checkout
         uses: actions/checkout@v4
