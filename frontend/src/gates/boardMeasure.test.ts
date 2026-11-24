@@ -21,6 +21,7 @@ import {
   captureMasks,
   coverageOf,
   factoryGlyph,
+  gradeBeltBand,
   gradeBeltDash,
   gradeCapInCell,
   gradeCell,
@@ -29,6 +30,7 @@ import {
   gradeOutlineSides,
   gradeRailVsOutline,
   liveAntialias,
+  measureBeltBand,
   measureBeltDash,
   measureCapWidth,
   measureCapture,
@@ -639,6 +641,7 @@ describe('the declared rows', () => {
       'belt-dash': /^\d+:tile-\d+$/,
       'rail-vs-outline': /^\d+:rail$/,
       'cap-in-cell': /^\d+:collar-\d+$/,
+      'belt-band': /^\d+:band-\d+$/,
     };
     const tagOf: Record<PropertyId, DeclaredDefect['fixes']> = {
       'outline-sides': 'STRK-01',
@@ -647,6 +650,7 @@ describe('the declared rows', () => {
       'belt-dash': 'STRK-02',
       'rail-vs-outline': 'STRK-03',
       'cap-in-cell': 'STRK-03',
+      'belt-band': 'STRK-04',
     };
     for (const row of DECLARED_DEFECTS) {
       expect(row.offenders.length, row.why).toBeGreaterThan(0);
@@ -1026,6 +1030,95 @@ describe('belt dash: no gap in a straight tile dash or its low-zoom tick', () =>
   });
 });
 
+// --- the belt band -----------------------------------------------------------------------------
+
+const BAND_INK = LOCKED_SKIN.palette.ramp[1];
+
+/**
+ * DASH_BELT at scale 1 with its lane filled: the band between the rails on rows 39 to 56 from x 32
+ * to 127, then the rails and dash on top. `lane` swaps the fill colour; `seamAt` paints one column
+ * of the lane in the board colour.
+ */
+function bandBelt(img: DecodedImage, opts: { lane?: number; seamAt?: number } = {}): void {
+  fillRect(img, 32, 39, 127, 56, opts.lane ?? BAND_INK);
+  if (opts.seamAt !== undefined) fillRect(img, opts.seamAt, 39, opts.seamAt, 56, FLOOR);
+  dashBelt(img);
+}
+
+describe('belt band: the lane between the rails reads one step off the board', () => {
+  const bandFacts = (over: Partial<CaptureFacts> = {}) => facts({ nodes: [], belts: [DASH_BELT], ...over });
+
+  it('reads a lane filled with the band colour as every pixel on the band, and the grade passes', () => {
+    const img = blank();
+    bandBelt(img);
+    const rows = measureBeltBand(img, bandFacts(), DASH_BELT);
+    expect(rows.map((r) => r.tile)).toEqual([0, 1, 2]);
+    // Each tile reads 32 columns of rows 39 to 46 and 49 to 56: the rails' inner edges to the dash.
+    for (const r of rows) expect(r.band, `tile ${r.tile}`).toMatchObject({ measured: true, readPx: 32 * 16, offPx: 0, seamCols: 0 });
+    expect(gradeBeltBand(rows, SHIPPED_AT_1).offenders).toEqual([]);
+  });
+
+  it('fails a lane left at the board colour, naming each tile with the colour it read', () => {
+    const img = blank();
+    dashBelt(img);
+    const g = gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    expect(g.offenders.map((o) => o.key)).toEqual(['7:band-0', '7:band-1', '7:band-2']);
+    for (const o of g.offenders) {
+      expect(o.unmeasured).toBe(false);
+      expect(o.text).toContain('0x1b1f27');
+      expect(o.text).toMatch(/512 of 512/);
+    }
+  });
+
+  it('fails a run with one board-coloured column between two tiles, on that column, and passes its clean twin', () => {
+    const img = blank();
+    bandBelt(img, { seamAt: 64 });
+    const rows = measureBeltBand(img, bandFacts(), DASH_BELT);
+    expect(rows[1].band).toMatchObject({ measured: true, seamCols: 1, offPx: 16 });
+    const g = gradeBeltBand(rows, SHIPPED_AT_1);
+    expect(g.offenders.map((o) => o.key)).toEqual(['7:band-1']);
+    expect(g.offenders[0].text).toMatch(/1 board-coloured column/);
+  });
+
+  it('skips a lane pixel under an item dot, and fails the same pixel with no dot over it', () => {
+    const img = blank();
+    bandBelt(img);
+    paint(img, 80, 42, 0xffb454);
+    expect(gradeBeltBand(measureBeltBand(img, bandFacts({ itemDots: [{ x: 80, y: 42 }] }), DASH_BELT), SHIPPED_AT_1).offenders).toEqual([]);
+    const g = gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    expect(g.offenders.map((o) => o.key)).toEqual(['7:band-1']);
+    expect(g.offenders[0].text).toContain('0xffb454');
+  });
+
+  it('reads a tile fully under a mask as not measured, and the grade counts it as unmeasured', () => {
+    const img = blank();
+    bandBelt(img);
+    const rows = measureBeltBand(img, bandFacts({ panels: [{ left: 0, top: 30, width: SIZE, height: 40 }] }), DASH_BELT);
+    for (const r of rows) expect(r.band.measured, `tile ${r.tile}`).toBe(false);
+    const g = gradeBeltBand(rows, SHIPPED_AT_1);
+    expect(g.offenders).toHaveLength(3);
+    expect(g.offenders.every((o) => o.unmeasured)).toBe(true);
+  });
+
+  it('below the switch zoom, reads the centre rows outside the tick too', () => {
+    // Scale 0.5: rails on rows 19 and 28, the strips on rows 20 to 22 and 25 to 27, the tick on
+    // row 24 over the 8 px at each tile centre; the centre rows 23 and 24 count outside the tick.
+    const full = blank();
+    fillRect(full, 16, 20, 63, 27, BAND_INK);
+    tickBelt(full);
+    const rows = measureBeltBand(full, HALF_FACTS(), DASH_BELT);
+    for (const r of rows) expect(r.band, `tile ${r.tile}`).toMatchObject({ measured: true, offPx: 0 });
+    expect(gradeBeltBand(rows, AT_HALF).offenders).toEqual([]);
+
+    const strips = blank();
+    fillRect(strips, 16, 20, 63, 22, BAND_INK);
+    fillRect(strips, 16, 25, 63, 27, BAND_INK);
+    tickBelt(strips);
+    const g = gradeBeltBand(measureBeltBand(strips, HALF_FACTS(), DASH_BELT), AT_HALF);
+    expect(g.offenders.map((o) => o.key)).toEqual(['7:band-0', '7:band-1', '7:band-2']);
+  });
+});
+
 /** NODE's 3 px outline plus a two-tile belt on cells (1,3) and (2,3): rails on rows 102 and 121. */
 const RAIL_BELT: CaptureBelt = { id: 8, tiles: [straight(1, 3), straight(2, 3)], docks: [], collars: [] };
 
@@ -1198,6 +1291,14 @@ describe('a cell with no subject for its property fails', () => {
     const img = blank();
     capDisc(img, 8);
     passes('cap-in-cell', AT_QUARTER, measureTileProperties(img, capFacts()));
+  });
+
+  it('no subjects, belt-band: a cell with no straight tile fails, and one clean straight tile passes', () => {
+    noSubject('belt-band', SHIPPED_AT_1, measureTileProperties(blank(), facts({ nodes: [] })));
+    const one: CaptureBelt = { ...DASH_BELT, tiles: [straight(1, 1)] };
+    const img = blank();
+    bandBelt(img);
+    passes('belt-band', SHIPPED_AT_1, measureTileProperties(img, facts({ nodes: [], belts: [one] })));
   });
 
   it('declared cell: no subjects, glyph-strokes: throws and never reaches the expected-failure mark', () => {
