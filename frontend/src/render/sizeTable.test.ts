@@ -3,6 +3,7 @@ import {
   MARKER_MAX_ACROSS,
   SIZE_TABLE,
   W,
+  alertRingBand,
   beltCapRadius,
   chassisBand,
   collarRingRadius,
@@ -11,9 +12,11 @@ import {
   deviceOutline,
   faultCapRingRadius,
   faultCapRingStroke,
+  hoverBand,
   markerAcross,
   plugStemWidth,
   quantumOf,
+  selectionBand,
 } from './sizeTable.ts';
 import { NUB_STROKE } from '../protocol/ports.ts';
 
@@ -253,5 +256,68 @@ describe('the size table rules hold across the named zooms', () => {
 
   it('the belt cap stays 12 world px across at zoom 0.25, 0.999, 1 and 4', () => {
     for (const z of [0.25, 0.999, 1, 4]) expect(markerAcross(SIZE_TABLE.beltCap.native, z), `zoom ${z}`).toBe(12);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Where the overlay rings and the alert ring sit. Offsets are device px measured inward from the
+// cell edge, as `chassisBand` measures them, so outward is negative.
+// ---------------------------------------------------------------------------
+
+describe('the ring bands: hover, selection and alert ring', () => {
+  const ZOOMS = [0.25, 0.5, 0.75, 1, 1.3027, 2, 2.8853387774251424, 4];
+  const RATIOS = [1, 1.181793212890625, 2];
+  const QUANTA = ZOOMS.flatMap((z) => RATIOS.map((r) => z * r));
+
+  it('the hover ring at quantum 1 runs from 1 to 2, touching the chassis from outside', () => {
+    expect(hoverBand(1)).toEqual({ outer: 1, inner: 2 });
+  });
+
+  it('the hover ring starts where the chassis band starts and is W(1, q) wide at every named quantum', () => {
+    for (const q of QUANTA) {
+      const b = hoverBand(q);
+      expect(b.inner, `inner at q ${q}`).toBe(chassisBand(q).outer);
+      expect(b.inner - b.outer, `width at q ${q}`).toBe(W(1, q));
+      expect(Number.isInteger(b.outer) && Number.isInteger(b.inner), `whole at q ${q}`).toBe(true);
+    }
+  });
+
+  it('the selection outline at quantum 1 runs from 1 to 3', () => {
+    expect(selectionBand(1)).toEqual({ outer: 1, inner: 3 });
+  });
+
+  it('the selection outline is W(2, q) wide on whole device px at every named quantum', () => {
+    for (const q of QUANTA) {
+      const b = selectionBand(q);
+      expect(b.inner - b.outer, `width at q ${q}`).toBe(W(2, q));
+      expect(Number.isInteger(b.outer) && Number.isInteger(b.inner), `whole at q ${q}`).toBe(true);
+    }
+  });
+
+  it('the alert ring at quantum 1 runs from 4 to 2 outside the cell edge', () => {
+    expect(alertRingBand(1)).toEqual({ outer: -4, inner: -2 });
+  });
+
+  it('the alert ring is W(2, q) wide, outside the cell edge, on whole device px at every named quantum', () => {
+    for (const q of QUANTA) {
+      const b = alertRingBand(q);
+      expect(b.inner - b.outer, `width at q ${q}`).toBe(W(2, q));
+      expect(b.inner, `outside the edge at q ${q}`).toBeLessThan(0);
+      expect(Number.isInteger(b.outer) && Number.isInteger(b.inner), `whole at q ${q}`).toBe(true);
+    }
+  });
+
+  it('at the boot quantum 1.3027 the hover ring is 2 to 3, the selection 1 to 4 and the alert ring -6 to -3', () => {
+    expect(hoverBand(1.3027)).toEqual({ outer: 2, inner: 3 });
+    expect(selectionBand(1.3027)).toEqual({ outer: 1, inner: 4 });
+    expect(alertRingBand(1.3027)).toEqual({ outer: -6, inner: -3 });
+  });
+
+  it('a quantum of 0, NaN or Infinity gives the quantum-1 band', () => {
+    for (const bad of [0, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(hoverBand(bad)).toEqual(hoverBand(1));
+      expect(selectionBand(bad)).toEqual(selectionBand(1));
+      expect(alertRingBand(bad)).toEqual(alertRingBand(1));
+    }
   });
 });
