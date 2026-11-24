@@ -155,12 +155,12 @@ describe('SHIPPED_PAINTER assets are callable against the shipped skin', () => {
     // being under all of them. `assertVertexBudget` already throws on that inside the
     // painter under DEV; this is the second net, in the painter's own suite.
     for (const [name, ctx] of [
-      ['straight', SHIPPED_PAINTER.straight(LOCKED_SKIN, 0, CELL)],
-      ['straightTick', SHIPPED_PAINTER.straightTick(LOCKED_SKIN, CELL)],
-      ['corner cw', SHIPPED_PAINTER.corner(LOCKED_SKIN, 0, 'cw', CELL)],
-      ['corner ccw', SHIPPED_PAINTER.corner(LOCKED_SKIN, 1, 'ccw', CELL)],
-      ['cornerTick cw', SHIPPED_PAINTER.cornerTick(LOCKED_SKIN, 'cw', CELL)],
-      ['cornerTick ccw', SHIPPED_PAINTER.cornerTick(LOCKED_SKIN, 'ccw', CELL)],
+      ['straight', SHIPPED_PAINTER.straight(LOCKED_SKIN, 0, CELL, 1)],
+      ['straightTick', SHIPPED_PAINTER.straightTick(LOCKED_SKIN, CELL, 1)],
+      ['corner cw', SHIPPED_PAINTER.corner(LOCKED_SKIN, 0, 'cw', CELL, 1)],
+      ['corner ccw', SHIPPED_PAINTER.corner(LOCKED_SKIN, 1, 'ccw', CELL, 1)],
+      ['cornerTick cw', SHIPPED_PAINTER.cornerTick(LOCKED_SKIN, 'cw', CELL, 1)],
+      ['cornerTick ccw', SHIPPED_PAINTER.cornerTick(LOCKED_SKIN, 'ccw', CELL, 1)],
     ] as const) {
       const m = measureContext(ctx);
       expect(m.vertexCount, `${name} tessellates to real geometry`).toBeGreaterThan(0);
@@ -176,7 +176,7 @@ describe('SHIPPED_PAINTER assets are callable against the shipped skin', () => {
     // the vertex count moves with how many dash sectors the phase puts on the arc.
     for (const chirality of ['cw', 'ccw'] as const) {
       for (let phase = 0; phase < SHIPPED_PAINTER.phases; phase++) {
-        const m = measureContext(SHIPPED_PAINTER.corner(LOCKED_SKIN, phase, chirality, CELL));
+        const m = measureContext(SHIPPED_PAINTER.corner(LOCKED_SKIN, phase, chirality, CELL, 1));
         expect(
           classifyVertexCount(m.vertexCount),
           `corner ${chirality} bucket ${phase} measured ${m.vertexCount} vertices`,

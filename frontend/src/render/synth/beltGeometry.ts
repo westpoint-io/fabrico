@@ -22,9 +22,10 @@
 // each hold their own.
 //
 // THE FLOAT BOUNDARY IS ONE-WAY (T-61-05, T-14-FLOAT-LEAK, T-31-DET). Everything
-// below is render-side geometry. It reads two value modules and NOTHING else - no
-// decoder, no `GridCommand`, no protocol type - so there is no path by which a
-// number computed here can reach the sim.
+// below is render-side geometry. It reads the shared geometry record and the size
+// table (`../sizeTable`, itself Pixi-free and DOM-free) and NOTHING else - no decoder,
+// no `GridCommand`, no protocol type - so there is no path by which a number computed
+// here can reach the sim.
 //
 // ---------------------------------------------------------------------------
 // THE UNIT STORY
@@ -53,6 +54,7 @@
 // device-pixel boundary rather than half-covering two of them.
 
 import { BELT_DASH_PERIOD, BELT_GEOM, CELL } from '../../../shared/geometry';
+import { quantumOf, W } from '../sizeTable';
 
 /**
  * What one emitted path is FOR, so the painter can ink it.
@@ -98,9 +100,10 @@ export interface BeltPathCommand {
    *
    * The corner was expected to need an arc op and does not: its rails and its dash
    * sectors are SELF-SAMPLED point lists (see {@link ARC_SAMPLES}), so a curve never
-   * reaches a Pixi tessellator and one fixed tessellation serves every zoom. That is
-   * what retires the `buildAdaptiveBezier` stale-geometry risk BY CONSTRUCTION rather
-   * than by a re-plot mechanism that has to fire correctly on every zoom transition.
+   * reaches a Pixi tessellator and the sample count doesn't depend on the zoom. That is
+   * what retires the `buildAdaptiveBezier` stale-geometry risk BY CONSTRUCTION. (The
+   * rails, the lane fill and the tread are re-plotted when the device quantum changes,
+   * for their whole-pixel widths; the points they re-plot are still the module's own.)
    */
   readonly op: 'poly';
   /** Flat `[x0, y0, x1, y1, ...]` in tile-local world px, origin at tile centre. */
@@ -124,17 +127,16 @@ const QUARTER = Math.PI / 2;
 /** The lane's outer edge across flow. The lane spans `[-LANE, +LANE]`. */
 const LANE = BELT_GEOM.laneHalf;
 
-/** Half the dash band, across flow. The band spans `[-BAND, +BAND]`. */
-const BAND = BELT_GEOM.band / 2;
-
 /**
  * Half the low-zoom tick's run along flow.
  *
  * `CELL / 4` = the shipped raster tick's columns 8..24 (`generators.ts TICK_X0` /
  * `TICK_X1`) restated in centre-origin coordinates, so the LOD mark keeps exactly
  * the extent it has today. Derived from `CELL`, never re-typed as a column pair.
+ * Exported so the capture measurer and the pixel guard read the tick's extent from
+ * here rather than re-typing it.
  */
-const TICK_HALF = CELL / 4;
+export const TICK_HALF = CELL / 4;
 
 /**
  * One axis-aligned rectangle, as a closed 4-point polygon.
@@ -177,15 +179,14 @@ function rect(x: number, y: number, w: number, h: number, role: BeltPathRole): B
 // it (the low-zoom tick emits the same rails and drops them identically at 0.50 and
 // 0.70). Thickening the rail is `53-BELT-LOCK` axis 2, a locked cell with no signature.
 //
-// THE COST, PAID KNOWINGLY. Minimum DEVICE thickness is inherently scale-dependent, so
-// the rails CANNOT stay inside the four cached TREAD contexts without making those
-// scale-dependent too - which is precisely the property `61-RESEARCH.md` FINDING 1
-// bought and the property that keeps the tread cache at `3K + 3` = 39 with no zoom
-// term. So the rails LEAVE those contexts and become their own family, emitted at the
-// live quantum and held at that quantum only. **The quantum is a cache LIFETIME term
-// and never a cache KEY term** (`belts.ts` invalidates the rail cache on its existing
-// `qChanged` trigger), which is what keeps `beltContextKey`'s three-segment contract
-// literally true and keeps the rail cache from growing during a zoom gesture.
+// THE QUANTUM IS A LIFETIME, NOT A KEY. Minimum DEVICE thickness is inherently
+// scale-dependent, so the rails are emitted at the live quantum and held at that
+// quantum only. The rails left the tread contexts for that reason when only the rails
+// needed it; the tread now takes the same rule (see {@link treadBandAt}), and both
+// families are held for one quantum. **The quantum is a cache LIFETIME term and never
+// a cache KEY term** (`belts.ts` replaces both stores on its existing `qChanged`
+// trigger), which is what keeps `beltContextKey`'s three-segment contract literally
+// true and keeps either store from growing during a zoom gesture.
 
 /**
  * The two DEVICE-space integers and the one WORLD-space overhang that drive every
@@ -289,6 +290,46 @@ export function bandCommands(quantum: number): BeltPathCommand[] {
   const { quantum: q, d, over } = railBandAt(quantum);
   const x0 = -(HALF + over);
   return [rect(x0, -d / q, 2 * (HALF + over), (2 * d) / q, 'band')];
+}
+
+/** The tread's across-flow band at one quantum, in world px from the tile centre. */
+export interface TreadBand {
+  /** The quantum actually used: the caller's, or 1 for a degenerate value. */
+  readonly q: number;
+  /** The band's near edge across flow, in world px. At or below 0. */
+  readonly lo: number;
+  /** The band's far edge across flow, in world px. Above 0. */
+  readonly hi: number;
+}
+
+/**
+ * The tread's across-flow band at the live device quantum `q = DPR * zoom`: the dash on
+ * a straight tile, the low-zoom tick, and (as a width) the corner dash and bend cue.
+ *
+ * The band is `W(band, q)` device px wide, the size table's outline rule, so it never
+ * drops under one device pixel. At quantum 0.25 the 2 world px tread is half a device
+ * pixel, and with antialiasing off it covered no pixel centre: the zoomed-out tick
+ * vanished. Floored, it covers one whole device row.
+ *
+ * Both edges land on whole device pixels relative to the tile centre, which `belts.ts`
+ * snaps to a whole device pixel at the same quantum, so the band's rows are whole
+ * screen rows. An odd width is split with `floor(W / 2)` on the near side and the rest
+ * on the far side, never with `Math.round` on a negative half (see the note on
+ * {@link railBandAt}): W 3 is -1 and +2 device px, W 1 is 0 and +1.
+ *
+ * At every whole quantum this is -1 and +1 world px, the band the tread drew before it
+ * took a quantum, so the committed tread digests (taken at quantum 1) and the zoom-1
+ * ratio-1 tread pixels don't move.
+ *
+ * A quantum of 0, a negative number, NaN or Infinity reads as 1, as in `quantumOf`.
+ */
+export function treadBandAt(quantum: number): TreadBand {
+  const q = quantumOf(quantum);
+  const wd = W(BELT_GEOM.band, q);
+  const near = Math.floor(wd / 2);
+  // `0 - near` rather than `-near`: at W 1 `near` is 0, and `-0` would put a negative
+  // zero into the emitted points, which hashes differently from 0 in a digest.
+  return { q, lo: (0 - near) / q, hi: (wd - near) / q };
 }
 
 /**
@@ -648,18 +689,20 @@ export function bucketOf(
  * @param bucket The march bucket (any integer; wrapped Euclidean).
  * @param phases K - how many buckets one dash period is drawn in.
  */
-export function straightCommands(bucket: number, phases: number): BeltPathCommand[] {
-  // TREAD ONLY as of plan 61-09: the rails left this emitter for their own
-  // device-quantum-aware family (see {@link railCommands}). This context therefore
-  // stays SCALE-FREE - one fixed tessellation for the entire zoom range, which is what
-  // keeps its cache key three-segmented and its ceiling at `3K + 3`.
+export function straightCommands(bucket: number, phases: number, quantum: number): BeltPathCommand[] {
+  // TREAD ONLY: the rails are their own family (see {@link railCommands}). The dash's
+  // across-flow band comes from {@link treadBandAt} at the live quantum, so the layer
+  // holds this context for one quantum and replaces it on a quantum change, as it does
+  // the rails. The quantum is the context's lifetime, never a term of its cache key, so
+  // the key stays three-segmented and the store stays at `3K + 3` entries at most.
+  const { lo, hi } = treadBandAt(quantum);
   const out: BeltPathCommand[] = [];
   const phase = dashPhase(bucket, phases);
   for (let start = -phase; start < CELL; start += BELT_DASH_PERIOD) {
     const from = Math.max(start, 0);
     const to = Math.min(start + BELT_GEOM.dash, CELL);
     if (to <= from) continue;
-    out.push(rect(from - HALF, -BAND, to - from, BELT_GEOM.band, 'tread'));
+    out.push(rect(from - HALF, lo, to - from, hi - lo, 'tread'));
   }
   return out;
 }
@@ -673,13 +716,18 @@ export function straightCommands(bucket: number, phases: number): BeltPathComman
  * mark that survives at 12-18 device px where a marching 10/6 rhythm smears. Its
  * phase-independence is also what keeps the cache at `3K + 3` entries rather than
  * `5K`.
+ *
+ * Its across-flow band is {@link treadBandAt} at the live quantum. This is the mark the
+ * floor matters most for: it is drawn only below the LOD cut, where the 2 world px band
+ * is under 1.5 device px, and at quantum 0.25 it would be half a device pixel.
  */
-export function straightTickCommands(): BeltPathCommand[] {
-  // TREAD ONLY as of plan 61-09, exactly like {@link straightCommands}. The tick and
-  // the full tread now SHARE the one straight rail asset - the rails are a separate
-  // child object that the LOD cut does not switch, so a zoom past the cut changes the
-  // mark and leaves the lane alone.
-  return [rect(-TICK_HALF, -BAND, TICK_HALF * 2, BELT_GEOM.band, 'tread')];
+export function straightTickCommands(quantum: number): BeltPathCommand[] {
+  // TREAD ONLY, exactly like {@link straightCommands}. The tick and the full tread SHARE
+  // the one straight rail asset - the rails are a separate child object that the LOD
+  // cut does not switch, so a zoom past the cut changes the mark and leaves the lane
+  // alone.
+  const { lo, hi } = treadBandAt(quantum);
+  return [rect(-TICK_HALF, lo, TICK_HALF * 2, hi - lo, 'tread')];
 }
 
 // ---------------------------------------------------------------------------
@@ -711,8 +759,9 @@ export function straightTickCommands(): BeltPathCommand[] {
  *     as on the budget, and a higher count would buy 0.11 device px of accuracy that is
  *     already invisible. Raising it now would move a look this phase has committed.
  *
- * ONE FIXED TESSELLATION SERVES THE WHOLE ZOOM RANGE, AND THAT IS WHY THE CACHE
- * CARRIES NO ZOOM-BUCKET TERM. The emitters below hand out SELF-SAMPLED POINT LISTS
+ * ONE SAMPLE COUNT SERVES THE WHOLE ZOOM RANGE, AND THAT IS WHY THE CACHE CARRIES NO
+ * ZOOM-BUCKET TERM. (The corner's radial widths follow the device quantum, and the layer
+ * re-plots them when it changes; the sampling does not.) The emitters below hand out SELF-SAMPLED POINT LISTS
  * and never a Pixi curve command - no `bezierCurveTo`, no `quadraticCurveTo`, no
  * `arcTo`, not even `arc()` - so the geometry module owns every point and Pixi's
  * `buildAdaptiveBezier` (which hardcodes `const scale = 1` and therefore serves stale
@@ -913,6 +962,20 @@ export function cornerBandCommands(
 }
 
 /**
+ * Half the corner tread's radial width at one quantum, in world px.
+ *
+ * The corner takes the WIDTH of {@link treadBandAt} and not its position, for the reason
+ * {@link cornerRailCommands} gives for the rails: a circle has no device rows to snap
+ * to, so the band stays centred on the centreline radius. A band at least one device
+ * pixel across its normal covers a pixel centre wherever it crosses, which is what the
+ * floor is for. At every whole quantum this is 1, today's `R +/- 1`.
+ */
+function cornerTreadHalf(quantum: number): number {
+  const { lo, hi } = treadBandAt(quantum);
+  return (hi - lo) / 2;
+}
+
+/**
  * ONE dash run through the bend, as an ANNULAR SECTOR between arc lengths `a0` and
  * `a1` measured on the CENTRELINE radius.
  *
@@ -937,17 +1000,17 @@ export function cornerBandCommands(
  * axis-aligned and the cap therefore meets the neighbouring straight's dash square-on
  * at 0.00 degrees.
  */
-function dashSector(a0: number, a1: number, samples: number): BeltPathCommand {
+function dashSector(a0: number, a1: number, samples: number, half: number): BeltPathCommand {
   const R = BELT_GEOM.elbowR;
   const t0 = a0 / R;
   const t1 = a1 / R;
-  // The band is CENTRED on the centreline radius and is exactly `band` px across -
-  // 2.00, equal to the straight's. The raster bake's 3px corner band was a property of
-  // integer pixel ROWS (`tArm` is an absolute value, so a band centred on an integer
-  // row can only be odd); vector geometry has no pixel rows and the artefact does not
-  // survive VEC-01 (61-UI-SPEC A4).
-  const ri = R - BAND;
-  const ro = R + BAND;
+  // The band is CENTRED on the centreline radius and is `2 * half` world px across, the
+  // straight's tread width at the same quantum (2.00 at every whole quantum). The raster
+  // bake's 3px corner band was a property of integer pixel ROWS (`tArm` is an absolute
+  // value, so a band centred on an integer row can only be odd); vector geometry has no
+  // pixel rows and the artefact does not survive VEC-01 (61-UI-SPEC A4).
+  const ri = R - half;
+  const ro = R + half;
   // Sample density follows the run's own share of the quarter arc, so a clipped stub
   // is not tessellated at the whole arc's density and a full dash is not under-sampled.
   const n = Math.max(2, Math.ceil(((t1 - t0) / QUARTER) * samples));
@@ -995,10 +1058,14 @@ export function cornerCommands(
   bucket: number,
   phases: number,
   chirality: 'cw' | 'ccw',
+  quantum: number,
 ): BeltPathCommand[] {
-  // TREAD ONLY as of plan 61-09: the rail arcs left for the device-quantum-aware
-  // family (see {@link cornerRailCommands}), so this context stays SCALE-FREE and one
-  // fixed tessellation still serves the entire zoom range (`61-RESEARCH.md` FINDING 1).
+  // TREAD ONLY: the rail arcs are their own family (see {@link cornerRailCommands}).
+  // The sectors' radial width comes from the tread band at the live quantum, so the
+  // layer holds this context for one quantum, like the straight tread. Its sample count
+  // doesn't depend on the quantum: the points are still self-sampled and no Pixi curve
+  // command is reached (`61-RESEARCH.md` FINDING 1).
+  const half = cornerTreadHalf(quantum);
   const out: BeltPathCommand[] = [];
   const phase = dashPhase(bucket, phases);
   // THE WALK RUNS THE OPPOSITE WAY FROM THE STRAIGHT'S, AND MUST. See the frame note in
@@ -1018,7 +1085,7 @@ export function cornerCommands(
     const from = Math.max(start, 0);
     const to = Math.min(start + BELT_GEOM.dash, CORNER_ARC_LENGTH);
     if (to <= from) continue;
-    out.push(dashSector(from, to, ARC_SAMPLES));
+    out.push(dashSector(from, to, ARC_SAMPLES, half));
   }
   return chirality === 'ccw' ? out.map(mirrorX) : out;
 }
@@ -1038,9 +1105,12 @@ export function cornerCommands(
  * Kept as its own emitter rather than as "the corner tread at reduced detail", for the
  * reason `straightTickCommands` records: the LOD mark exists BECAUSE it is a different
  * mark. Its phase-independence is also what keeps the cache at `3K + 3` entries.
+ *
+ * Its radial width is the tread band's at the live quantum, at least one device pixel,
+ * like the straight tick it stands in for at a bend.
  */
-export function cornerTickCommands(chirality: 'cw' | 'ccw'): BeltPathCommand[] {
-  // TREAD ONLY as of plan 61-09, exactly like {@link cornerCommands}.
-  const out = [dashSector(0, CORNER_ARC_LENGTH, LOD_ARC_SAMPLES)];
+export function cornerTickCommands(chirality: 'cw' | 'ccw', quantum: number): BeltPathCommand[] {
+  // TREAD ONLY, exactly like {@link cornerCommands}.
+  const out = [dashSector(0, CORNER_ARC_LENGTH, LOD_ARC_SAMPLES, cornerTreadHalf(quantum))];
   return chirality === 'ccw' ? out.map(mirrorX) : out;
 }

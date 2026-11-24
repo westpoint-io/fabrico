@@ -1303,7 +1303,7 @@ async function boot(): Promise<void> {
       rails.position.set(cx, cy);
       cornerApp.stage.addChild(rails);
       const tread = new Graphics(
-        SHIPPED_PAINTER.corner(LOCKED_SKIN, bucket, chirality, CORNER_TILE),
+        SHIPPED_PAINTER.corner(LOCKED_SKIN, bucket, chirality, CORNER_TILE, CORNER_QUANTUM),
       );
       tread.position.set(cx, cy);
       cornerApp.stage.addChild(tread);

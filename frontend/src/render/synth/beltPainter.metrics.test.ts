@@ -309,19 +309,19 @@ describe('the march metrics, RE-DERIVED against the split-knob model (plan 61-04
     // recorded; it is not spent.
     const measured: Array<[string, number]> = [];
     for (let k = 0; k < SHIPPED_PAINTER.phases; k++) {
-      measured.push([`tread straight|${k}`, measureContext(SHIPPED_PAINTER.straight(SKIN, k, N)).vertexCount]);
+      measured.push([`tread straight|${k}`, measureContext(SHIPPED_PAINTER.straight(SKIN, k, N, 1)).vertexCount]);
       for (const ch of ['cw', 'ccw'] as const) {
         measured.push([
           `tread corner|${ch}|${k}`,
-          measureContext(SHIPPED_PAINTER.corner(SKIN, k, ch, N)).vertexCount,
+          measureContext(SHIPPED_PAINTER.corner(SKIN, k, ch, N, 1)).vertexCount,
         ]);
       }
     }
-    measured.push(['tread straight-tick', measureContext(SHIPPED_PAINTER.straightTick(SKIN, N)).vertexCount]);
+    measured.push(['tread straight-tick', measureContext(SHIPPED_PAINTER.straightTick(SKIN, N, 1)).vertexCount]);
     for (const ch of ['cw', 'ccw'] as const) {
       measured.push([
         `tread corner-tick|${ch}`,
-        measureContext(SHIPPED_PAINTER.cornerTick(SKIN, ch, N)).vertexCount,
+        measureContext(SHIPPED_PAINTER.cornerTick(SKIN, ch, N, 1)).vertexCount,
       ]);
     }
     // The five rail families, at the quantum with the MOST geometry in it. The rail

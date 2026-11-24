@@ -79,17 +79,15 @@ export type BuildBeltContext = () => BeltContextEntry;
  * `beltPainter.metrics.test.ts` permits it to move.
  *
  * THERE IS NO DEVICE-QUANTUM TERM EITHER, AND THAT IS THE SAME DECISION TAKEN TWICE.
- * Plan 61-09 gave the belt RAILS a device-quantum-aware geometry, which is a
- * scale-DEPENDENT asset living beside four scale-free ones. It does not key the
+ * The belt rails, the lane fill and the tread all have device-quantum-aware geometry
+ * (each band is a whole number of device pixels, at least one). None of them keys the
  * quantum in. The quantum is continuous, so a quantum KEY makes the key space
- * unbounded: the cache would either grow without limit under a zoom gesture or be
- * flushed whole, meaning 39 context replots per frame while zooming, 24 of them corner
- * contexts at 24 arc samples each. Instead the rails live in their OWN cache instance,
- * whose whole contents are replaced when the quantum changes - **so the quantum is a
- * cache LIFETIME term and never a cache KEY term**, this function's three-segment
- * contract stays literally true for the rail families as well, and the rail cache
- * cannot grow during a zoom gesture. See `belts.ts` for why it is a second INSTANCE
- * rather than a key prefix inside the first.
+ * unbounded: the cache would grow without limit under a zoom gesture. Instead each
+ * store's whole contents are replaced when the quantum changes, and only the entries
+ * the next frame draws are re-plotted - **so the quantum is a cache LIFETIME term and
+ * never a cache KEY term**, this function's three-segment contract stays literally true
+ * for every belt family, and no store can grow during a zoom gesture. See `belts.ts`
+ * for why the tread and the rails are two INSTANCES rather than key prefixes in one.
  *
  * A cache key is an IDENTITY string, never a geometry input - nothing downstream
  * plots it. Call sites append their OWN extra terms (the painter id) AFTER this join;

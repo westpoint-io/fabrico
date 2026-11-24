@@ -1506,7 +1506,7 @@ function dashColumns(
     lo = cAlong - (CELL / 2) * q + trim;
     hi = cAlong + (CELL / 2) * q - trim;
   } else {
-    const tickXs = straightTickCommands()[0].points.filter((_, i) => i % 2 === 0);
+    const tickXs = straightTickCommands(q)[0].points.filter((_, i) => i % 2 === 0);
     lo = cAlong + Math.min(...tickXs) * q + 1;
     hi = cAlong + Math.max(...tickXs) * q - 1;
   }
@@ -1731,7 +1731,7 @@ function bandStrip(facts: CaptureFacts, belt: CaptureBelt, n: number): { horizon
   if (!treadDrawnAsDash(facts.camera.scale)) {
     for (let p = cAcross - tread; p <= cAcross + tread - 1; p++) centre.push(p);
     // One device px of margin past each end of the tick, for an antialiased end.
-    const tickXs = straightTickCommands()[0].points.filter((_, i) => i % 2 === 0);
+    const tickXs = straightTickCommands(q)[0].points.filter((_, i) => i % 2 === 0);
     tickLo = Math.floor(cAlong + Math.min(...tickXs) * q) - 1;
     tickHi = Math.ceil(cAlong + Math.max(...tickXs) * q);
   }

@@ -153,7 +153,7 @@ function buildBeltContext(
  * two phase-independent low-zoom LOD ticks (straight + corner bend cue).
  *
  * VEC-01 MIGRATION STATE: COMPLETE FOR THE BELT (plan 61-02 straights, plan 61-03
- * corners). All FOUR families now return resolution-independent `GraphicsContext`
+ * corners). All FOUR families now return vector `GraphicsContext`
  * values built from `beltGeometry.ts` path commands, so no belt asset is a
  * `PixelMatrix` any more and nothing on the belt path is resampled at a fractional
  * zoom. The corner conversion landed in the SAME commit that moved `elbowR` to 16, so
@@ -193,26 +193,30 @@ export interface BeltPainter {
    */
   readonly pitch: number;
   /**
-   * The marching straight tread at march bucket `phase`, as vector geometry.
+   * The marching straight tread at march bucket `phase`, as vector geometry, at the
+   * live device quantum `quantum` (`DPR * zoom`).
    *
    * `cell` is accepted for signature compatibility with the raster siblings and is
-   * NOT read: a `GraphicsContext` is resolution-independent, so "the same tread at a
-   * different cell size" is a transform on the display object, never a re-plot. The
-   * geometry is authored at the shared `CELL` and nowhere else.
+   * NOT read: "the same tread at a different cell size" is a transform on the display
+   * object, never a re-plot. The geometry is authored at the shared `CELL` and nowhere
+   * else.
+   *
+   * `quantum` IS read: the dash's across-flow band is a whole number of device pixels,
+   * at least one (`beltGeometry.ts treadBandAt`), so the layer holds the context for one
+   * quantum and replaces it when the quantum changes, as it does the rails.
    */
-  straight(skin: Skin, phase: number, cell: number): GraphicsContext;
-  /** The marching rounded-elbow corner tread at `phase` in one chirality, as vector. */
-  corner(skin: Skin, phase: number, chirality: 'cw' | 'ccw', cell: number): GraphicsContext;
-  /** The phase-INDEPENDENT bold straight LOD tick (FLOW-03 low-zoom asset). */
-  straightTick(skin: Skin, cell: number): GraphicsContext;
+  straight(skin: Skin, phase: number, cell: number, quantum: number): GraphicsContext;
+  /** The marching rounded-elbow corner tread at `phase` in one chirality, at the live quantum. */
+  corner(skin: Skin, phase: number, chirality: 'cw' | 'ccw', cell: number, quantum: number): GraphicsContext;
+  /** The phase-INDEPENDENT bold straight LOD tick (FLOW-03 low-zoom asset), at the live quantum. */
+  straightTick(skin: Skin, cell: number, quantum: number): GraphicsContext;
   /**
    * THE STRAIGHT SIDE RAILS AT THE LIVE DEVICE QUANTUM (plan 61-09) - one asset
    * shared by the full-detail tile AND the low-zoom tick.
    *
-   * `quantum` is `DPR * zoom`, and it is the ONE argument on this record that is not
-   * phase or chirality. The rails left the four tread bakes because a minimum DEVICE
-   * thickness is inherently scale-dependent and the tread contexts must stay
-   * scale-FREE (`61-RESEARCH.md` FINDING 1). See `beltGeometry.ts railBandAt`.
+   * `quantum` is `DPR * zoom`. A minimum DEVICE thickness is inherently scale-dependent,
+   * so every belt family on this record takes it and the layer holds each context for one
+   * quantum. See `beltGeometry.ts railBandAt` and `treadBandAt`.
    *
    * **THE LAYER MUST REACH RAIL GEOMETRY ONLY THROUGH THIS SEAM.** A direct geometry
    * import in `belts.ts` would give the shipped look and every variant look two
@@ -238,8 +242,8 @@ export interface BeltPainter {
   cornerBand(skin: Skin, quantum: number, chirality: 'cw' | 'ccw'): GraphicsContext;
   /** The corner lane fill at the low-zoom sample count, matching `cornerRailTick`. */
   cornerBandTick(skin: Skin, quantum: number, chirality: 'cw' | 'ccw'): GraphicsContext;
-  /** The phase-INDEPENDENT bold corner bend-cue tick, per chirality (RENDER-02). */
-  cornerTick(skin: Skin, chirality: 'cw' | 'ccw', cell: number): GraphicsContext;
+  /** The phase-INDEPENDENT bold corner bend-cue tick, per chirality (RENDER-02), at the live quantum. */
+  cornerTick(skin: Skin, chirality: 'cw' | 'ccw', cell: number, quantum: number): GraphicsContext;
 }
 
 /**
@@ -296,8 +300,15 @@ function shippedPainterAt(buckets: number, id: string): BeltPainter {
     //
     // The `cell` parameter is deliberately unused (see the interface docblock): vector
     // geometry is authored once at the shared `CELL` and scaled by transform.
-    straight: (skin: Skin, phase: number, _cell: number): GraphicsContext =>
-      buildBeltContext(`belt|straight|none|${phase}`, straightCommands(phase, buckets), skin),
+    //
+    // The tread families take the live quantum for their whole-pixel band widths. Their
+    // labels carry it, like the rail labels, so a DEV budget failure names the scale.
+    straight: (skin: Skin, phase: number, _cell: number, quantum: number): GraphicsContext =>
+      buildBeltContext(
+        `belt|straight|none|${phase}|q=${quantum}`,
+        straightCommands(phase, buckets, quantum),
+        skin,
+      ),
     // VEC-01 (plan 61-03): the CORNER family is VECTOR too, on the superseded radius.
     // Its label carries kind, chirality and bucket so a DEV budget failure names the
     // exact asset, which matters more here than on the straight: the corner is the only
@@ -305,14 +316,20 @@ function shippedPainterAt(buckets: number, id: string): BeltPainter {
     // rail split - the corner TREAD is 64-84 vertices (it was 264-284 while it carried
     // the rail arcs) and the corner RAIL family is 200, both against a 300 warn / 400
     // fail band.
-    corner: (skin: Skin, phase: number, chirality: 'cw' | 'ccw', _cell: number): GraphicsContext =>
+    corner: (
+      skin: Skin,
+      phase: number,
+      chirality: 'cw' | 'ccw',
+      _cell: number,
+      quantum: number,
+    ): GraphicsContext =>
       buildBeltContext(
-        `belt|corner|${chirality}|${phase}`,
-        cornerCommands(phase, buckets, chirality),
+        `belt|corner|${chirality}|${phase}|q=${quantum}`,
+        cornerCommands(phase, buckets, chirality, quantum),
         skin,
       ),
-    straightTick: (skin: Skin, _cell: number): GraphicsContext =>
-      buildBeltContext('belt|straight-tick|none|0', straightTickCommands(), skin),
+    straightTick: (skin: Skin, _cell: number, quantum: number): GraphicsContext =>
+      buildBeltContext(`belt|straight-tick|none|0|q=${quantum}`, straightTickCommands(quantum), skin),
     // Plan 61-09: the RAIL family, built through the SAME `buildBeltContext` as the
     // four tread families so the DEV vertex-budget net covers it identically. The
     // label carries the QUANTUM, because a budget failure on this family is a failure
@@ -347,8 +364,12 @@ function shippedPainterAt(buckets: number, id: string): BeltPainter {
         cornerBandCommands(LOD_ARC_SAMPLES, quantum, chirality),
         skin,
       ),
-    cornerTick: (skin: Skin, chirality: 'cw' | 'ccw', _cell: number): GraphicsContext =>
-      buildBeltContext(`belt|corner-tick|${chirality}|0`, cornerTickCommands(chirality), skin),
+    cornerTick: (skin: Skin, chirality: 'cw' | 'ccw', _cell: number, quantum: number): GraphicsContext =>
+      buildBeltContext(
+        `belt|corner-tick|${chirality}|0|q=${quantum}`,
+        cornerTickCommands(chirality, quantum),
+        skin,
+      ),
   } satisfies BeltPainter);
 }
 

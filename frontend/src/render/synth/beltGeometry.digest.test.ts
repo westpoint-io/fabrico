@@ -378,22 +378,22 @@ describe('the belt geometry digest table pins every cache slot at the shipped K'
     const viaPainter: Record<string, string> = {};
     for (let k = 0; k < K; k++) {
       viaPainter[`straight|none|${k}`] = digestOf(
-        measureContext(SHIPPED_PAINTER.straight(skin, k, CELL)),
+        measureContext(SHIPPED_PAINTER.straight(skin, k, CELL, 1)),
       );
     }
     for (const chirality of ['cw', 'ccw'] as const) {
       for (let k = 0; k < K; k++) {
         viaPainter[`corner|${chirality}|${k}`] = digestOf(
-          measureContext(SHIPPED_PAINTER.corner(skin, k, chirality, CELL)),
+          measureContext(SHIPPED_PAINTER.corner(skin, k, chirality, CELL, 1)),
         );
       }
     }
     viaPainter['straight-tick|none|0'] = digestOf(
-      measureContext(SHIPPED_PAINTER.straightTick(skin, CELL)),
+      measureContext(SHIPPED_PAINTER.straightTick(skin, CELL, 1)),
     );
     for (const chirality of ['cw', 'ccw'] as const) {
       viaPainter[`corner-tick|${chirality}|0`] = digestOf(
-        measureContext(SHIPPED_PAINTER.cornerTick(skin, chirality, CELL)),
+        measureContext(SHIPPED_PAINTER.cornerTick(skin, chirality, CELL, 1)),
       );
     }
     // The rail family joins the drift closer on the same terms (plan 61-09). It matters

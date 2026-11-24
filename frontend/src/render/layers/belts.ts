@@ -125,8 +125,8 @@ const collarDiscR = (ringR: number): number => ringR - NUB_RING_STROKE / 2;
 const COLLAR_R_MAX = NUB_RING_R / MIN_SCALE; // = 28: the collar ring radius at min zoom
 
 // BELT-05 (plan 61-09): a belt tile is a `Container` holding exactly TWO `Graphics` -
-// the TREAD, whose context is the scale-free marching asset, and the RAIL, whose
-// context is the device-quantum-aware one. Named rather than written as 0 and 1 at four
+// the TREAD, whose context is the marching asset, and the RAIL. Both are plotted at the
+// live device quantum and replaced when it changes. Named rather than written as 0 and 1 at four
 // call sites, because a silent index swap would bind each half to the other's geometry
 // and still draw something plausible at zoom 1.
 export const TREAD_CHILD = 0;
@@ -737,9 +737,10 @@ export interface BeltLayer {
 }
 
 /**
- * Build the belt render layer against a single `activeSkin`. The layer owns an
- * instance-scoped `BeltContextCache` holding resolution-independent vector geometry,
- * so a tread tile is exact at ANY zoom rather than pixel-exact at one.
+ * Build the belt render layer against a single `activeSkin`. The layer owns two
+ * instance-scoped `BeltContextCache`s of vector geometry, the tread store and the rail
+ * store, each plotted at the live device quantum so every band is a whole number of
+ * device pixels, and each replaced (never grown) when the quantum changes.
  */
 export function createBeltLayer(
   activeSkin: Skin,
@@ -774,11 +775,11 @@ export function createBeltLayer(
   // Read one-way (painter -> texture bytes), never written back to decode.ts, a
   // GridCommand, or scene.tick (T-31-DET).
   initialPainter: BeltPainter = SHIPPED_PAINTER,
-  // Instance-scoped belt GEOMETRY cache (VEC-01, plan 61-02): one shared
-  // `GraphicsContext` per (kind, chirality, bucket), bound by every straight tile of
-  // that key. Appended as the LAST parameter so no existing positional call site
-  // moves. Defaulted to a real cache; injectable so a GPU-free unit test can read the
-  // created / destroyed / live counters directly, exactly as `cache` above is.
+  // Instance-scoped belt TREAD cache (VEC-01, plan 61-02): one shared
+  // `GraphicsContext` per (kind, chirality, bucket), bound by every tile of that key.
+  // Plotted at the live device quantum and replaced when it changes, exactly like the
+  // rail cache below. Defaulted to a real cache; injectable so a GPU-free unit test can
+  // read the created / destroyed / live counters directly, exactly as `cache` above is.
   contexts: BeltContextCache = new BeltContextCache(),
   // Instance-scoped belt RAIL geometry cache (BELT-05, plan 61-09): one shared
   // `GraphicsContext` per rail family, plotted at the LIVE DEVICE QUANTUM and held at
@@ -787,12 +788,12 @@ export function createBeltLayer(
   // call site moves, and injectable for the same reason `contexts` above is: a GPU-free
   // spec reads its created / destroyed / live counters directly.
   //
-  // WHY A SECOND INSTANCE RATHER THAN A KEY PREFIX INSIDE `contexts`. **The two
-  // families have different LIFETIMES.** A tread entry lives until the PAINTER changes;
-  // a rail entry lives until the QUANTUM changes, which happens mid zoom gesture. One
-  // store holding both would force a prefix scan on every zoom frame to find the
-  // subset to evict, and would make `destroyAll` unable to express "free the rails and
-  // keep the treads" at all. Two stores make each lifetime a whole-store operation.
+  // WHY A SECOND INSTANCE RATHER THAN A KEY PREFIX INSIDE `contexts`. The two stores
+  // started with different lifetimes (the tread lived until the painter changed); the
+  // tread now takes the device-pixel floor too, so both live for one quantum and both
+  // are replaced as whole stores on a quantum change. They stay two instances because
+  // each family has its own bound - at most `3K + 3` tread entries and 10 rail and band
+  // entries per painter - and each bound is read off its own store's counters.
   //
   // **THE QUANTUM IS A LIFETIME TERM AND NEVER A KEY TERM.** The rail keys are the same
   // three-segment `beltContextKey` join the tread keys are, with no quantum segment -
@@ -812,17 +813,18 @@ export function createBeltLayer(
   // costs nothing. Seeded NaN so the first draw always snaps (NaN !== any q).
   let lastQ = Number.NaN;
 
-  // One tread CONTEXT per march bucket (MOTION-02, VEC-01): resolution-independent
-  // vector geometry plotted at rot=0, the dash shifted along the flow axis by
-  // `marchPhase`. Every straight tile of a given bucket binds one shared
+  // One tread CONTEXT per march bucket (MOTION-02, VEC-01): vector geometry plotted at
+  // rot=0 and at the live quantum `q`, the dash shifted along the flow axis by
+  // `marchPhase`. The quantum goes to the BUILD callback and never into the KEY; the
+  // store is replaced on a quantum change, as the rail store is. Every straight tile of a given bucket binds one shared
   // `GraphicsContext` (adopted by IDENTITY - `61-SPIKE-FINDINGS.md` H7 case a2) and is
   // rotated per tile. The key is the three-segment `beltContextKey` join with the
   // painter id appended after it, per that function's own rule, so the cache saturates
   // at exactly `painter.phases` (K = 12) entries per painter - it NEVER grows on a static
   // scene, and it does NOT grow with belt count either (one context, many Graphics).
-  const beltContext = (marchPhase: number): GraphicsContext =>
+  const beltContext = (marchPhase: number, q: number): GraphicsContext =>
     contexts.get(`${beltContextKey('belt', 'none', marchPhase)}|${painter.id}`, () =>
-      painter.straight(skin, marchPhase, CELL),
+      painter.straight(skin, marchPhase, CELL, q),
     ) as GraphicsContext;
 
   // FLOW-03 low-zoom LOD tick (SECOND context family): the bold static mark, selected
@@ -831,9 +833,9 @@ export function createBeltLayer(
   // per-tile ROTATION (never a cache key term), so the straight families cache at
   // exactly `painter.phases` + 1 entries per painter (Pitfall 6). A painter change
   // destroys the old entries via contexts.destroyAll first.
-  const beltTickContext = (): GraphicsContext =>
+  const beltTickContext = (q: number): GraphicsContext =>
     contexts.get(`${beltContextKey('belt-tick', 'none', 0)}|${painter.id}`, () =>
-      painter.straightTick(skin, CELL),
+      painter.straightTick(skin, CELL, q),
     ) as GraphicsContext;
 
   // RENDER-02 low-zoom CORNER bend cue (plan 61-03: VECTOR, was a baked Texture):
@@ -843,9 +845,9 @@ export function createBeltLayer(
   // per-tile orientation, so it is a cache key term here exactly like the full-zoom
   // corner family; phase-INDEPENDENT (one static asset per chirality), so its bucket
   // segment is pinned at 0. Adds at most 2 entries per painter.
-  const beltCornerTickContext = (chirality: 'cw' | 'ccw'): GraphicsContext =>
+  const beltCornerTickContext = (chirality: 'cw' | 'ccw', q: number): GraphicsContext =>
     contexts.get(`${beltContextKey('belt-corner-tick', chirality, 0)}|${painter.id}`, () =>
-      painter.cornerTick(skin, chirality, CELL),
+      painter.cornerTick(skin, chirality, CELL, q),
     ) as GraphicsContext;
 
   // FLOW-05 corner family (THIRD/FOURTH context families; plan 61-03 moved it off the
@@ -857,9 +859,9 @@ export function createBeltLayer(
   // painter; below the LOD cut corners reuse their chirality's single cue, keeping the
   // whole belt layer bounded at 3K + 3 = 39 entries per painter at the default K
   // (Pitfall 6). A setPainter destroys the old entries via contexts.destroyAll first.
-  const beltCornerContext = (chirality: 'cw' | 'ccw', marchPhase: number): GraphicsContext =>
+  const beltCornerContext = (chirality: 'cw' | 'ccw', marchPhase: number, q: number): GraphicsContext =>
     contexts.get(`${beltContextKey('belt-corner', chirality, marchPhase)}|${painter.id}`, () =>
-      painter.corner(skin, marchPhase, chirality, CELL),
+      painter.corner(skin, marchPhase, chirality, CELL, q),
     ) as GraphicsContext;
 
   // BELT-05 (plan 61-09): the RAIL family - the FIFTH cache family and the first one
@@ -1250,7 +1252,14 @@ export function createBeltLayer(
     // surfaces as a null GPU resource and not as a thrown error. Both orderings leave
     // the same tidy end state, so `belts.test.ts` asserts this AT THE MOMENT OF THE
     // FREE - the same discipline it already applies to `setPainter`.
+    //
+    // The TREAD store is swapped the same way and in the same order, because the tread's
+    // band is a whole number of device pixels at the live quantum too. The per-frame loop
+    // below already rebinds every tile's tread on every frame, so by the release every
+    // holder is on the new generation. Only the buckets this frame draws are re-plotted:
+    // the memo maps below are lazy.
     const staleRails = qChanged ? railContexts.takeAll() : [];
+    const staleTreads = qChanged ? contexts.takeAll() : [];
     // THE STRAIGHT ASSET IS RESOLVED LAZILY, AND THAT IS THE EMPTY-STATE CONTRACT
     // (61-UI-SPEC UI Considerations, "canvas belt layer: a board with ZERO belts").
     // Resolving it here unconditionally - as the old texture line did - would plot a
@@ -1268,7 +1277,7 @@ export function createBeltLayer(
       const key = full ? bucket : -1;
       let ctx = straightMemo.get(key);
       if (ctx === undefined) {
-        ctx = full ? beltContext(bucket) : beltTickContext();
+        ctx = full ? beltContext(bucket, q) : beltTickContext(q);
         straightMemo.set(key, ctx);
       }
       return ctx;
@@ -1282,7 +1291,7 @@ export function createBeltLayer(
       const key = `${chirality}|${full ? bucket : -1}`;
       let ctx = cornerMemo.get(key);
       if (ctx === undefined) {
-        ctx = full ? beltCornerContext(chirality, bucket) : beltCornerTickContext(chirality);
+        ctx = full ? beltCornerContext(chirality, bucket, q) : beltCornerTickContext(chirality, q);
         cornerMemo.set(key, ctx);
       }
       return ctx;
@@ -1520,7 +1529,7 @@ export function createBeltLayer(
         }
       }
     }
-    // FREE LAST. Every rail holder in the scene has been rebound above, so nothing
+    // FREE LAST. Every rail and tread holder in the scene has been rebound above, so nothing
     // points at the previous generation any more. A no-op on every frame that did not
     // change the quantum, which is every frame of a static or paused camera.
     //
@@ -1535,6 +1544,7 @@ export function createBeltLayer(
     // its own scoped change, because reindenting the whole draw path inside a review
     // sweep buys a diff nobody can read for a leak counter no user can reach.
     if (staleRails.length > 0) railContexts.release(staleRails);
+    if (staleTreads.length > 0) contexts.release(staleTreads);
     // Commit the quantum AFTER every belt has been snapped for this frame.
     lastQ = q;
   };
