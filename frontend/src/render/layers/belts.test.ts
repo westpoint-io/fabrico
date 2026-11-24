@@ -219,6 +219,9 @@ vi.mock('../synth/beltGeometry.ts', async (importOriginal) => {
 // `flowDirAt` is the FLOW-01 addition; `cornerChiralityOf` + `drawBeltTilePath` are
 // the FLOW-05 additions (cornerChiralityOf does not exist yet in the RED state).
 const {
+  BAND_PART,
+  ENDS_PART,
+  TILES_PART,
   anchorKey,
   createBeltLayer,
   flowDirAt,
@@ -395,7 +398,7 @@ function tileSprites(
   layer: { layer: { children: unknown[] } },
 ): Array<{ texture: unknown; rotation: number }> {
   const root = layer.layer.children[0] as { children: unknown[] };
-  const tiles = root.children[0] as { children: unknown[] };
+  const tiles = root.children[TILES_PART] as { children: unknown[] };
   return tiles.children as Array<{ texture: unknown; rotation: number }>;
 }
 
@@ -457,7 +460,7 @@ function tileSpritesRaw(
   layer: { layer: { children: unknown[] } },
 ): Array<{ texture: unknown; rotation: number; position: { x: number; y: number } }> {
   const root = layer.layer.children[0] as { children: unknown[] };
-  const tiles = root.children[0] as { children: unknown[] };
+  const tiles = root.children[TILES_PART] as { children: unknown[] };
   return tiles.children as Array<{
     texture: unknown;
     rotation: number;
@@ -1165,12 +1168,12 @@ describe('belts - zoom LOD + tread device-pixel snap (FLOW-03/06)', () => {
 // FLOW-05 (corner chirality) + FLOW-07 (dominant dock cap)
 // ---------------------------------------------------------------------------
 
-/** The ends Graphics of a belt (root.children[1]), exposing its recorded circles. */
+/** The ends Graphics of a belt (root.children[ENDS_PART]), exposing its recorded circles. */
 function endsGraphics(
   layer: { layer: { children: unknown[] } },
 ): { circles: Array<{ x: number; y: number; r: number }> } {
   const root = layer.layer.children[0] as { children: unknown[] };
-  return root.children[1] as { circles: Array<{ x: number; y: number; r: number }> };
+  return root.children[ENDS_PART] as { circles: Array<{ x: number; y: number; r: number }> };
 }
 
 /**
@@ -1381,7 +1384,7 @@ describe('belts - corner chirality + dominant dock cap (FLOW-05/07)', () => {
     ops: Array<{ op: string; x?: number; y?: number; r?: number; width?: number; color?: number }>;
   } => {
     const root = layer.layer.children[i] as { children: unknown[] };
-    return root.children[1] as never;
+    return root.children[ENDS_PART] as never;
   };
 
   /** A straight horizontal tile at (x,y). */
@@ -1894,7 +1897,7 @@ describe('belts - a docked fault exit is neutral (CHROME-18)', () => {
   };
   const endsOf = (layer: { layer: { children: unknown[] } }, i: number): { ops: Op[] } => {
     const root = layer.layer.children[i] as { children: unknown[] };
-    return root.children[1] as { ops: Op[] };
+    return root.children[ENDS_PART] as { ops: Op[] };
   };
 
   it('a docked fault exit ends in a neutral ring cap', () => {
@@ -2095,7 +2098,7 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
       layer.draw(tileScene([straight(2, 5, 0), corner(3, 5, 1, 2)]), 0);
       expect(layer.layer.children, 'the populated belt mounted no root').toHaveLength(1);
       const root = layer.layer.children[0] as { destroyed: boolean; children: unknown[] };
-      const tiles = root.children[0] as { destroyed: boolean; children: unknown[] };
+      const tiles = root.children[TILES_PART] as { destroyed: boolean; children: unknown[] };
       expect(tiles.children.length, 'the populated belt drew no tiles').toBeGreaterThan(0);
 
       // The SAME belt id, now with no tiles at all.
@@ -2282,6 +2285,114 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
 // geometry is a function of the LIVE DEVICE QUANTUM. That makes the quantum a cache
 // LIFETIME term - and a lifetime is a claim about WHEN things happen, which no
 // end-state assertion can see. Both blocks below assert timing, not tidiness.
+/** Record every key a cache is asked for, in first-request order. */
+function recordKeys(cache: InstanceType<typeof BeltContextCache>): string[] {
+  const keys: string[] = [];
+  const realGet = cache.get.bind(cache);
+  cache.get = ((key: string, build: () => never) => {
+    if (!keys.includes(key)) keys.push(key);
+    return realGet(key, build);
+  }) as typeof cache.get;
+  return keys;
+}
+
+/** The recorded keys of one family, by key prefix. */
+const familyOf = (keys: readonly string[], prefix: string): string[] => keys.filter((k) => k.startsWith(prefix));
+
+/** The band Graphics of the first belt root, one per tile. */
+function bandGraphics(
+  layer: { layer: { children: unknown[] } },
+): Array<{ context: unknown; rotation: number; position: { x: number; y: number }; destroyed: boolean }> {
+  const root = layer.layer.children[0] as { children: unknown[] };
+  return (root.children[BAND_PART] as { children: unknown[] }).children as never;
+}
+
+describe('belts - the band under every belt', () => {
+  it('stacks the belt root as band, tiles, ends, with one band Graphics per tile at the tile\'s position and rotation', () => {
+    expect([BAND_PART, TILES_PART, ENDS_PART]).toEqual([0, 1, 2]);
+    const q = { v: 1.3027 };
+    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 1, () => q.v, SHIPPED_PAINTER, new BeltContextCache(), new BeltContextCache());
+    const tiles = [straight(2, 5, 0), straight(3, 5, 0), corner(4, 5, 1, 2), straight(4, 6, 1)];
+    layer.draw(tileScene(tiles), 0);
+    const root = layer.layer.children[0] as { children: unknown[] };
+    expect(root.children).toHaveLength(3);
+    const band = bandGraphics(layer);
+    const treads = tileSpritesRaw(layer);
+    expect(band).toHaveLength(tiles.length);
+    band.forEach((g, i) => {
+      expect(g.position, `tile ${i} position`).toEqual(treads[i].position);
+      expect(g.rotation, `tile ${i} rotation`).toBe(treads[i].rotation);
+      expect(g.context, `tile ${i} band is bound`).toBeDefined();
+      expect(g.context, `tile ${i} band is not the rail`).not.toBe(railBoundOf(treads[i]));
+    });
+    // The corner's band is its own asset, not the straight's.
+    expect(band[2].context).not.toBe(band[0].context);
+    expect(band[1].context).toBe(band[0].context);
+    // Positions follow the snap on a quantum change, like the tiles.
+    q.v = 0.85;
+    layer.draw(tileScene(tiles), 1);
+    bandGraphics(layer).forEach((g, i) => expect(g.position).toEqual(tileSpritesRaw(layer)[i].position));
+  });
+
+  it('holds five band entries per painter: one straight, two corners and two low-zoom corners', () => {
+    const scale = { v: 1 };
+    const rails = new BeltContextCache();
+    const keys = recordKeys(rails);
+    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => scale.v, () => 1, SHIPPED_PAINTER, new BeltContextCache(), rails);
+    // A run with a cw and a ccw corner.
+    const tiles = [straight(2, 5, 0), corner(3, 5, 1, 2), corner(3, 6, 2, 1), straight(4, 6, 0)];
+    const chiralities = new Set(tiles.flatMap((t) => ('Corner' in t.kind ? [cornerChiralityOf(t.kind.Corner.from, t.kind.Corner.to)] : [])));
+    expect(chiralities).toEqual(new Set(['cw', 'ccw']));
+    layer.draw(tileScene(tiles), 0);
+    scale.v = 0.25;
+    layer.draw(tileScene(tiles), 1);
+    expect(familyOf(keys, 'belt-band|')).toHaveLength(1);
+    expect(familyOf(keys, 'belt-corner-band|')).toHaveLength(2);
+    expect(familyOf(keys, 'belt-corner-band-tick|')).toHaveLength(2);
+    // Below the cut the corner band takes the low-zoom family, as the corner rails do.
+    const low = bandGraphics(layer);
+    expect(low[1].context).not.toBe(low[2].context);
+  });
+
+  it('draws the plug stem in ramp[0], a dark socket on the band, and keeps every cap colour', () => {
+    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 1, () => 1);
+    layer.draw(dockedBeltScene(), 0);
+    const ends = endsGraphics(layer) as unknown as { ops: Array<{ op: string; color?: number; width?: number }> };
+    const stroke = ends.ops.find((o) => o.op === 'stroke' && o.width === 8);
+    expect(stroke?.color).toBe(LOCKED_SKIN.palette.ramp[0]);
+    // The Out cap stays the brightest ramp step.
+    expect(ends.ops.filter((o) => o.op === 'fill').map((o) => o.color)).toEqual([LOCKED_SKIN.palette.ramp[4]]);
+    expect(bandGraphics(layer)).toHaveLength(2);
+  });
+
+  it('gives a one-tile belt a full band and no stem, and an undocked belt its band with no stem and no cap', () => {
+    const scene = dockedBeltScene();
+    const belt = scene.belts.get(1) as unknown as { tiles: unknown[] };
+    belt.tiles = [straight(2, 5, 1)];
+    const one = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 1, () => 1);
+    one.draw(scene, 0);
+    expect(bandGraphics(one)).toHaveLength(1);
+    expect(bandGraphics(one)[0].context).toBeDefined();
+    const oneEnds = endsGraphics(one) as unknown as { ops: Array<{ op: string }> };
+    expect(oneEnds.ops.some((o) => o.op === 'moveTo' || o.op === 'lineTo')).toBe(false);
+
+    const bare = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 1, () => 1);
+    bare.draw(straightBeltScene(), 0);
+    expect(bandGraphics(bare)).toHaveLength(3);
+    expect((endsGraphics(bare) as unknown as { ops: unknown[] }).ops).toHaveLength(0);
+  });
+
+  it('takes the band Graphics with the run when a geometry change rebuilds it', () => {
+    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 1, () => 1);
+    layer.draw(tileScene([straight(2, 5, 0), straight(3, 5, 0)]), 0);
+    const before = bandGraphics(layer);
+    expect(before).toHaveLength(2);
+    layer.draw(tileScene([straight(2, 5, 0), straight(3, 5, 0), straight(4, 5, 0)]), 1);
+    for (const g of before) expect(g.destroyed, 'an orphaned band Graphics').toBe(true);
+    expect(bandGraphics(layer)).toHaveLength(3);
+  });
+});
+
 describe('belts - the rail cache is quantum-LIVED, not quantum-KEYED (plan 61-09)', () => {
   /** A layer over an injectable rail cache, with the quantum on a movable closure. */
   const layerAt = (
@@ -2299,7 +2410,7 @@ describe('belts - the rail cache is quantum-LIVED, not quantum-KEYED (plan 61-09
       railContexts,
     );
 
-  it('holds exactly ONE straight rail entry, at one quantum and across a quantum change', () => {
+  it('holds exactly ONE straight rail entry and ONE straight band entry, at one quantum and across a quantum change', () => {
     // **THE UNBOUNDEDNESS THE DESIGN REFUSED, ASSERTED AS A NUMBER.** Keying the
     // quantum in would have made the key space CONTINUOUS: a zoom gesture visiting
     // sixty distinct quanta in a second would either leave sixty live entries or flush
@@ -2307,25 +2418,31 @@ describe('belts - the rail cache is quantum-LIVED, not quantum-KEYED (plan 61-09
     // its size is 1 forever on a straight run - during the gesture, not only after it.
     const q = { v: 1 };
     const rails = new BeltContextCache();
+    const keys = recordKeys(rails);
     const layer = layerAt(q, rails);
     const scene = tileScene([straight(2, 5, 0), straight(3, 5, 0), straight(4, 5, 0)]);
 
     for (let f = 0; f < 20; f++) layer.draw(scene, f);
-    expect(rails.size, 'many draws at one quantum plot one rail asset').toBe(1);
-    expect(rails.created).toBe(1);
+    // The band lives in the same quantum-lived cache under its own key prefix.
+    expect(familyOf(keys, 'belt-rail|'), 'many draws at one quantum plot one rail asset').toEqual(['belt-rail|none|0|shipped']);
+    expect(familyOf(keys, 'belt-band|'), 'and one band asset').toEqual(['belt-band|none|0|shipped']);
+    expect(rails.size).toBe(2);
+    expect(rails.created).toBe(2);
 
     // A whole simulated zoom gesture, one fractional quantum per frame.
     const gesture = [0.75, 0.8, 0.85, 0.9, 0.95, 1, 1.25, 1.5, 1.77, 2];
     for (const [i, v] of gesture.entries()) {
       q.v = v;
       layer.draw(scene, 20 + i);
-      expect(rails.size, `rail cache size at q=${v}`).toBe(1);
-      expect(rails.live, `live rail contexts at q=${v}`).toBe(1);
+      expect(rails.size, `rail cache size at q=${v}`).toBe(2);
+      expect(rails.live, `live rail contexts at q=${v}`).toBe(2);
     }
-    // It really did re-plot at each new quantum - so `size === 1` is a replacement, not
+    // It really did re-plot at each new quantum - so `size === 2` is a replacement, not
     // a stale entry being served at every zoom.
-    expect(rails.created).toBe(1 + gesture.length);
-    expect(rails.destroyed).toBe(gesture.length);
+    expect(rails.created).toBe(2 + 2 * gesture.length);
+    expect(rails.destroyed).toBe(2 * gesture.length);
+    expect(familyOf(keys, 'belt-rail|')).toHaveLength(1);
+    expect(familyOf(keys, 'belt-band|')).toHaveLength(1);
   });
 
   it('plots the new rail generation and rebinds EVERY tile BEFORE freeing the old', () => {
@@ -2342,10 +2459,13 @@ describe('belts - the rail cache is quantum-LIVED, not quantum-KEYED (plan 61-09
 
     const generationOne = tileSprites(layer).map(railBoundOf);
     expect(new Set(generationOne).size, 'one rail asset serves the run').toBe(1);
+    const bandOne = bandGraphics(layer).map((g) => g.context);
+    expect(new Set(bandOne).size, 'one band asset serves the run').toBe(1);
 
     const observed: Array<{
       freed: unknown[];
       boundAtFree: unknown[];
+      bandAtFree: unknown[];
       sizeAtFree: number;
     }> = [];
     const realRelease = rails.release.bind(rails);
@@ -2354,6 +2474,7 @@ describe('belts - the rail cache is quantum-LIVED, not quantum-KEYED (plan 61-09
         freed: [...entries],
         // Read the LIVE scene graph at the instant of the free.
         boundAtFree: tileSprites(layer).map(railBoundOf),
+        bandAtFree: bandGraphics(layer).map((g) => g.context),
         sizeAtFree: rails.size,
       });
       realRelease(entries);
@@ -2364,20 +2485,23 @@ describe('belts - the rail cache is quantum-LIVED, not quantum-KEYED (plan 61-09
 
     expect(observed, 'a quantum change frees exactly one generation').toHaveLength(1);
     const [seen] = observed;
-    // 1. The NEW generation was already plotted when the old one was freed...
-    expect(seen.sizeAtFree, 'the new rail generation is plotted before the free').toBe(1);
+    // 1. The NEW generation (rail and band) was already plotted when the old one was freed...
+    expect(seen.sizeAtFree, 'the new rail and band generation is plotted before the free').toBe(2);
     // 2. ... EVERY holder had already been rebound onto it...
     expect(new Set(seen.boundAtFree).size).toBe(1);
-    for (const bound of seen.boundAtFree) {
+    expect(new Set(seen.bandAtFree).size).toBe(1);
+    for (const bound of [...seen.boundAtFree, ...seen.bandAtFree]) {
       expect(seen.freed, 'a tile still held a context that was being freed').not.toContain(
         bound,
       );
     }
     // 3. ... and what was freed really is the previous generation, so the case is not
     //    passing by freeing nothing at all.
-    expect(seen.freed).toHaveLength(1);
-    expect(seen.freed[0]).toBe(generationOne[0]);
+    expect(seen.freed).toHaveLength(2);
+    expect(seen.freed).toContain(generationOne[0]);
+    expect(seen.freed).toContain(bandOne[0]);
     expect(seen.boundAtFree[0]).not.toBe(generationOne[0]);
+    expect(seen.bandAtFree[0]).not.toBe(bandOne[0]);
   });
 
   it('takes the rail child with the tile when a geometry change rebuilds the run', () => {
@@ -2411,6 +2535,11 @@ describe('belts - the rail cache is quantum-LIVED, not quantum-KEYED (plan 61-09
       ['belt-corner-rail', 'ccw'],
       ['belt-corner-rail-tick', 'cw'],
       ['belt-corner-rail-tick', 'ccw'],
+      ['belt-band', 'none'],
+      ['belt-corner-band', 'cw'],
+      ['belt-corner-band', 'ccw'],
+      ['belt-corner-band-tick', 'cw'],
+      ['belt-corner-band-tick', 'ccw'],
     ] as const) {
       const key = beltContextKey(kind, chirality, 0);
       expect(key.split('|'), `${kind}|${chirality} segment count`).toHaveLength(3);
@@ -2986,7 +3115,7 @@ describe('belts - the seam between release and the Dock echo (74.1-20, WR-05)', 
   /** The tile objects of the belt root at `i` (roots are created in first-draw order). */
   const tilesOfRoot = (layer: { layer: { children: unknown[] } }, i: number): unknown[] => {
     const root = layer.layer.children[i] as { children: unknown[] };
-    return (root.children[0] as { children: unknown[] }).children;
+    return (root.children[TILES_PART] as { children: unknown[] }).children;
   };
 
   interface Shape {

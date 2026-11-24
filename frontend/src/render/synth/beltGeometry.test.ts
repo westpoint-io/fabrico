@@ -36,6 +36,8 @@ import { describe, expect, it } from 'vitest';
 import { BELT_DASH_PERIOD, BELT_GEOM, CELL } from '../../../shared/geometry.ts';
 import {
   ARC_SAMPLES,
+  bandCommands,
+  cornerBandCommands,
   cornerRailCommands,
   railBandAt,
   railCommands,
@@ -415,9 +417,9 @@ describe('the straight tile lane (BELT-05)', () => {
   it('leaves 6px of board on each side of the 32px cell', () => {
     expect((CELL - 2 * BELT_GEOM.laneHalf) / 2).toBe(6);
     // Measured against the drawn rails as well, because "6px of board" is a claim
-    // about what a player sees and not only about arithmetic. The exposed board is
-    // the SAME ramp[0] as the belt's hollow interior (61-UI-SPEC A7.1), so this reads
-    // purely as the rails moving inward - not as a strip appearing under the belt.
+    // about what a player sees and not only about arithmetic. The lane between the
+    // rails is filled one ramp step off the board, so these 6px are the board showing
+    // either side of a filled belt body.
     const rails = railCommands(1).map(extentOf);
     const outerTop = Math.min(...rails.map((e) => e.y0));
     expect(outerTop - -(CELL / 2)).toBe(6);
@@ -1170,6 +1172,61 @@ describe('the lane does not pinch: straight 20.00, swept corner 20.00 (BELT-05)'
       })
       .sort((a, b) => a - b);
     expect(edges.map((e) => Math.round(e * 1e9) / 1e9)).toEqual([6, 7, 25, 26]);
+  });
+});
+
+describe('the band fills the lane, rail outer edge to rail outer edge', () => {
+  // The lane is filled one ramp step off the board so a belt reads as a body when zoomed
+  // out. The fill and the rails come from the same `railBandAt` call, so the fill's edges
+  // ARE the rails' outer edges: no board-coloured row can open between them.
+  const QS = [1, 0.25, 1.3027, 2];
+
+  it('straight: one filled band rect, across edges on the rails\' outer edges, along extent the rails\'', () => {
+    for (const q of QS) {
+      const band = bandCommands(q);
+      expect(band, `q=${q} band count`).toHaveLength(1);
+      expect(band[0]).toMatchObject({ role: 'band', close: true, style: { mode: 'fill' } });
+      const b = extentOf(band[0]);
+      const rails = railCommands(q).map(extentOf);
+      expect(b.y0, `q=${q} north edge`).toBe(Math.min(...rails.map((r) => r.y0)));
+      expect(b.y1, `q=${q} south edge`).toBe(Math.max(...rails.map((r) => r.y1)));
+      expect([b.x0, b.x1], `q=${q} along extent`).toEqual([rails[0].x0, rails[0].x1]);
+      expect(b.x1 - b.x0).toBeCloseTo(2 * (CELL / 2 + railBandAt(q).over), 12);
+      // The across edges in device px are -d and +d, whole device rows.
+      const { d } = railBandAt(q);
+      expect(deviceExact(b.y0 * q)).toBe(-d);
+      expect(deviceExact(b.y1 * q)).toBe(d);
+    }
+  });
+
+  it('corner: a closed annulus whose two edges are the corner rails\' outer edges, sample for sample', () => {
+    for (const samples of [ARC_SAMPLES, LOD_ARC_SAMPLES]) {
+      for (const q of QS) {
+        const label = `samples=${samples} q=${q}`;
+        const cw = cornerBandCommands(samples, q, 'cw');
+        expect(cw, `${label} band count`).toHaveLength(1);
+        expect(cw[0]).toMatchObject({ role: 'band', close: true, style: { mode: 'fill' } });
+        const rails = cornerRailCommands(samples, q, 'cw');
+        const w = (rails[0].style as { width: number }).width;
+        const { outer, inner } = edgesOf(cw[0]);
+        expect(outer, `${label} outer vertices`).toHaveLength(samples + 1);
+        expect(inner, `${label} inner vertices`).toHaveLength(samples + 1);
+        const railIn = pointsOf(rails[0]);
+        const railOut = pointsOf(rails[1]);
+        for (let i = 0; i <= samples; i++) {
+          expect(radiusOf(inner[i], R), `${label} inner ${i}`).toBeCloseTo(radiusOf(railIn[i], R) - w / 2, 9);
+          expect(thetaOf(inner[i], R), `${label} inner angle ${i}`).toBeCloseTo(thetaOf(railIn[i], R), 9);
+          expect(radiusOf(outer[i], R), `${label} outer ${i}`).toBeCloseTo(radiusOf(railOut[i], R) + w / 2, 9);
+          expect(thetaOf(outer[i], R), `${label} outer angle ${i}`).toBeCloseTo(thetaOf(railOut[i], R), 9);
+        }
+        const { d } = railBandAt(q);
+        expect(radiusOf(inner[0], R)).toBeCloseTo(R - d / q, 9);
+        expect(radiusOf(outer[0], R)).toBeCloseTo(R + d / q, 9);
+        // ccw is the x-mirror of cw, as for the rails.
+        const ccw = cornerBandCommands(samples, q, 'ccw');
+        expect(ccw[0].points).toEqual(cw[0].points.map((v, i) => (i % 2 === 0 ? -v : v)));
+      }
+    }
   });
 });
 

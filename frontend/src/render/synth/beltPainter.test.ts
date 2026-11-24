@@ -185,6 +185,21 @@ describe('SHIPPED_PAINTER assets are callable against the shipped skin', () => {
     }
   });
 
+  it('fills the band in ramp[1], one step off the board, and keeps the rails in ramp[4]', () => {
+    const fills = (ctx: { instructions: readonly unknown[] }): number[] =>
+      ctx.instructions.map((i) => (i as { data: { style: { color: number } } }).data.style.color);
+    const ramp = LOCKED_SKIN.palette.ramp;
+    expect(ramp[1]).toBe(0x2a2f3a);
+    for (const q of [0.25, 1, 1.3027]) {
+      expect(fills(SHIPPED_PAINTER.band(LOCKED_SKIN, q)), `straight band q=${q}`).toEqual([ramp[1]]);
+      for (const ch of ['cw', 'ccw'] as const) {
+        expect(fills(SHIPPED_PAINTER.cornerBand(LOCKED_SKIN, q, ch)), `corner band ${ch} q=${q}`).toEqual([ramp[1]]);
+        expect(fills(SHIPPED_PAINTER.cornerBandTick(LOCKED_SKIN, q, ch)), `corner band tick ${ch} q=${q}`).toEqual([ramp[1]]);
+      }
+      expect(fills(SHIPPED_PAINTER.rails(LOCKED_SKIN, q)), `rails q=${q}`).toEqual([ramp[4], ramp[4]]);
+    }
+  });
+
   it('is frozen, so a variant can never mutate the default in place', () => {
     expect(Object.isFrozen(SHIPPED_PAINTER)).toBe(true);
   });
@@ -225,6 +240,8 @@ describe('the belt LAYER reaches geometry only through the painter seam', () => 
     'cornerCommands',
     'cornerTickCommands',
     'cornerRailCommands',
+    'bandCommands',
+    'cornerBandCommands',
     'sampleArcPoints',
   ];
 
@@ -270,7 +287,7 @@ describe('the belt LAYER reaches geometry only through the painter seam', () => 
     // The painter record is the closed set of ways a belt can be painted. A rail method
     // added to the layer without a matching method here would be a family with no
     // digest row and no vertex budget.
-    for (const method of ['straight', 'straightTick', 'corner', 'cornerTick', 'rails']) {
+    for (const method of ['straight', 'straightTick', 'corner', 'cornerTick', 'rails', 'band', 'cornerBand', 'cornerBandTick']) {
       expect(typeof (SHIPPED_PAINTER as unknown as Record<string, unknown>)[method]).toBe(
         'function',
       );
