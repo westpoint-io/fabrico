@@ -377,9 +377,11 @@ describe('drawAlertRing: four filled rects of one width, outside the box, on who
     expect(fills).toEqual([LOCKED_SKIN.palette.accents.fault]);
     const [top, right, bottom, left] = rects;
     expect(top).toEqual([-4, -4, 40, 2]);
-    expect(right).toEqual([34, -4, 2, 40]);
+    // The sides stop at the top and bottom rects, so no pixel is covered twice: the ring blinks at
+    // an alpha under 1 and a doubled corner would read brighter than the sides.
+    expect(right).toEqual([34, -2, 2, 36]);
     expect(bottom).toEqual([-4, 34, 40, 2]);
-    expect(left).toEqual([-4, -4, 2, 40]);
+    expect(left).toEqual([-4, -2, 2, 36]);
   });
 
   it('at the boot quantum 1.3027 every side is W(2, 1.3027) = 3 device px and every edge is whole', () => {
@@ -394,6 +396,9 @@ describe('drawAlertRing: four filled rects of one width, outside the box, on who
       for (const v of [x, y, x + w, y + h]) expect(whole(v * q), `edge ${v} at q ${q}`).toBe(true);
     }
     expect(top[1] + top[3], 'the inner edge sits outside the box').toBeLessThan(0);
+    // The four rects tile the ring with no overlap.
+    expect(Math.round(left[1] * q)).toBe(Math.round((top[1] + top[3]) * q));
+    expect(Math.round((left[1] + left[3]) * q)).toBe(Math.round(bottom[1] * q));
   });
 });
 

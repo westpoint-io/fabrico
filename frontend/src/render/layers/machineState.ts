@@ -500,8 +500,13 @@ export function drawAlertRing(g: Graphics, w: number, h: number, skin: Skin, q =
   // pixel, with both edges on whole device pixels. The caller re-plots on a quantum change.
   const qq = quantumOf(q);
   const band = alertRingBand(qq, skin.strokeDetail);
-  const sides = deviceOutline(ew * CELL, eh * CELL, band.outer / qq, (band.inner - band.outer) / qq, qq);
-  for (const r of [sides.top, sides.right, sides.bottom, sides.left]) g.rect(r.x, r.y, r.w, r.h);
+  const { top, right, bottom, left } = deviceOutline(ew * CELL, eh * CELL, band.outer / qq, (band.inner - band.outer) / qq, qq);
+  // The left and right rects stop at the top and bottom ones. The ring blinks at an alpha under 1,
+  // and overlapping rects in one fill would blend twice and light the four corners up.
+  g.rect(top.x, top.y, top.w, top.h);
+  g.rect(right.x, right.y + top.h, right.w, right.h - top.h - bottom.h);
+  g.rect(bottom.x, bottom.y, bottom.w, bottom.h);
+  g.rect(left.x, left.y + top.h, left.w, left.h - top.h - bottom.h);
   g.fill({ color: skin.palette.accents.fault, alpha: 1 });
 }
 
