@@ -63,6 +63,7 @@ import { makeEndpointPresenceBlock, makeLodBlocks } from './lodTints';
 import { SynthTextureCache, cacheKey, matrixToTexture, type MakeTexture } from '../synth/textureCache';
 import { getAssetBox, getAssetContext, peekAssetContext, type AssetName } from '../svgAssets';
 import { CHASSIS_INSET_U, drawChassis, uToPx } from './machineChassis';
+import { quantumOf, snapToDevicePixel } from '../sizeTable';
 import { glyphFit } from './glyphFit';
 import { MIN_CABLE_SCREEN_PX } from './wires';
 import {
@@ -486,6 +487,16 @@ interface MachineEntry {
   chassis?: Graphics;
   notch?: Graphics;
   ring?: Graphics;
+  /**
+   * The device quantum the chassis was last plotted at. The chassis edges sit on whole
+   * device pixels, so a zoom or ratio change re-plots it. Kept apart from `signature` on
+   * purpose: folding the quantum into the signature would rebuild the nubs, gauge and glyph
+   * on every zoom frame.
+   */
+  chassisQ?: number;
+  /** The unrotated footprint in world px, as drawn (the body pivot is snapped, so it can't say). */
+  footW?: number;
+  footH?: number;
   /** (kind|state|load|w|h|rot|lod) - a change rebuilds the recolored nub overlay. */
   signature: string;
 }
@@ -898,6 +909,12 @@ export function createMachineLayer(
   // away and make `machineVector.test.ts`'s shared-context identity assertion
   // vacuous, which is the one claim that spec exists to make.
   makeTexture: MakeTexture = matrixToTexture,
+  // Live device quantum (renderer resolution times camera zoom), read fresh each draw. The
+  // chassis is drawn with its edges on whole device pixels at this quantum, and the root,
+  // body position and body pivot are snapped to it. Display-only and one way: never written
+  // back into the camera, the scene, a GridCommand or scene.tick. Defaults to `scale`,
+  // which is the quantum at ratio 1, so call sites that don't pass it keep working.
+  quantum: () => number = scale,
 ): MachineLayer {
   const layer = new Container();
   const entries = new Map<number, MachineEntry>();
@@ -1046,6 +1063,8 @@ export function createMachineLayer(
   let drawnAtTick = 0;
   const draw = (scene: SceneState, frame: number): void => {
     drawnAtTick = scene.tick;
+    // One quantum per pass, so every machine in a frame snaps to the same grid.
+    const q = quantumOf(quantum());
     // A machine goes when its handle goes OR now names a node this branch does not draw
     // (CR-01): see `machineEntryStays`. Destroy frees the sprite.
     for (const [handle, entry] of entries) {
@@ -1115,7 +1134,8 @@ export function createMachineLayer(
       }
 
       const { ew, eh } = effectiveBox(node.w, node.h, node.rot);
-      entry.root.position.set(node.cell_x * CELL, node.cell_y * CELL);
+      // The root sits on a whole device pixel, so the chassis edges drawn relative to it do too.
+      entry.root.position.set(snapToDevicePixel(node.cell_x * CELL, q), snapToDevicePixel(node.cell_y * CELL, q));
       // Anchor 0.5 + effective-box center: whole-sprite rotation about the centroid.
       entry.sprite.position.set((ew * CELL) / 2, (eh * CELL) / 2);
       entry.sprite.rotation = node.rot * (Math.PI / 2);
@@ -1170,9 +1190,16 @@ export function createMachineLayer(
         // quarter-turn, and `pivot` at the UNROTATED box centre - which is what
         // `sprite.anchor.set(0.5)` means on a texture baked at native (w, h). The two
         // paths therefore land on the same device pixels for the same node.
-        entry.body.position.set((ew * CELL) / 2, (eh * CELL) / 2);
+        //
+        // Position and pivot are snapped to whole device pixels. A quarter turn maps whole
+        // device pixels to whole device pixels only when the root, the body position and the
+        // pivot all sit on them, which is what keeps a rotated chassis on the same grid as an
+        // unrotated one.
+        entry.body.position.set(snapToDevicePixel((ew * CELL) / 2, q), snapToDevicePixel((eh * CELL) / 2, q));
         entry.body.rotation = node.rot * (Math.PI / 2);
-        entry.body.pivot.set((node.w * CELL) / 2, (node.h * CELL) / 2);
+        entry.body.pivot.set(snapToDevicePixel((node.w * CELL) / 2, q), snapToDevicePixel((node.h * CELL) / 2, q));
+        entry.footW = node.w * CELL;
+        entry.footH = node.h * CELL;
       }
 
       // ---- THE ONLY PER-FRAME WORK IN THIS LAYER (MOTION-05) ------------------
@@ -1259,16 +1286,25 @@ export function createMachineLayer(
       // changes shape at the boundary, not merely in its tail.
       const base = `${node.kind}|${node.state}|${node.load}|${node.w}|${node.h}|${node.rot}`;
       const sig = lod ? `${base}|lod` : `${base}|full|${portFingerprint(node)}`;
-      if (sig !== entry.signature) {
+      const sigChanged = sig !== entry.signature;
+      // A quantum change re-plots the chassis alone, so its edges stay on whole device pixels
+      // through a zoom. Nothing else on the machine depends on the quantum yet.
+      if (!sigChanged && vector && entry.chassis !== undefined && entry.chassisQ !== q) {
+        drawChassis(entry.chassis, node.w, node.h, skin, node.state, q);
+        entry.chassisQ = q;
+      }
+      if (sigChanged) {
         if (lod) {
           entry.nubs.clear(); // gate off at LOD - the block carries state
         } else {
           rebuildNubs(entry.nubs, node);
         }
-        // MOTION-05: the chassis is re-plotted ONLY here, behind the same identity/
-        // state/footprint/orientation guard the nubs sit behind - never per frame.
+        // MOTION-05: the chassis is re-plotted here, behind the same identity/
+        // state/footprint/orientation guard the nubs sit behind, and above on a quantum
+        // change - never per frame at a steady zoom.
         if (vector && entry.chassis !== undefined && entry.glyph !== undefined) {
-          drawChassis(entry.chassis, node.w, node.h, skin, node.state);
+          drawChassis(entry.chassis, node.w, node.h, skin, node.state, q);
+          entry.chassisQ = q;
 
           // THE GLYPH FOLLOWS A KIND CHANGE (WR-07). `kind` is the first token of `sig`
           // and everything else keyed on it is rebuilt here, but the glyph used to be
@@ -1397,8 +1433,8 @@ export function createMachineLayer(
         y: entry.glyph.position.y,
         w: box.w * entry.glyph.scale.x,
         h: box.h * entry.glyph.scale.y,
-        footW: entry.body.pivot.x * 2,
-        footH: entry.body.pivot.y * 2,
+        footW: entry.footW ?? entry.body.pivot.x * 2,
+        footH: entry.footH ?? entry.body.pivot.y * 2,
       };
     },
   };

@@ -104,6 +104,7 @@ import { CELL } from '../../../shared/geometry';
 import { beltItemPolyline, LAG_TICKS, pointAlong, slotArcLength } from '../interp';
 import { resolveFromSlots, type SceneState } from '../sceneState';
 import type { Skin } from '../synth/skin';
+import { snapToDevicePixel } from '../sizeTable';
 
 /**
  * THE TRAILING-INTERPOLATION TOGGLE'S DEFAULT, AND IT IS OFF (SLOT-04, D-10).
@@ -142,25 +143,12 @@ import type { Skin } from '../synth/skin';
  */
 export const ITEM_INTERPOLATION_DEFAULT = false;
 
-/**
- * Device-pixel quantum snap (MOTION-07 - the per-layer snapping trilemma resolution).
- * Round a world-space coordinate onto the WHOLE-device-pixel grid so a moving dot
- * never straddles a fractional device pixel (the sub-device-pixel crawl of an
- * antialiased edge IS the shimmer). `q = renderer.resolution (DPR) * camera zoom`,
- * so the grid tracks BOTH the display density AND the continuous zoom - snap
- * alignment holds at every zoom, not only 1.0 (Pitfall 4: zoom MUST be in q).
- *
- * Pure and read-only: a render-time display transform on the interpolated position,
- * NOT a coarsening of the underlying analytic motion math (dots still glide slot to
- * slot; whole-device-pixel stepping is imperceptible). No snapped value flows back
- * into a GridCommand or the sim - the fixed-point determinism boundary is untouched
- * (threat T-26-07). The guard keeps the math NaN-free if a degenerate quantum
- * (q <= 0) ever reaches it; in practice resolution >= 1 and zoom in [0.25, 4].
- */
-export function snapToDevicePixel(v: number, q: number): number {
-  if (!(q > 0)) return v;
-  return Math.round(v * q) / q;
-}
+// The device-pixel snap (MOTION-07) lives in the Pixi-free size table so the camera snap,
+// the machine layer and the capture measurer share one copy. It rounds a world coordinate onto
+// the whole-device-pixel grid at `q = renderer.resolution * zoom`, read-only and one way: no
+// snapped value flows back into a GridCommand or the sim. Re-exported here so every existing
+// import from this module keeps working.
+export { snapToDevicePixel } from '../sizeTable';
 
 /**
  * Item dot on-screen-size floor as a per-particle WORLD-scale grow factor (FLOW-03).

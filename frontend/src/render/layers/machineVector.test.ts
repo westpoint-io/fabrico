@@ -33,7 +33,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Container, Graphics, Point, Sprite } from 'pixi.js';
-import { CELL } from '../../../shared/geometry';
+import { CELL, INSET } from '../../../shared/geometry';
 import {
   ART_ALIAS_OF,
   createMachineLayer,
@@ -166,10 +166,26 @@ function strokeColorsOf(g: Graphics): number[] {
     .map((ins) => (ins.data as { style: { color: number } }).style.color);
 }
 
-function strokeWidthsOf(g: Graphics): number[] {
+/**
+ * The chassis ink. The chassis is four filled rects on whole device pixels, not a stroke,
+ * so its state ink is the colour of its fills.
+ */
+function chassisInkOf(g: Graphics): number[] {
   return g.context.instructions
-    .filter((ins) => ins.action === 'stroke')
-    .map((ins) => (ins.data as { style: { width: number } }).style.width);
+    .filter((ins) => ins.action === 'fill')
+    .map((ins) => (ins.data as { style: { color: number } }).style.color);
+}
+
+/** The chassis rects as Pixi recorded them, `[x, y, w, h]` each. */
+function chassisRectsOf(g: Graphics): Array<[number, number, number, number]> {
+  type Prim = { shape: { x: number; y: number; width: number; height: number } };
+  return g.context.instructions
+    .filter((ins) => ins.action === 'fill')
+    .flatMap((ins) =>
+      (ins.data as unknown as { path: { shapePath: { shapePrimitives: Prim[] } } }).path.shapePath.shapePrimitives.map(
+        (p): [number, number, number, number] => [p.shape.x, p.shape.y, p.shape.width, p.shape.height],
+      ),
+    );
 }
 
 const RAMP4 = LOCKED_SKIN.palette.ramp[LOCKED_SKIN.palette.ramp.length - 1];
@@ -225,10 +241,11 @@ describe('the CHASSIS carries state ink; the GLYPH is ramp[4] in every state', (
   ];
 
   for (const [name, state, expected] of cases) {
-    it(`a ${name} TEE strokes its chassis ${expected.toString(16)}`, () => {
+    it(`a ${name} TEE inks its chassis ${expected.toString(16)}`, () => {
       const { layer } = drawScene(sceneOf(makeNode({ state })));
       const { chassis } = vectorPartsOf(rootAt(layer));
-      expect(strokeColorsOf(chassis!)).toEqual([expected]);
+      expect(chassisInkOf(chassis!)).toEqual([expected]);
+      expect(strokeColorsOf(chassis!)).toEqual([]);
       // ...and the module-level ink function agrees with what actually got drawn, so
       // a future caller reading `chassisInk` reads the shipped behaviour.
       expect(chassisInk(state, LOCKED_SKIN)).toBe(expected);
@@ -269,10 +286,15 @@ describe('the CHASSIS carries state ink; the GLYPH is ramp[4] in every state', (
     );
   });
 
-  it('the chassis stroke width comes from the SKIN axis, not a second literal', () => {
+  it('the chassis side width comes from the SKIN axis, not a second literal', () => {
     const { layer } = drawScene(sceneOf(makeNode()));
     const { chassis } = vectorPartsOf(rootAt(layer));
-    expect(strokeWidthsOf(chassis!)).toEqual([LOCKED_SKIN.strokeStructural * U_TO_PX]);
+    // Four rects at zoom 1: top and bottom are one side width tall, left and right one wide.
+    const rects = chassisRectsOf(chassis!);
+    expect(rects).toHaveLength(4);
+    const [top, right, bottom, left] = rects;
+    const side = LOCKED_SKIN.strokeStructural * U_TO_PX;
+    expect([top[3], right[2], bottom[3], left[2]]).toEqual([side, side, side, side]);
     // Stated in u, so the assertion reddens if the schema axis moves and the drawing
     // does not - which is the whole reason the axis exists rather than a constant.
     expect(LOCKED_SKIN.strokeStructural).toBe(3);
@@ -305,9 +327,12 @@ describe('the chassis is a function of (w, h) only, so a GROWN footprint just wo
     expect(uToPx(CHASSIS_INSET_U)).toBeCloseTo(4, 6);
   });
 
-  /** The 4u-centreline / 3u-stroke outer extent of a `w x h` box, in px. */
+  /**
+   * The chassis outer extent of a `w x h` box at zoom 1, in px. The outer edge sits on the
+   * shared `INSET`, which is where a 3u stroke on a 3.5u centreline puts it.
+   */
   function expectedOuterBox(w: number, h: number) {
-    const outer = CHASSIS_INSET_U * U_TO_PX - (LOCKED_SKIN.strokeStructural * U_TO_PX) / 2;
+    const outer = INSET;
     return {
       x: outer,
       y: outer,
@@ -377,7 +402,7 @@ describe('the chassis is a function of (w, h) only, so a GROWN footprint just wo
     const g = new Graphics();
     drawChassis(g, 5, 7, LOCKED_SKIN, state_tag.IDLE);
     const b = g.getLocalBounds();
-    const outer = CHASSIS_INSET_U * U_TO_PX - (LOCKED_SKIN.strokeStructural * U_TO_PX) / 2;
+    const outer = INSET;
     expect(b.x + b.width).toBeCloseTo(5 * CELL - outer, 6);
     expect(b.y + b.height).toBeCloseTo(7 * CELL - outer, 6);
   });
@@ -536,8 +561,8 @@ describe('every one of the NINE subjects draws as vector above the cut', () => {
       expect(body, `${name} has no vector body`).toBeDefined();
       expect(body!.visible).toBe(true);
       expect(sprite.visible).toBe(false);
-      // The chassis is stroked...
-      expect(strokeColorsOf(chassis!)).toEqual([RAMP4]);
+      // The chassis is inked...
+      expect(chassisInkOf(chassis!)).toEqual([RAMP4]);
       // ...and the glyph IS the one shared tessellation for that asset, by identity.
       expect(glyph!.context).toBe(getAssetContext(asset as Parameters<typeof getAssetContext>[0]));
       expect(glyph!.context.instructions.length).toBeGreaterThan(0);
@@ -1201,7 +1226,7 @@ describe('ENDPOINT draws a body ABOVE the cut and a PRESENCE BLOCK below it (66-
       const { layer, bakes } = drawScene(sceneOf(endpoint()), zoom);
       const { body, chassis, glyph } = vectorPartsOf(rootAt(layer));
       expect(body!.visible).toBe(true);
-      expect(strokeColorsOf(chassis!)).toEqual([RAMP4]);
+      expect(chassisInkOf(chassis!)).toEqual([RAMP4]);
       expect(glyph!.context).toBe(getAssetContext('endpoint'));
       expect(bakes()).toBe(0);
     });

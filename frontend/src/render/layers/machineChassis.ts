@@ -26,10 +26,10 @@
 // Pure and integer-only in `u`: no wall clock, no RNG, no float into a colour byte.
 
 import type { Graphics } from 'pixi.js';
-import { CELL } from '../../../shared/geometry';
 import { state_tag } from '../../protocol/kinds';
 import { effectiveBox } from '../../protocol/footprint';
 import type { Skin } from '../synth/skin';
+import { U_PER_CELL, U_TO_PX, chassisBand, deviceOutline, CHASSIS_STROKE_U, quantumOf } from '../sizeTable';
 
 /**
  * The chassis CENTRELINE inset from the effective-box edge, in `u`.
@@ -57,21 +57,10 @@ import type { Skin } from '../synth/skin';
  */
 export const CHASSIS_INSET_U = 4;
 
-/**
- * The authoring grid: `u` per cell. The lock, the UI-SPEC and every authored
- * `viewBox` are written in `u` on a 32u-per-cell grid.
- */
-export const U_PER_CELL = 32;
-
-/**
- * `u` -> px, derived from `CELL / U_PER_CELL` rather than from `CELL` alone.
- *
- * At the shipped `CELL = 32` this is exactly 1, which is precisely why it is written
- * out: a reader (or a later `CELL` change) would otherwise be relying on the two
- * numbers HAPPENING to be equal, and every `u` figure in this file would silently
- * become a px figure. The unit story is explicit or it is not a unit story.
- */
-export const U_TO_PX = CELL / U_PER_CELL;
+// `U_PER_CELL` (the 32u-per-cell authoring grid) and `U_TO_PX` (`CELL / U_PER_CELL`) live in
+// the Pixi-free size table, which the capture measurer imports in Node. Re-exported here so
+// every existing import from this module keeps working.
+export { U_PER_CELL, U_TO_PX };
 
 /** One length in `u`, in px. */
 export function uToPx(u: number): number {
@@ -208,7 +197,8 @@ export function chassisPathD(spec: ChassisSpec): string {
 
 /**
  * Draw one machine's chassis into `g`, in UNROTATED effective-box coordinates with
- * the box's min corner at the local origin.
+ * the box's min corner at the local origin, at device quantum `q` (renderer resolution
+ * times camera zoom).
  *
  * `rot` is deliberately absent from the signature. Rotation is a transform on the
  * parent container (`body.rotation`, pivoted at the unrotated box centre), exactly as
@@ -217,17 +207,27 @@ export function chassisPathD(spec: ChassisSpec): string {
  * is still called - with a literal `0` - so the box arithmetic goes through the ONE
  * shared footprint primitive rather than open-coding `w * CELL`.
  *
- * STROKE ALIGNMENT IS CENTRED (Pixi's default, stated explicitly because the whole
- * inset arithmetic depends on it). A 4u centreline inset at a 3u stroke puts the
- * chassis OUTER edge at `4 - 1.5 = 2.5` px from the cell edge, against the shipped
- * `INSET = 2` that `localNubSpecs` anchors port stems to. So a nub stem OVERLAPS the
- * chassis by half a pixel rather than leaving a gap - which is the correct direction
- * to err, and is why `shared/geometry.ts`'s `INSET` is NOT changed to 2.5 (58-UI-SPEC
- * Integration Contract: moving it would push a non-integer into a constant that cell
- * arithmetic, `nubAnchor`, the selection rect and the e2e oracles all depend on).
+ * FOUR FILLED RECTS ON WHOLE DEVICE PIXELS, NOT A STROKE. A centred 3u stroke on the 4u
+ * centreline put the edges at 2.5 and 5.5 px from the cell edge. At zoom 1 the left side
+ * covered two pixel columns and the right side three, and with antialiasing on every edge
+ * half-covered a pixel and showed a grey fringe. `deviceOutline` places each edge on a whole
+ * device pixel at the live quantum and uses one width for all four sides, so the sides match
+ * at every zoom and ratio. The band comes from `chassisBand` in the size table: the outer
+ * edge sits on the shared `INSET` (2 px at zoom 1, where `localNubSpecs` anchors port
+ * stems) and the width is the 3u structural weight, so at zoom 1 it runs 2..5 px.
  *
- * No fill: lock axis 3 is an OPEN chassis, and the one fill lock axis 6 permits is
- * spent by the glyph, not by the body.
+ * The parent must keep the box origin on a whole device pixel for that to hold: the machine
+ * layer snaps the root position, the body position and the body pivot, and the renderer snaps
+ * the camera translate.
+ *
+ * `CHASSIS_INSET_U`, `chassisSpec` and `chassisPathD` are left as they were. The DOM palette
+ * icon reads them and draws in CSS, where none of this applies.
+ *
+ * A skin with a non-zero corner radius keeps the old centred stroke: a rounded outline is not
+ * four rects, and no shipped skin has one.
+ *
+ * No fill inside the box: lock axis 3 is an OPEN chassis, and the one fill lock axis 6
+ * permits is spent by the glyph, not by the body.
  */
 export function drawChassis(
   g: Graphics,
@@ -235,29 +235,29 @@ export function drawChassis(
   h: number,
   skin: Skin,
   state: number,
+  q = 1,
 ): void {
   g.clear();
   // A CONSUMER of the shared description, not a second derivation of it. The rectangle
   // is declared ONCE, in `chassisSpec`, and the DOM palette icon serialises that same
-  // description through `chassisPathD` - which is the honest reading of CHROME-01's
-  // "share one declaration, not two code paths that agree".
+  // description through `chassisPathD`.
   const spec = chassisSpec(w, h, skin);
-  const x = uToPx(spec.x);
-  const y = uToPx(spec.y);
-  const width = uToPx(spec.w);
-  const height = uToPx(spec.h);
-  // `radiusU` is READ, not assumed. The locked value is 0 (axis 5: "radius 0, square,
-  // 0 curve commands") and `rect` is the zero-curve primitive that expresses it, but a
-  // skin carrying a non-zero radius gets a real rounded chassis rather than a silently
-  // ignored axis - the difference between a schema field and a comment.
+  const ink = chassisInk(state, skin);
   if (spec.radiusU > 0) {
-    g.roundRect(x, y, width, height, uToPx(spec.radiusU));
-  } else {
-    g.rect(x, y, width, height);
+    g.roundRect(uToPx(spec.x), uToPx(spec.y), uToPx(spec.w), uToPx(spec.h), uToPx(spec.radiusU));
+    g.stroke({ width: uToPx(spec.strokeU), color: ink, alignment: 0.5 });
+    return;
   }
-  g.stroke({
-    width: uToPx(spec.strokeU),
-    color: chassisInk(state, skin),
-    alignment: 0.5,
-  });
+  const qq = quantumOf(q);
+  const { ew, eh } = effectiveBox(w, h, 0);
+  const band = chassisBand(qq);
+  const sides = deviceOutline(
+    ew * U_PER_CELL * U_TO_PX,
+    eh * U_PER_CELL * U_TO_PX,
+    band.outer / qq,
+    uToPx(CHASSIS_STROKE_U),
+    qq,
+  );
+  for (const r of [sides.top, sides.right, sides.bottom, sides.left]) g.rect(r.x, r.y, r.w, r.h);
+  g.fill({ color: ink, alpha: 1 });
 }

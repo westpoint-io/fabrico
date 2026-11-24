@@ -1,6 +1,7 @@
 import { Application, Container, ParticleContainer, UPDATE_PRIORITY } from 'pixi.js';
 import { createCamera, type Camera } from './camera';
 import { createDprFollower } from './dprFollow';
+import { cameraSnapOffset } from './cameraSnap';
 import { antialiasForBoot } from './testAntialias';
 import { createGridLayer } from './layers/grid';
 import { createMachineLayer, type MachineLayer } from './layers/machines';
@@ -57,30 +58,27 @@ export type CameraLayers = { [K in keyof SceneLayers]: Container };
  * overlay so a selection or alert ring, a ghost or a DeleteControl always stays on top
  * (UI-SPEC z-order).
  *
- * SEVEN children since plan 66-05, not six. `cables` and `terminals` are the split
- * halves of the old single `wires` Container and they are ADJACENT, in that order, so
- * the composite is byte-identical to what shipped before the split (measured: the
- * `surface-wire-comet` pixel baseline did not move). Terminals above cables preserves
- * the shipped painter order exactly. The split exists so a future underlay is a
- * one-line move of `cables` below `machines` rather than a refactor that would bury
- * the 10px nub and the endpoint inlet glyph under the chassis stroke; the underlay is
- * NOT taken here (66-CONTEXT locked decision 1: wires stay overhead).
+ * `cables` and `terminals` are the split halves of the old single `wires` Container and
+ * they are ADJACENT, in that order, so the composite is byte-identical to what shipped
+ * before the split. The split exists so a future underlay is a one-line move of `cables`
+ * below `machines`; the underlay is not taken (wires stay overhead).
  *
- * This call IS the z-order contract. Nothing else in the renderer states the camera's
- * child order, and reordering the arguments below changes what occludes what on a real
- * board. It is lifted out of `bootPixi` for exactly one reason: so a test can drive it.
- * `bootPixi` cannot be called under vitest `environment: 'node'` (no window, no WebGL,
- * and `createItemLayer` throws without a renderer), so until this seam existed nothing
- * in the repo could redden on a reordered `addChild`, in either direction.
+ * TWO LEVELS. The seven layers go on `snap`, and `snap` is the camera's only child. The
+ * camera writes its pan unrounded, so without `snap` every edge on the board lands between
+ * two screen pixels and shows a grey fringe with antialiasing on. `bootPixi` moves `snap`
+ * each frame by `cameraSnapOffset`, which puts the drawn pan on a whole device pixel while
+ * the camera keeps its exact pan for pointer math. Every layer moves together, so their
+ * relative placement is the same as before.
+ *
+ * This call IS the z-order contract. Nothing else in the renderer states the layer order,
+ * and reordering the arguments below changes what occludes what on a real board. It is
+ * lifted out of `bootPixi` so a test can drive it: `bootPixi` can't run under vitest's
+ * node environment (no window, no WebGL, and `createItemLayer` throws without a renderer).
  * `pixiApp.test.ts` drives THIS function and reads the resulting children by identity.
- *
- * Keep it a pure extraction: ONE `addChild`, no second statement. `pixiApp.test.ts`
- * also asserts that `pixiApp.ts` contains exactly one `addChild` call in its source
- * text, which is what stops a later edit composing a seventh child onto
- * `cam.container` elsewhere in `bootPixi` and slipping past this seam.
  */
-export function composeCamera(camera: Container, l: CameraLayers): void {
-  camera.addChild(l.grid, l.belts, l.items, l.machines, l.cables, l.terminals, l.overlay);
+export function composeCamera(camera: Container, snap: Container, l: CameraLayers): void {
+  snap.addChild(l.grid, l.belts, l.items, l.machines, l.cables, l.terminals, l.overlay);
+  camera.addChild(snap);
 }
 
 /**
@@ -311,7 +309,14 @@ export async function bootPixi(container: HTMLElement, opts: BootOptions): Promi
   // each machine sprite swaps to a solid kind-tinted, state-pipped block. Read fresh
   // each draw via the closure; renderer-only, one-way display-only, never assigned
   // back into the camera/scene/command/tick (T-33-DET), mirroring the belt wiring.
-  const machines = createMachineLayer(LOCKED_SKIN, () => cam.worldScale());
+  // The quantum (DPR * zoom) goes in too: the chassis edges are drawn on whole device
+  // pixels at it, and the root, body position and pivot snap to it.
+  const machines = createMachineLayer(
+    LOCKED_SKIN,
+    () => cam.worldScale(),
+    undefined,
+    () => app.renderer.resolution * cam.worldScale(),
+  );
   // MOTION-07: thread the LIVE device-pixel quantum (DPR * continuous zoom) into the
   // item layer so its per-dot snap tracks both display density and zoom. Read fresh
   // each draw via the closure; renderer-only, no schema change. FLOW-03: also thread
@@ -356,7 +361,26 @@ export async function bootPixi(container: HTMLElement, opts: BootOptions): Promi
   // that states the order and the one thing `pixiApp.test.ts` can drive. The `layers`
   // handle is built HERE, a few lines earlier than it used to be, purely so this call
   // can pass it; nothing between here and its old position reads it.
-  composeCamera(cam.container, layers);
+  const snap = new Container();
+  snap.label = 'camera-snap';
+  composeCamera(cam.container, snap, layers);
+
+  // The camera translate snap. Each frame, before the render, move `snap` so the drawn pan
+  // lands on a whole device pixel; the camera keeps its exact pan (see `composeCamera`).
+  // Registered after `followDpr` at the same priority, so a frame that changes the ratio
+  // snaps against the new resolution. The offset is written to `snap` only, never into
+  // `cam.container`, the scene, a GridCommand or scene.tick.
+  const snapCamera = (): void => {
+    const o = cameraSnapOffset(
+      cam.container.x,
+      cam.container.y,
+      cam.worldScale(),
+      app.renderer.resolution,
+    );
+    snap.position.set(o.x, o.y);
+  };
+  snapCamera();
+  app.ticker.add(snapCamera, undefined, UPDATE_PRIORITY.HIGH);
 
   redrawGrid = (): void => grid.redraw(cam, app.screen.width, app.screen.height);
 
@@ -444,6 +468,7 @@ export async function bootPixi(container: HTMLElement, opts: BootOptions): Promi
     setRenderPace: (speed: number): void => loop.setRenderPace(speed),
     stop: (): void => {
       app.ticker.remove(followDpr);
+      app.ticker.remove(snapCamera);
       loop.stop();
       // Cancel any pending grid re-tile so it never fires on a renderer torn down by
       // the StrictMode double-boot (mirror the pollRaf cleanup discipline in App.tsx).
