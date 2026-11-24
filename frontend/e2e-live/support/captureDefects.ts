@@ -99,8 +99,14 @@ export interface DeclaredDefect {
  * 1 and 1.1818) are gone. The belt-band row at ratio 1.1818, antialiasing on, zoom 1 is gone too:
  * that cell reads only the band once the tread's edges sit on whole device pixels. Before, the tread
  * drew 1.18 device px either side of the centre, so with antialiasing on its edge rows were partly
- * covered, and the measurer reads up to one pixel short of the tread. 33 rows in all. Widths are
- * device px.
+ * covered, and the measurer reads up to one pixel short of the tread. 33 rows in all.
+ *
+ * Since belt caps and collars take their size from the size table and no longer grow below zoom 1,
+ * every cap-in-cell cell passes, the table bound at zooms 0.25, 0.5 and 0.75 and the band contrast
+ * included, and all six cap rows (zoom 0.25 at every ratio) are gone. The smaller caps also stopped
+ * hiding seven end tiles from the belt-band check: at ratio 1.1818 and zoom 0.25 those tiles read
+ * the same band and rail blends on the lane row beside a rail as the rest, so both rows there
+ * were copied again from that run, 31 tiles each. 27 rows in all. Widths are device px.
  */
 export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   {
@@ -279,95 +285,18 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     why: 'ratio 1.1818, antialiasing on, zoom 0.5: 6 bare fault rings fail on the hole alone, filled on 2 of 17 rays each (the rays at 45 degrees), with no gap and effective widths of 1.547 to 1.618 device px; machine 5 passes. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The closing plan reports it as open',
   },
   {
-    property: 'cap-in-cell',
-    dpr: 1,
-    aa: 'shipped',
-    zoom: 0.25,
-    fixes: 'STRK-03',
-    offenders: [
-      '18:collar-0', '18:collar-1', '19:collar-0', '19:collar-1', '20:collar-0', '20:collar-1', '21:collar-0', '21:collar-1',
-      '22:collar-0', '22:collar-1', '23:collar-0', '23:collar-1', '24:collar-0', '24:collar-1', '25:collar-0', '25:collar-1',
-      '26:collar-0', '26:collar-1', '27:collar-0', '27:collar-1', '28:collar-0', '28:collar-1',
-    ],
-    why: 'ratio 1, antialiasing as shipped, zoom 0.25: 22 belt end caps are wider than their 8 px cell (11 x 12 px, 4 x 15 px, 4 x 14 px, 3 x 17 px)',
-  },
-  {
-    property: 'cap-in-cell',
-    dpr: 1,
-    aa: 'on',
-    zoom: 0.25,
-    fixes: 'STRK-03',
-    offenders: [
-      '18:collar-0', '18:collar-1', '19:collar-0', '19:collar-1', '20:collar-0', '20:collar-1', '21:collar-0', '21:collar-1',
-      '22:collar-0', '22:collar-1', '23:collar-0', '23:collar-1', '24:collar-0', '24:collar-1', '25:collar-0', '25:collar-1',
-      '26:collar-0', '26:collar-1', '27:collar-0', '27:collar-1', '28:collar-0', '28:collar-1',
-    ],
-    why: 'ratio 1, antialiasing on, zoom 0.25: 22 belt end caps are wider than their 8 px cell (11 x 12 px, 5 x 15 px, 3 x 14 px, 2 x 17 px, 1 x 13 px)',
-  },
-  {
-    property: 'cap-in-cell',
-    dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
-    zoom: 0.25,
-    fixes: 'STRK-03',
-    offenders: [
-      '18:collar-0', '18:collar-1', '19:collar-0', '19:collar-1', '20:collar-0', '20:collar-1', '21:collar-0', '21:collar-1',
-      '22:collar-0', '22:collar-1', '23:collar-0', '23:collar-1', '24:collar-0', '24:collar-1', '25:collar-0', '25:collar-1',
-      '26:collar-0', '26:collar-1', '27:collar-0', '27:collar-1', '28:collar-0', '28:collar-1',
-    ],
-    why: 'ratio 1.18, antialiasing as shipped, zoom 0.25: 22 belt end caps are wider than their 9.454 px cell (12 x 14 px, 5 x 17 px, 4 x 18 px, 1 x 21 px)',
-  },
-  {
-    property: 'cap-in-cell',
-    dpr: FRACTIONAL_DPR,
-    aa: 'on',
-    zoom: 0.25,
-    fixes: 'STRK-03',
-    offenders: [
-      '18:collar-0', '18:collar-1', '19:collar-0', '19:collar-1', '20:collar-0', '20:collar-1', '21:collar-0', '21:collar-1',
-      '22:collar-0', '22:collar-1', '23:collar-0', '23:collar-1', '24:collar-0', '24:collar-1', '25:collar-0', '25:collar-1',
-      '26:collar-0', '26:collar-1', '27:collar-0', '27:collar-1', '28:collar-0', '28:collar-1',
-    ],
-    why: 'ratio 1.18, antialiasing on, zoom 0.25: 22 belt end caps are wider than their 9.454 px cell (11 x 14 px, 4 x 18 px, 4 x 17 px, 1 x 13 px, 1 x 19 px, 1 x 21 px)',
-  },
-  {
-    property: 'cap-in-cell',
-    dpr: 2,
-    aa: 'shipped',
-    zoom: 0.25,
-    fixes: 'STRK-03',
-    offenders: [
-      '18:collar-0', '18:collar-1', '19:collar-0', '19:collar-1', '20:collar-0', '20:collar-1', '21:collar-0', '21:collar-1',
-      '22:collar-0', '22:collar-1', '23:collar-0', '23:collar-1', '24:collar-0', '24:collar-1', '25:collar-0', '25:collar-1',
-      '26:collar-0', '26:collar-1', '27:collar-0', '27:collar-1', '28:collar-0', '28:collar-1',
-    ],
-    why: 'ratio 2, antialiasing as shipped, zoom 0.25: 22 belt end caps are wider than their 16 px cell (12 x 23 px, 8 x 26 px, 1 x 19 px, 1 x 29 px)',
-  },
-  {
-    property: 'cap-in-cell',
-    dpr: 2,
-    aa: 'on',
-    zoom: 0.25,
-    fixes: 'STRK-03',
-    offenders: [
-      '18:collar-0', '18:collar-1', '19:collar-0', '19:collar-1', '20:collar-0', '20:collar-1', '21:collar-0', '21:collar-1',
-      '22:collar-0', '22:collar-1', '23:collar-0', '23:collar-1', '24:collar-0', '24:collar-1', '25:collar-0', '25:collar-1',
-      '26:collar-0', '26:collar-1', '27:collar-0', '27:collar-1', '28:collar-0', '28:collar-1',
-    ],
-    why: 'ratio 2, antialiasing on, zoom 0.25: 22 belt end caps are wider than their 16 px cell (9 x 24 px, 7 x 26 px, 3 x 23 px, 1 x 28 px, 1 x 27 px, 1 x 29 px)',
-  },
-  {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
     aa: 'shipped',
     zoom: 0.25,
     fixes: 'STRK-04',
     offenders: [
-      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '21:band-0', '21:band-1',
-      '22:band-1', '23:band-0', '23:band-1', '24:band-0', '24:band-1', '25:band-2', '25:band-3', '25:band-4',
-      '26:band-0', '26:band-1', '26:band-2', '26:band-3', '27:band-0', '27:band-1', '28:band-1', '28:band-3',
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
+      '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
+      '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
+      '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.25: 24 of 24 straight tiles read 1 to 10 lane px (of 4 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.25: 31 of 31 straight tiles read 2 to 16 lane px (of 6 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
   },
   {
     property: 'belt-band',
@@ -455,11 +384,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     zoom: 0.25,
     fixes: 'STRK-04',
     offenders: [
-      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '21:band-0', '21:band-1',
-      '22:band-1', '23:band-0', '23:band-1', '24:band-0', '24:band-1', '25:band-2', '25:band-3', '25:band-4',
-      '26:band-0', '26:band-1', '26:band-2', '26:band-3', '27:band-0', '27:band-1', '28:band-1', '28:band-3',
+      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
+      '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
+      '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
+      '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing on, zoom 0.25: 24 of 24 straight tiles read 1 to 12 lane px (of 4 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
+    why: 'ratio 1.1818, antialiasing on, zoom 0.25: 31 of 31 straight tiles read 2 to 16 lane px (of 6 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
   },
   {
     property: 'belt-band',

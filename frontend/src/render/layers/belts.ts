@@ -39,8 +39,6 @@ import { CELL, ELBOW_R } from '../../../shared/geometry';
 import { SIM_TICKS_PER_FRAME, tileCenter } from '../interp';
 import { RESYNC_GAP_TICKS } from '../loop';
 import {
-  NUB_RING_R,
-  NUB_RING_STROKE,
   beltEndCell,
   beltSeamPoint,
   dockPort,
@@ -77,7 +75,15 @@ import type { SceneState } from '../sceneState';
 import type { BeltEnd, BeltView, NodeView, TileView } from '../../protocol/decode';
 import { pendingSeamTiles } from '../pendingSeams';
 import { plottedCircles } from '../plotRead';
-import { CAP_R, LOD_MIN_TREAD_PX, MIN_SCALE } from '../sizeTable';
+import {
+  LOD_MIN_TREAD_PX,
+  beltCapRadius,
+  collarRingRadius,
+  collarRingStroke,
+  faultCapRingRadius,
+  faultCapRingStroke,
+  plugStemWidth,
+} from '../sizeTable';
 
 const HALF = CELL / 2;
 // ELBOW_R is imported from shared/geometry (FLOW-05 single source): the preview
@@ -95,34 +101,22 @@ const HALF = CELL / 2;
 // tick). This is the BELT cut only; wires.ts keeps its own separate 16 (comet tails,
 // not corner arcs) - do NOT couple them. The number lives in `sizeTable.ts` (LOD_MIN_TREAD_PX).
 
-// FLOW-07 dominant dock cap (UI-SPEC C7, RESEARCH Pattern 9): the native cap radius
-// (px @ zoom 1), enlarged from the old 2.5px dot so the role colour is the DOMINANT
-// belt-end element. Floored on-screen via `CAP_R / Math.min(1, scale)` so the read
-// survives low zoom - the same screen-px-floor shape as ports.ts nubHitRadiusWorld.
-// CAP_R lives in `sizeTable.ts`.
-
-// FLOW-07 cap floor guard (WR-03): `CAP_R / Math.min(1, scale)` is otherwise unbounded
-// and diverges to Infinity at scale 0 (camera-init transient, or if the min-zoom clamp
-// is ever relaxed). Mirror the items.ts itemDotGrow discipline (an explicit upper cap):
-// clamp the effective scale to the camera's minimum zoom and ceiling the radius at its
-// value there, so the cap never balloons past the lane and is always finite.
-// MIN_SCALE (sizeTable.ts) mirrors the camera's minimum zoom clamp.
-const CAP_R_MAX = CAP_R / MIN_SCALE; // = 24: the on-lane cap radius at min zoom
+// THE BELT END MARKS take their sizes from `sizeTable.ts`. A plug cap is a marker 12 world px
+// across and a junction collar one 16 across; both are wider than the 0.35-cell marker cap at
+// zoom 1, so neither grows below zoom 1 and both scale with the board at every zoom
+// (`beltCapRadius`, `collarRingRadius`). Their ring strokes take the curved-stroke rule and the
+// plug stem the outline rule, so none of them drops under its device-pixel floor
+// (`collarRingStroke`, `faultCapRingStroke`, `plugStemWidth`). The capture measurer calls the
+// same functions, so its masks follow the drawn marks.
 
 // The JUNCTION COLLAR (Phase 74, LINK-03; 74-UI-SPEC 2.1). A filled disc with a ring
 // stroked on its edge - a grommet - centred on the SEAM two joined belts share.
 //
-// BOTH RADII ARE DERIVED, and that is the whole reason `NUB_RING_R` / `NUB_RING_STROKE`
-// moved into `ports.ts`. The disc must land exactly on the ring's INNER EDGE, so it is
-// always `ringR - NUB_RING_STROKE / 2` (= 6 at zoom 1) - derived from the FLOORED ring
-// radius rather than from the native one, so the two halves of the grommet stay welded
-// at every zoom instead of the disc falling out of a ring that grew without it.
-// Writing 6 anywhere here would be a third copy of a number three files now read.
-const collarDiscR = (ringR: number): number => ringR - NUB_RING_STROKE / 2;
-// The low-zoom ceiling, INHERITED one for one from `CAP_R_MAX` rather than minted: the
-// collar takes the plug cap's floor formula verbatim, so the two marks grow together
-// under a zoom-out instead of one of them quietly outrunning the other.
-const COLLAR_R_MAX = NUB_RING_R / MIN_SCALE; // = 28: the collar ring radius at min zoom
+// The disc must land exactly on the ring's INNER EDGE, so it is the ring radius less half the
+// DRAWN stroke (6 at zoom 1, where the stroke is its native 2 px). Below zoom 1 the stroke takes
+// its 1.5 device px floor and widens in world px, and the disc shrinks with its inner edge so the
+// two halves of the grommet stay welded.
+const collarDiscR = (ringR: number, strokeW: number): number => ringR - strokeW / 2;
 
 // BELT-05 (plan 61-09): a belt tile is a `Container` holding exactly TWO `Graphics` -
 // the TREAD, whose context is the marching asset, and the RAIL. Both are plotted at the
@@ -140,9 +134,8 @@ export const RAIL_CHILD = 1;
 // The band is not inside each tile, because a band overhangs its tile along flow by up to a
 // device pixel to close the seam, and inside tile i+1 it would paint over tile i's dash. And
 // it is not inside the belt's own root either: a collar sits on the seam and reaches into the
-// downstream belt's first tile, and a low-zoom cap can reach into a neighbouring belt's lane,
-// so a later belt's band would cover them. Under every root, every band is under every
-// belt's tiles and ends.
+// downstream belt's first tile, so a later belt's band would cover it. Under every root, every
+// band is under every belt's tiles and ends.
 export const BAND_GROUP = 0;
 /** Where the belt roots start among the layer's children. */
 export const ROOTS_FROM = 1;
@@ -266,7 +259,7 @@ function beltSlotPitchPx(belt: BeltView): number {
  * PERMANENTLY on a partial frame. That is the exact failure mode
  * behind the 2026-08-11 machines-missing-on-WebKitGTK bug, and it is invisible
  * to every model-level oracle. So the guards are render HEALTH, not defensive
- * decoration; they mirror this file's own `Math.min(1, scale)` and `CAP_R_MAX` clamps.
+ * decoration.
  * Both live inside {@link marchPxPerTick} so no caller can forget them.
  *
  * THE OVERRIDE (SLOT-03, D-18) IS A RENDER-SIDE APPEARANCE SWITCH AND NOTHING ELSE.
@@ -1088,21 +1081,17 @@ export function createBeltLayer(
     // leading into the cap, so every cap keeps its contrast against what surrounds it (a
     // ramp[1] stem would vanish into the fill).
     const stem = skin.palette.ramp[0];
-    // FLOW-07 dominant role cap: the cap is now the belt-end's dominant element -
-    // native radius CAP_R (6, was 2.5) so the role read (Out = the brightest ramp disc,
-    // In = a neutral disc, Fault = a neutral RING around a core: shape carries the role,
-    // and red belongs to a faulted machine) reads at a glance, floored to a MINIMUM on-screen
-    // size via `CAP_R / Math.min(1, scale())` (the ports.ts nubHitRadiusWorld
-    // screen-px-floor shape): at zoom >= 1 it stays 6 native (no ballooning at 4x),
-    // below zoom 1 it grows in WORLD px so the on-screen role read survives 0.25x.
+    // FLOW-07 dominant role cap: the cap is the belt end's dominant element, radius CAP_R
+    // (6, was 2.5), so the role read (Out = the brightest ramp disc, In = a neutral disc,
+    // Fault = a neutral RING around a core: shape carries the role, and red belongs to a
+    // faulted machine) reads at a glance. It is a marker 12 across, over the 0.35-cell cap, so
+    // it scales with the board at every zoom: at 0.25 it is 3 device px in an 8 px cell, where
+    // it used to grow to 12 and spill over the cell (`beltCapRadius`, the size table).
     const s = scale();
-    // WR-03: guard scale 0 (Math.max floors it at MIN_SCALE) and ceiling the growth
-    // (Math.min at CAP_R_MAX) so capR is always finite and never balloons past the lane,
-    // the same cap discipline items.ts itemDotGrow uses. At/above zoom 1 -> CAP_R (6);
-    // at the 0.25 min-zoom clamp -> CAP_R_MAX (24); below the clamp it stays at the ceiling.
-    const capR = Math.min(CAP_R / Math.min(1, Math.max(s, MIN_SCALE)), CAP_R_MAX);
+    const capR = beltCapRadius(s);
     // Device-pixel-snap the cap CENTER (FLOW-06 stability) with the live quantum, so
-    // the dominant cap sits on the whole-device-pixel grid and never shimmers.
+    // the dominant cap sits on the whole-device-pixel grid and never shimmers. The stroke
+    // widths below take their device-pixel rules at the same quantum.
     const q = quantum();
     const ends: Array<[BeltEnd, EndAnchor | null]> = [
       ['Head', head],
@@ -1110,11 +1099,11 @@ export function createBeltLayer(
       // A fan-in Tail's further machine plugs, drawn the same way as its first.
       ...extraTails.map((a): [BeltEnd, EndAnchor | null] => ['Tail', a]),
     ];
-    // The collar's ring radius, on the plug cap's OWN floor formula (74-UI-SPEC 2.1):
-    // the same `Math.max(s, MIN_SCALE)` scale-0 guard and the same `Math.min` ceiling,
-    // with the collar's derived numbers substituted for the cap's. No LOD: a junction
-    // is a run-level fact and must survive zoom-out exactly as the plug cap does.
-    const collarR = Math.min(NUB_RING_R / Math.min(1, Math.max(s, MIN_SCALE)), COLLAR_R_MAX);
+    // The collar's ring radius and stroke (74-UI-SPEC 2.1), from the size table like the
+    // cap's. No LOD: a junction is a run-level fact and must survive zoom-out exactly as the
+    // plug cap does.
+    const collarR = collarRingRadius(s);
+    const collarStroke = collarRingStroke(q);
     for (const [end, anchor] of ends) {
       if (!anchor) continue;
       if (anchor.kind === 'belt-seam') {
@@ -1139,9 +1128,9 @@ export function createBeltLayer(
         // layer ABOVE belts), which is the whole reason it is `ramp[0]` and not the
         // cap's `ramp[4]`. Both colours are read off `skin`, never a hex, exactly as
         // the stem above reads `ramp[0]`.
-        g.circle(sx, sy, collarDiscR(collarR)).fill(skin.palette.ramp[0]);
+        g.circle(sx, sy, collarDiscR(collarR, collarStroke)).fill(skin.palette.ramp[0]);
         g.circle(sx, sy, collarR).stroke({
-          width: NUB_RING_STROKE,
+          width: collarStroke,
           color: skin.palette.ramp[4],
           alpha: 1,
         });
@@ -1157,18 +1146,20 @@ export function createBeltLayer(
         const [cx, cy] = beltEndCell(tiles, end);
         g.moveTo(cx * CELL + HALF, cy * CELL + HALF)
           .lineTo(anchor.x, anchor.y)
-          .stroke({ width: 8, color: stem, alpha: 1, cap: 'round' });
+          .stroke({ width: plugStemWidth(q), color: stem, alpha: 1, cap: 'round' });
       }
       // Dominant role cap, colour STRICTLY from plugCapColor (never a hex), center
       // snapped to the device grid. Undocked ends already `continue`d above (neutral
       // terminus - no fabricated role). In and Out caps are solid discs; a fault-exit cap
       // is the fault nub's annulus at cap size: a ring at r = capR stroked capR / 3 around
-      // a core disc of r = capR / 3, both the fault nub's neutral (UI-SPEC 3.1).
+      // a core disc of r = capR / 3, both the fault nub's neutral (UI-SPEC 3.1). The ring is a
+      // curved stroke, so below zoom 1 it keeps its 1.5 device px floor; its outer edge stays
+      // where it is at zoom 1 and the wider stroke grows inward (`faultCapRingRadius`).
       const cx = snapToDevicePixel(anchor.x, q);
       const cy = snapToDevicePixel(anchor.y, q);
       if (anchor.role === PORT_ROLE.FAULT) {
         const ink = plugCapColor(anchor.role);
-        g.circle(cx, cy, capR).stroke({ width: capR / 3, color: ink, alpha: 1 });
+        g.circle(cx, cy, faultCapRingRadius(s, q)).stroke({ width: faultCapRingStroke(q), color: ink, alpha: 1 });
         g.circle(cx, cy, capR / 3).fill(ink);
       } else {
         g.circle(cx, cy, capR).fill(plugCapColor(anchor.role));
@@ -1398,12 +1389,9 @@ export function createBeltLayer(
       const extraTails = resolveExtraTailAnchors(scene.nodes, belt);
       // geoKey is deliberately frame-FREE (no marchPhase term): it gates the
       // destroy/recreate `rebuildTiles`, which must fire ONLY on a real geometry
-      // change, never per animation frame. It folds a COARSE zoom bucket (FLOW-07)
-      // so the floored dock cap re-draws when its on-screen radius would change
-      // (`CAP_R / Math.min(1, scale)` only varies below zoom 1). Coarse (0.05 steps,
-      // clamped at 1) so a static or above-1 zoom never re-runs rebuildEnds, and a
-      // slow zoom-out redraws the cap in a bounded number of steps - NOT per frame.
-      const capBucket = Math.round(Math.min(1, scale()) * 20);
+      // change, never per animation frame. It carries no zoom term: the cap and collar
+      // radii no longer change with zoom, and every end size that does change follows
+      // the quantum, which redraws the ends below without rebuilding the tiles.
       // THE TILES TO DRAW (plan 74.1-20, review WR-05). For the few frames between a
       // release and the echo of its follow-up Dock, the packet carries route()'s
       // stored Straight at the seam because the link does not exist yet; the preview
@@ -1414,7 +1402,7 @@ export function createBeltLayer(
       // the decode path: `belt` and the scene are never altered. It enters the geoKey
       // through `tilesKey`, so the geometry rebuilds the frame the prediction clears.
       const tilesToDraw = pendingSeamTiles(belt, scene.tick) ?? belt.tiles;
-      const geoKey = `T:${tilesKey(tilesToDraw)}|H:${anchorKey(head)}|TL:${anchorKey(tail)}|TX:${extraTails.map(anchorKey).join(';')}|CB:${capBucket}`;
+      const geoKey = `T:${tilesKey(tilesToDraw)}|H:${anchorKey(head)}|TL:${anchorKey(tail)}|TX:${extraTails.map(anchorKey).join(';')}`;
       let rebuilt = false;
       if (geoKey !== sprite.geoKey) {
         // BELT-02: the accumulator runs HERE, on the geoKey-gated rebuild, ONCE per
@@ -1447,13 +1435,12 @@ export function createBeltLayer(
         rebuilt = true;
       } else if (qChanged) {
         // FLOW-06/WR-02 cap re-snap: the dominant dock cap center is device-pixel
-        // snapped (with the live quantum) ONLY inside rebuildEnds, which runs on a
-        // geoKey change. But geoKey folds `capBucket = round(min(1, scale)*20)`, pinned
-        // at 20 for every zoom >= 1, so a zoom-IN past 1x never changes geoKey and the
-        // cap would hold the quantum captured at the last rebuild and shimmer under a
-        // zoom gesture. Redraw the ends here on a quantum change - cheap (two stems +
-        // <=2 caps, NOT the tile destroy/recreate) - mirroring the per-frame tread
-        // re-snap below so the cap stays device-pixel stable at ALL zoom levels.
+        // snapped (with the live quantum) ONLY inside rebuildEnds, and the stem and ring
+        // stroke widths are read there at the same quantum. geoKey carries no zoom term,
+        // so a zoom gesture never changes it, and the ends would hold the quantum captured
+        // at the last rebuild and shimmer. Redraw the ends here on a quantum change - cheap
+        // (two stems + <=2 caps, NOT the tile destroy/recreate) - mirroring the per-frame
+        // tread re-snap below so the ends stay device-pixel stable at ALL zoom levels.
         rebuildEnds(sprite.ends, sprite.drawn, head, tail, extraTails);
       }
       // Per-frame march: a cheap ASSET HANDLE swap on every EXISTING tile object (no

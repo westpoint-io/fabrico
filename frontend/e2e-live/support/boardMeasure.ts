@@ -1,7 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { BELT_GEOM, CELL, INSET, NUB_PUSH, nubAnchor } from '../../shared/geometry';
-import { CAP_R, CHASSIS_STROKE_U, MARKER_MAX_ACROSS, MIN_SCALE, SIZE_TABLE, U_TO_PX, W, chassisBand, curvedW } from '../../src/render/sizeTable';
+import {
+  CHASSIS_STROKE_U,
+  MARKER_MAX_ACROSS,
+  SIZE_TABLE,
+  U_TO_PX,
+  W,
+  beltCapRadius,
+  chassisBand,
+  collarRingRadius,
+  collarRingStroke,
+  curvedW,
+  faultCapRingRadius,
+  faultCapRingStroke,
+  plugStemWidth,
+} from '../../src/render/sizeTable';
 import { cameraSnapOffset } from '../../src/render/cameraSnap';
 import { legCentre } from '../../src/render/glyphGeometry';
 import { CHASSIS_INSET_U } from '../../src/render/layers/machineChassis';
@@ -11,8 +25,6 @@ import {
   NUB_FAULT_CORE_R,
   NUB_FAULT_RING_R,
   NUB_R,
-  NUB_RING_R,
-  NUB_RING_STROKE,
   NUB_STROKE,
   PORT_ROLE,
   beltEndCell,
@@ -804,7 +816,7 @@ export interface RailRow {
 export type CapResult = { measured: true; widthPx: number; offsetPx: number } | { measured: false; reason: string };
 
 /**
- * A plug cap's centre colour against the band one cell along its belt, each as `0xrrggbb`, and
+ * A plug cap's centre colour against the band on the nearest straight tile of its belt, each as `0xrrggbb`, and
  * their RGB distance.
  */
 export type CapBandResult = { read: true; centre: number; band: number; distance: number } | { read: false; reason: string };
@@ -818,7 +830,8 @@ export interface CapRow {
   cellPx: number;
   /**
    * The widest the size table lets this mark be, in device px: `ceil(max(native, MARKER_MAX_ACROSS)
-   * x q) + 1`, native 12 for a cap and 16 for a collar. Graded at zooms 0.25, 0.5 and 0.75.
+   * x q) + 1`, native 12 for a cap, 14 for a fault-exit cap and 16 for a collar. Graded at
+   * zooms 0.25, 0.5 and 0.75.
    */
   tablePx: number;
   cap: CapResult;
@@ -1344,17 +1357,29 @@ export function gradeFaultRing(rows: readonly FaultRingRow[], cell: CaptureCell,
 // Belt end marks: plug caps and junction collars, and the masks they make
 // ---------------------------------------------------------------------------
 
-/** The plug stem's stroke width in world px at zoom 1: its size table entry. */
-const STEM_WIDTH = SIZE_TABLE.plugStem.native;
+// The sizes below come from the size table functions the belt layer draws with, so the masks and
+// the scan reach follow the drawn marks.
 
-/** The plug cap's radius in world px at a camera scale, on the belt layer's own floor formula. */
-function capRadius(scale: number): number {
-  return Math.min(CAP_R / Math.min(1, Math.max(scale, MIN_SCALE)), CAP_R / MIN_SCALE);
+/** The plug cap's radius in world px in this capture. */
+function capRadius(facts: CaptureFacts): number {
+  return beltCapRadius(facts.camera.scale);
 }
 
-/** The junction collar's outer radius in world px (ring radius plus half its stroke), on the same formula. */
-function collarRadius(scale: number): number {
-  return Math.min(NUB_RING_R / Math.min(1, Math.max(scale, MIN_SCALE)), NUB_RING_R / MIN_SCALE) + NUB_RING_STROKE / 2;
+/** How far a plug cap reaches from its centre in world px: a fault-exit cap's ring reaches half its stroke past its radius. */
+function capOuterRadius(facts: CaptureFacts, role: number | undefined): number {
+  if (role !== PORT_ROLE.FAULT) return capRadius(facts);
+  const q = deviceScale(facts);
+  return faultCapRingRadius(facts.camera.scale, q) + faultCapRingStroke(q) / 2;
+}
+
+/** The junction collar's outer radius in world px (ring radius plus half its drawn stroke). */
+function collarRadius(facts: CaptureFacts): number {
+  return collarRingRadius(facts.camera.scale) + collarRingStroke(deviceScale(facts)) / 2;
+}
+
+/** The plug stem's width in world px in this capture. */
+function stemWidth(facts: CaptureFacts): number {
+  return plugStemWidth(deviceScale(facts));
 }
 
 /** One mark a belt draws at an end: a plug cap on a machine port, or a junction collar on a seam. */
@@ -1419,15 +1444,15 @@ export function beltEndMarks(facts: CaptureFacts, belt: CaptureBelt): BeltEndMar
 
 /**
  * The belt end plugs as masks: each cap's disc, each collar and, with `stems`, each plug stem (a
- * round-capped line `STEM_WIDTH` wide from the end tile's centre to the port anchor, drawn only on
+ * round-capped line `plugStemWidth` wide from the end tile's centre to the port anchor, drawn only on
  * a belt of more than one tile), in device px. The tread under a plug is hidden by design, so the
  * dash measurer doesn't read there; the stem runs between the rails, so the rail measurer leaves
  * stems out. `beltId` keeps one belt's plugs only.
  */
 export function plugMasks(facts: CaptureFacts, beltId?: number, stems = true): MaskRect[] {
   const out: MaskRect[] = [];
-  const capR = capRadius(facts.camera.scale);
-  const collarR = collarRadius(facts.camera.scale);
+  const collarR = collarRadius(facts);
+  const h = stemWidth(facts) / 2;
   for (const belt of facts.belts) {
     if (beltId !== undefined && belt.id !== beltId) continue;
     for (const m of beltEndMarks(facts, belt)) {
@@ -1435,15 +1460,12 @@ export function plugMasks(facts: CaptureFacts, beltId?: number, stems = true): M
         out.push(worldBoxMask(facts, m.centre.x - collarR, m.centre.y - collarR, m.centre.x + collarR, m.centre.y + collarR, 'a belt end plug', MASK_CLEARANCE_PX));
         continue;
       }
-      // A fault-exit cap is a ring stroked `capR / 3` wide on radius `capR`, so it reaches half
-      // that stroke past the disc caps' radius.
-      const r = m.role === PORT_ROLE.FAULT ? capR + capR / 6 : capR;
+      const r = capOuterRadius(facts, m.role);
       out.push(worldBoxMask(facts, m.centre.x - r, m.centre.y - r, m.centre.x + r, m.centre.y + r, 'a belt end plug', MASK_CLEARANCE_PX));
       if (stems && belt.tiles.length > 1 && m.anchor !== undefined) {
         const [ex, ey] = beltEndCell(belt.tiles, m.end);
         const sx = ex * CELL + CELL / 2;
         const sy = ey * CELL + CELL / 2;
-        const h = STEM_WIDTH / 2;
         out.push(worldBoxMask(facts, Math.min(sx, m.anchor.x) - h, Math.min(sy, m.anchor.y) - h, Math.max(sx, m.anchor.x) + h, Math.max(sy, m.anchor.y) + h, 'a belt end plug', MASK_CLEARANCE_PX));
       }
     }
@@ -1895,7 +1917,7 @@ export function measureRailWidth(
   // Start two device px past the plug stem's edge (and past the tread band), so a rail wider than it
   // should be still lies on the line, but at least one device px inside the rail's inner edge, so
   // the line holds lane floor at its inner end at low zoom too.
-  const inner = Math.min(Math.max(bh + 1, (STEM_WIDTH / 2) * q + 2), rb.d - rb.t - 1);
+  const inner = Math.min(Math.max(bh + 1, (stemWidth(facts) / 2) * q + 2), rb.d - rb.t - 1);
   const beyond = Math.max(1, Math.round(((CELL / 2 - BELT_GEOM.laneHalf) / 2) * q));
   const trim = Math.ceil(facts.dpr) + 1;
   const readings: { core: number; fringe: number; effective: number }[] = [];
@@ -1976,8 +1998,9 @@ export function gradeRailVsOutline(rows: readonly RailRow[], cell: CaptureCell):
 // ---------------------------------------------------------------------------
 //
 // One scan line through each mark. For a plug cap it runs along the machine side the port sits on,
-// moved `ceil(dpr)` device px outward (a fault-exit cap's scan stays on its centre, on the core): through the centre it would run along the grid line at the
-// cell edge, and the plug stem and the machine lie along the other axis. A collar is scanned
+// moved `ceil(dpr)` device px outward (a fault-exit cap's scan, and a cap too small to reach that
+// far, stays on the first pixel row outside the side): through the centre it would run along the
+// grid line at the cell edge, and the plug stem and the machine lie along the other axis. A collar is scanned
 // horizontally through its centre, as far each way as `capReach` says. The ink is the colour at the
 // centre and the floor the darkest pixel near the mark; the mark's edge is where coverage drops below HOLE_FLOOR_MAX (half way to the ink, so
 // a grid line or a stem doesn't extend it). A fault-exit cap and a collar are rings with something
@@ -1997,11 +2020,11 @@ export function measureCapWidth(
   const rows: CapRow[] = [];
   for (const m of beltEndMarks(facts, belt)) {
     if (!keep(m.n)) continue;
-    const native = m.mark === 'cap' ? SIZE_TABLE.beltCap.native : SIZE_TABLE.collar.native;
+    const native = m.mark === 'collar' ? SIZE_TABLE.collar.native : m.role === PORT_ROLE.FAULT ? SIZE_TABLE.faultCap.native : SIZE_TABLE.beltCap.native;
     const tablePx = Math.ceil(Math.max(native, MARKER_MAX_ACROSS) * q) + 1;
-    const band = m.mark === 'cap' ? readCapBand(image, facts, belt, m, masks) : undefined;
-    const base = { beltId: belt.id, n: m.n, end: m.end, mark: m.mark, cellPx: round3(cellPx), tablePx, ...(band === undefined ? {} : { band }) };
     const scan = capScan(facts, m);
+    const band = m.mark === 'cap' ? readCapBand(image, facts, belt, m, capCentrePixel(facts, m), masks) : undefined;
+    const base = { beltId: belt.id, n: m.n, end: m.end, mark: m.mark, cellPx: round3(cellPx), tablePx, ...(band === undefined ? {} : { band }) };
     const coords: { x: number; y: number }[] = [];
     for (let j = -reach; j <= reach; j++) coords.push(scan.alongX ? { x: scan.centre + j, y: scan.line } : { x: scan.line, y: scan.centre + j });
     const first = coords[0];
@@ -2027,6 +2050,8 @@ export function measureCapWidth(
     }
     const cov = (j: number) => coverageOf(colours[reach + j], floor, ink);
     const ringed = m.mark === 'collar' || m.role === PORT_ROLE.FAULT;
+    const rails = capRailSpans(facts, belt, m, scan);
+    let trimmed = false;
     const walk = (dir: 1 | -1): number => {
       let extent = 0;
       let holeLeft = ringed;
@@ -2049,11 +2074,91 @@ export function measureCapWidth(
         }
         break;
       }
+      // A run that ends on the outer edge of the end tile's own rail ends at the rail: the cap
+      // reaches the rail but no further, since it would show on the board past the rail otherwise.
+      const last = scan.centre + dir * extent;
+      const rail = rails.find((r) => (dir > 0 ? last === r.hi : last === r.lo));
+      if (extent > 0 && rail !== undefined) {
+        extent = Math.max(0, dir * ((dir > 0 ? rail.lo - 1 : rail.hi + 1) - scan.centre));
+        trimmed = true;
+      }
       return extent;
     };
-    rows.push({ ...base, cap: { measured: true, widthPx: walk(-1) + walk(1) + 1, offsetPx: scan.offset } });
+    let widthPx = walk(-1) + walk(1) + 1;
+    // A cap that covered the rail and stopped on its outer edge would read short by the rail's
+    // width after that trim. Its radius outward along the port normal, toward the stem, crosses no
+    // rail, so a trimmed width is held to at least twice that radius.
+    if (trimmed) widthPx = Math.max(widthPx, 2 * capOutwardRun(image, facts, m, floor, ink, reach));
+    rows.push({ ...base, cap: { measured: true, widthPx, offsetPx: scan.offset } });
   }
   return rows;
+}
+
+/**
+ * How many device px of a plug cap lie on the line from the machine side outward along the port
+ * normal, starting at the first pixel outside the side: its outward radius. Pixels count while
+ * their coverage between `floor` and `ink` is at least `CORE_MIN`, so a half-covered edge pixel
+ * blending the stem with a corner's tread mark beyond the cap doesn't lengthen it.
+ */
+function capOutwardRun(image: DecodedImage, facts: CaptureFacts, m: BeltEndMark, floor: Rgb, ink: Rgb, reach: number): number {
+  if (m.side === undefined) return 0;
+  const d = worldToDevice(facts, m.centre.x, m.centre.y);
+  const [nx, ny] = SIDE_NORMALS[m.side & 3];
+  const first = (c: number, n: number) => (n > 0 ? Math.floor(wholeIfClose(c)) : n < 0 ? Math.ceil(wholeIfClose(c)) - 1 : Math.floor(wholeIfClose(c)));
+  const x0 = first(d.x, nx);
+  const y0 = first(d.y, ny);
+  let n = 0;
+  while (n <= reach) {
+    const x = x0 + nx * n;
+    const y = y0 + ny * n;
+    if (x < 0 || y < 0 || x >= image.width || y >= image.height) break;
+    if (coverageOf(pixelAt(image, x, y), floor, ink) < CORE_MIN) break;
+    n++;
+  }
+  return n;
+}
+
+/**
+ * The pixel a plug cap's colour is read from: the one beside its snapped centre on the outside of
+ * the machine side. Below the machine detail cut the machine's block covers the inner half of the
+ * cap, so the pixel under the centre on the inside is the machine's.
+ */
+function capCentrePixel(facts: CaptureFacts, m: BeltEndMark): { x: number; y: number } {
+  const d = worldToDevice(facts, m.centre.x, m.centre.y);
+  const [nx, ny] = m.side === undefined ? [0, 0] : SIDE_NORMALS[m.side & 3];
+  const first = (c: number, n: number) => (n < 0 ? Math.ceil(wholeIfClose(c)) - 1 : Math.floor(wholeIfClose(c)));
+  return { x: first(d.x, nx), y: first(d.y, ny) };
+}
+
+/**
+ * A device coordinate that is a whole number up to float error, as a snapped point is, read as
+ * that whole number, so `floor` doesn't put it one pixel short.
+ */
+function wholeIfClose(v: number): number {
+  const r = Math.round(v);
+  return Math.abs(v - r) < 1e-6 ? r : v;
+}
+
+/**
+ * The device-px spans, inclusive, along a plug cap's scan where its own end tile's two rails lie,
+ * or none for a collar or a fan-in's further Tail plug. The cap of a belt's Head or first Tail
+ * sits on the end tile's open edge and its scan runs across the lane there, so the rails cross it
+ * `d` device px either side of the tile centre, the same on a corner as on a straight tile. An Out
+ * cap and a rail are both `ramp[4]`, so where a cap fills the lane between the rails the scan
+ * alone can't tell where the cap stops.
+ */
+function capRailSpans(facts: CaptureFacts, belt: CaptureBelt, m: BeltEndMark, scan: { alongX: boolean }): { lo: number; hi: number }[] {
+  if (m.mark !== 'cap' || m.n > 1) return [];
+  const tile = m.end === 'Head' ? belt.tiles[belt.tiles.length - 1] : belt.tiles[0];
+  if (tile === undefined) return [];
+  const q = deviceScale(facts);
+  const c = worldToDevice(facts, snapToDevicePixel(tile.cell_x * CELL + CELL / 2, q), snapToDevicePixel(tile.cell_y * CELL + CELL / 2, q));
+  const across = Math.round(scan.alongX ? c.x : c.y);
+  const rb = railBandAt(q);
+  return [
+    { lo: across - rb.d, hi: across - rb.d + rb.t - 1 },
+    { lo: across + rb.d - rb.t, hi: across + rb.d - 1 },
+  ];
 }
 
 /**
@@ -2064,7 +2169,7 @@ export function measureCapWidth(
  */
 function capReach(facts: CaptureFacts): number {
   const k = deviceScale(facts);
-  return Math.ceil(Math.max((CELL * k) / 2, capRadius(facts.camera.scale) * k)) + 2;
+  return Math.ceil(Math.max((CELL * k) / 2, capRadius(facts) * k)) + 2;
 }
 
 /** The darkest pixel within `r` device px of `at` (clipped to the image). */
@@ -2081,63 +2186,83 @@ function darkestAround(image: DecodedImage, at: { x: number; y: number }, r: num
 
 /** The scan line through one end mark: which axis it runs along, its fixed pixel line, its centre pixel, its outward offset. */
 function capScan(facts: CaptureFacts, m: BeltEndMark): { alongX: boolean; line: number; centre: number; offset: number } {
-  const d = worldToDevice(facts, m.centre.x, m.centre.y);
+  const raw = worldToDevice(facts, m.centre.x, m.centre.y);
+  const d = { x: wholeIfClose(raw.x), y: wholeIfClose(raw.y) };
   if (m.mark === 'collar' || m.side === undefined) return { alongX: true, line: Math.floor(d.y), centre: Math.floor(d.x), offset: 0 };
   // A fault-exit cap is a ring around a small core: moved off its centre the scan would start in
-  // the ring's hole, so it runs through the centre.
-  const offset = m.role === PORT_ROLE.FAULT ? 0 : Math.ceil(facts.dpr);
+  // the ring's hole, so it runs through the centre. A cap smaller than `ceil(dpr) + 1` device px
+  // in radius has no pixel on the line that far out, so it is scanned on the first pixel row
+  // outside the machine side. In the capture matrix that is only at zoom 0.25 and ratios 1 and
+  // 1.18, where a cell is under 10 device px and the minor grid lines aren't drawn.
+  const k = deviceScale(facts);
+  const reachesOut = capOuterRadius(facts, m.role) * k >= Math.ceil(facts.dpr) + 1;
+  const offset = m.role === PORT_ROLE.FAULT || !reachesOut ? 0 : Math.ceil(facts.dpr);
   const [nx, ny] = SIDE_NORMALS[m.side & 3];
   // The pixel line `offset` device px out from the centre, rounded away from the cell edge on both
   // sides. `floor` alone rounds toward the edge on a north or west port when the point lands on a
   // whole pixel, which it does once the camera translate is snapped, and puts the scan on the grid
   // line drawn along that edge.
   const out = (c: number, n: number) => (n > 0 ? Math.floor(c + offset) : n < 0 ? Math.ceil(c - offset) - 1 : Math.floor(c));
+  // With no offset the line is the first pixel row fully outside the machine's cell edge. Snapping
+  // can put the cap's centre up to half a device px inside that edge, and the row through the
+  // centre then still holds the machine's antialiased edge. The edge is the port's anchor less the
+  // nub's push past the inset.
+  const edge = m.anchor === undefined ? null : worldToDevice(facts, m.anchor.x - nx * (NUB_PUSH - INSET), m.anchor.y - ny * (NUB_PUSH - INSET));
+  const lineAt = (c: number, e: number | undefined, n: number) => {
+    if (offset > 0 || e === undefined) return out(c, n);
+    return n > 0 ? Math.ceil(wholeIfClose(Math.max(c, e))) : Math.floor(wholeIfClose(Math.min(c, e))) - 1;
+  };
   // A port on the north or south side: the scan runs along x, moved along y.
-  if (nx === 0) return { alongX: true, line: out(d.y, ny), centre: Math.floor(d.x), offset };
-  return { alongX: false, line: out(d.x, nx), centre: Math.floor(d.y), offset };
+  if (nx === 0) return { alongX: true, line: lineAt(d.y, edge?.y, ny), centre: Math.floor(d.x), offset };
+  return { alongX: false, line: lineAt(d.x, edge?.x, nx), centre: Math.floor(d.y), offset };
 }
 
-/** How far along the belt either side of its sampling point the band is read, in world px. */
-const BAND_SAMPLE_HALF = 4;
-
 /**
- * The device-px box the band beside a plug cap is read from, or null when the belt has no lane to
- * read there. On a belt of more than one tile it straddles the seam between the end tile and its
- * neighbour, `BAND_SAMPLE_HALF` world px either way: one cell along from the cap, which sits at
- * the end tile's outer edge, and clear of both tiles' plug stems, whose round ends reach 4 world px
- * past a tile centre. On a one-tile straight belt it sits on the tile centre, where no stem is
- * drawn. Across the lane it keeps one device px inside each rail's inner edge.
+ * The device-px box the band beside a plug cap is read from, or null when the belt has no straight
+ * lane to read there. It sits on the nearest straight tile to the cap, on the part of the lane
+ * clear of the tile's centre tick (`TICK_HALF` either side of the centre) and of the plug stems,
+ * whose round ends reach 4 world px past a tile centre: on a straight end tile, 9 to 15 world px
+ * past its centre, away from the cap; on a later tile, 9 to 15 world px short of its centre, on the
+ * side the cap is. A one-tile belt reads 6 world px either side of the centre, clear of its caps.
+ * Corners are passed over, since their tread marks lie across the lane. Across the lane the box
+ * keeps one device px inside each rail's inner edge.
  */
 function capBandBox(facts: CaptureFacts, belt: CaptureBelt, m: BeltEndMark): DeviceBox | null {
   if (m.mark !== 'cap') return null;
   const q = deviceScale(facts);
   const tiles = belt.tiles;
+  const step = m.end === 'Head' ? -1 : 1;
   const endAt = m.end === 'Head' ? tiles.length - 1 : 0;
-  const end = tiles[endAt];
-  let dx: number;
-  let dy: number;
-  let at: number;
-  if (tiles.length > 1) {
-    const next = tiles[m.end === 'Head' ? endAt - 1 : 1];
-    dx = Math.sign(next.cell_x - end.cell_x);
-    dy = Math.sign(next.cell_y - end.cell_y);
-    at = CELL / 2;
-  } else if ('Straight' in end.kind) {
-    dx = end.kind.Straight.axis === 0 ? 1 : 0;
-    dy = 1 - dx;
-    at = 0;
-  } else {
-    return null;
+  let at = -1;
+  let near = 0;
+  let far = 0;
+  let sign = 1;
+  for (let i = endAt; i >= 0 && i < tiles.length; i += step) {
+    const t = tiles[i];
+    if (!('Straight' in t.kind)) continue;
+    const axisX = t.kind.Straight.axis === 0;
+    const toward = (a: CaptureBelt['tiles'][number], b: CaptureBelt['tiles'][number]) => Math.sign(axisX ? b.cell_x - a.cell_x : b.cell_y - a.cell_y);
+    if (tiles.length === 1) {
+      [near, far, sign] = [-6, 6, 1];
+    } else if (i === endAt) {
+      [near, far, sign] = [9, 15, toward(t, tiles[i + step])];
+    } else {
+      [near, far, sign] = [-15, -9, toward(tiles[i - step], t)];
+    }
+    at = i;
+    break;
   }
-  const c = worldToDevice(facts, snapToDevicePixel(end.cell_x * CELL + CELL / 2, q), snapToDevicePixel(end.cell_y * CELL + CELL / 2, q));
-  const horizontal = dx !== 0;
-  const sign = horizontal ? dx : dy;
+  if (at < 0 || sign === 0) return null;
+  const t = tiles[at];
+  const horizontal = 'Straight' in t.kind && t.kind.Straight.axis === 0;
+  const c = worldToDevice(facts, snapToDevicePixel(t.cell_x * CELL + CELL / 2, q), snapToDevicePixel(t.cell_y * CELL + CELL / 2, q));
   const cAlong = horizontal ? c.x : c.y;
   const cAcross = Math.round(horizontal ? c.y : c.x);
-  const a = cAlong + sign * (at - BAND_SAMPLE_HALF) * q;
-  const b = cAlong + sign * (at + BAND_SAMPLE_HALF) * q;
-  const along0 = Math.ceil(Math.min(a, b));
-  const along1 = Math.floor(Math.max(a, b));
+  const a = cAlong + sign * near * q;
+  const b = cAlong + sign * far * q;
+  // The pixels whose centres lie in the range.
+  const along0 = Math.ceil(Math.min(a, b) - 0.5);
+  const along1 = Math.floor(Math.max(a, b) - 0.5) + 1;
   const rb = railBandAt(q);
   const inner = rb.d - rb.t;
   const across0 = cAcross - inner + 1;
@@ -2149,16 +2274,23 @@ function capBandBox(facts: CaptureFacts, belt: CaptureBelt, m: BeltEndMark): Dev
 const rgbNumber = (c: Rgb): number => (c[0] << 16) | (c[1] << 8) | c[2];
 
 /**
- * A plug cap's centre colour against the band one cell along its belt. The band is the most
- * common colour among the unmasked pixels of `capBandBox` (on a tie, the darker), so a tread dash
- * or an item dot crossing part of the box doesn't stand in for the fill.
+ * A plug cap's centre colour against the band beside it along its belt. The centre colour is the
+ * pixel at `at` (`capCentrePixel`). The band is the most common colour among the unmasked pixels
+ * of `capBandBox` (on a tie, the darker), so a tread dash or an item dot crossing part of the box
+ * doesn't stand in for the fill.
  */
-function readCapBand(image: DecodedImage, facts: CaptureFacts, belt: CaptureBelt, m: BeltEndMark, masks: readonly MaskRect[]): CapBandResult {
+function readCapBand(
+  image: DecodedImage,
+  facts: CaptureFacts,
+  belt: CaptureBelt,
+  m: BeltEndMark,
+  at: { x: number; y: number },
+  masks: readonly MaskRect[],
+): CapBandResult {
   const box = capBandBox(facts, belt, m);
   if (box === null) return { read: false, reason: 'the belt has no straight lane beside this cap to read the band from' };
-  const d = worldToDevice(facts, m.centre.x, m.centre.y);
-  const cx = Math.floor(d.x);
-  const cy = Math.floor(d.y);
+  const cx = at.x;
+  const cy = at.y;
   if (box.x0 < 0 || box.y0 < 0 || box.x1 > image.width || box.y1 > image.height || cx < 0 || cy < 0 || cx >= image.width || cy >= image.height) {
     return { read: false, reason: 'the band or the cap centre lies off the capture' };
   }
@@ -2194,8 +2326,8 @@ function capScanBox(facts: CaptureFacts, m: BeltEndMark): DeviceBox {
 /**
  * Grade the cap-in-cell property. A mark fails when it is wider than one cell; at zooms 0.25, 0.5
  * and 0.75 also when it is wider than the size table's bound (`tablePx`); and a plug cap fails at
- * every zoom when its centre colour is less than `MIN_CONTRAST` from the band one cell along its
- * belt. A mark that wasn't measured, or a cap whose band wasn't read, is an offender.
+ * every zoom when its centre colour is less than `MIN_CONTRAST` from the band on the nearest
+ * straight tile of its belt. A mark that wasn't measured, or a cap whose band wasn't read, is an offender.
  */
 export function gradeCapInCell(rows: readonly CapRow[], cell: CaptureCell): Grade {
   const off = offenderList();
@@ -2211,7 +2343,7 @@ export function gradeCapInCell(rows: readonly CapRow[], cell: CaptureCell): Grad
     if (row.band === undefined) continue;
     if (!row.band.read) off.add(key, true, `${who}: band contrast not read (${row.band.reason})`);
     else if (row.band.distance < MIN_CONTRAST) {
-      off.add(key, false, `${who}: centre ${hexOf(rgbOf(row.band.centre))} is ${row.band.distance} from the band one cell along the belt (${hexOf(rgbOf(row.band.band))}), under ${MIN_CONTRAST}`);
+      off.add(key, false, `${who}: centre ${hexOf(rgbOf(row.band.centre))} is ${row.band.distance} from the band beside it along the belt (${hexOf(rgbOf(row.band.band))}), under ${MIN_CONTRAST}`);
     }
   }
   const offenders = off.list();

@@ -275,9 +275,9 @@ function marker(native: number): SizeEntry {
 /**
  * Every drawn size the board uses, one named entry each.
  *
- * Several native numbers are still held by the layer that draws them as well (the overlay's ring
- * widths, the belt layer's cap radius and plug stem width); those layers move to reading this
- * table entry by entry, and until then the two must agree.
+ * Some native numbers are still held by the layer that draws them as well (the overlay's ring
+ * widths); those layers move to reading this table entry by entry, and until then the two must
+ * agree.
  */
 export const SIZE_TABLE = {
   /** The machine chassis outline: the skin's 3u structural stroke. */
@@ -317,7 +317,12 @@ export const SIZE_TABLE = {
   /** Cables, with their one-CSS-px minimum. */
   cable: { role: 'guide', native: CABLE_WIDTH, device: (zoom, dpr) => cableWidth(zoom * dpr, dpr) } as SizeEntry,
   /** A belt end cap, 12 across: wider than the marker cap, so it scales with the board. */
-  beltCap: marker(12),
+  beltCap: marker(2 * CAP_R),
+  /**
+   * A fault-exit plug cap: a ring on the cap's radius stroked a third of it, so 14 across at zoom 1.
+   * Wider than the marker cap, so it scales with the board.
+   */
+  faultCap: marker(2 * (CAP_R + CAP_R / 6)),
   /** A junction collar: ring radius plus half its stroke, doubled. Wider than the cap, so it scales with the board. */
   collar: marker(2 * (NUB_RING_R + NUB_RING_STROKE / 2)),
   /** An item dot. */
@@ -325,3 +330,57 @@ export const SIZE_TABLE = {
   /** A comet head. */
   cometHead: marker(2 * HEAD_R),
 } satisfies Record<string, SizeEntry>;
+
+// ---------------------------------------------------------------------------
+// The belt end marks
+// ---------------------------------------------------------------------------
+//
+// The belt layer draws these and the capture measurer masks and grades them, and both call the
+// functions below, so the measurer reads the sizes the renderer drew. Caps and collars are
+// markers wider than `MARKER_MAX_ACROSS` at zoom 1, so they never grow: they scale with the board
+// at every zoom. Their ring strokes are curved strokes and the plug stem a straight one, each
+// floored on its rule.
+
+/** A belt plug cap's radius in world px at camera zoom `zoom`: `CAP_R` at every zoom. */
+export function beltCapRadius(zoom: number): number {
+  return markerAcross(SIZE_TABLE.beltCap.native, zoom) / 2;
+}
+
+/**
+ * A fault-exit plug cap's ring stroke in world px at quantum `q`: a third of `CAP_R` on the
+ * curved-stroke rule, never under 1.5 device px. Its core disc has a third of `CAP_R` as radius.
+ */
+export function faultCapRingStroke(q: number): number {
+  const qq = quantumOf(q);
+  return curvedW(CAP_R / 3, qq) / qq;
+}
+
+/**
+ * A fault-exit plug cap's ring radius (the stroke's centre line) in world px at camera zoom `zoom`
+ * and quantum `q`. The ring's outer edge stays where it is at zoom 1, half the cap's 14 px marker
+ * diameter, so the cap doesn't grow; where the stroke takes its device-pixel floor it widens
+ * inward. `CAP_R` at zoom 1.
+ */
+export function faultCapRingRadius(zoom: number, q: number): number {
+  return markerAcross(SIZE_TABLE.faultCap.native, zoom) / 2 - faultCapRingStroke(q) / 2;
+}
+
+/**
+ * The junction collar's ring radius (the stroke's centre line) in world px at camera zoom `zoom`:
+ * half the collar's marker diameter less half its native stroke, which is `NUB_RING_R` at every zoom.
+ */
+export function collarRingRadius(zoom: number): number {
+  return markerAcross(SIZE_TABLE.collar.native, zoom) / 2 - NUB_RING_STROKE / 2;
+}
+
+/** The junction collar's ring stroke in world px at quantum `q`: `NUB_RING_STROKE` on the curved-stroke rule. */
+export function collarRingStroke(q: number): number {
+  const qq = quantumOf(q);
+  return curvedW(NUB_RING_STROKE, qq) / qq;
+}
+
+/** The plug stem's width in world px at quantum `q`: its 8 px native on the outline rule, whole device px and at least 1. */
+export function plugStemWidth(q: number): number {
+  const qq = quantumOf(q);
+  return W(SIZE_TABLE.plugStem.native, qq) / qq;
+}

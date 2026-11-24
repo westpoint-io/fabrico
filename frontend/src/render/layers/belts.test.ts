@@ -1716,10 +1716,9 @@ describe('belts - corner chirality + dominant dock cap (FLOW-05/07)', () => {
     expect(endsGraphics(layer).circles).toHaveLength(0);
   });
 
-  // (d2) WR-02: at zoom >= 1 the geoKey capBucket is pinned (min(1,scale)*20 = 20), so
-  // a quantum change (zoom-in past 1x) never re-runs rebuildEnds via geoKey. The cap
-  // center must STILL re-snap to the live device-pixel grid on a quantum change, or it
-  // shimmers under a zoom gesture. Ground-truth the re-snapped center against a fresh
+  // (d2) WR-02: the geoKey carries no zoom term, so a quantum change (a zoom gesture)
+  // never re-runs rebuildEnds via geoKey. The cap center must STILL re-snap to the live
+  // device-pixel grid on a quantum change, or it shimmers under a zoom gesture. Ground-truth the re-snapped center against a fresh
   // layer drawn directly at the new quantum (whose first draw always snaps).
   it('the dominant cap re-snaps to the device grid on a quantum change at zoom >= 1 (WR-02)', () => {
     let q = 1.234; // fractional -> anchor*q is non-integer -> the snap actually moves it
@@ -1969,14 +1968,15 @@ describe('belts - a docked fault exit is neutral (CHROME-18)', () => {
     expect(all.filter((c) => c.color === accents.fault), 'no circle on the belt layer is the fault accent').toEqual([]);
   });
 
-  it('the fault-exit cap keeps the cap\'s fixed radius at zoom 0.25, its ring stroke floored at 1.5 device px', () => {
+  it('the fault-exit cap keeps its zoom-1 outer edge at zoom 0.25, its ring stroke floored at 1.5 device px and grown inward', () => {
     const { ramp } = LOCKED_SKIN.palette;
     const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 0.25, () => 0.25);
     layer.draw(faultDockScene(), 0);
     const { x: faultX, y: faultY } = nubAnchorOf(4, 4, 2);
     const atFault = inkedCircles(endsOf(layer, 0)).filter((c) => Math.abs(c.x - faultX) < 4 && Math.abs(c.y - faultY) < 4);
     expect(atFault.map((c) => ({ r: c.r, action: c.action, color: c.color, width: c.width }))).toEqual([
-      { r: 6, action: 'stroke', color: ramp[3], width: 6 },
+      // Outer edge 4 + 6 / 2 = 7 world px, as at zoom 1 (6 + 2 / 2).
+      { r: 4, action: 'stroke', color: ramp[3], width: 6 },
       { r: 2, action: 'fill', color: ramp[3], width: undefined },
     ]);
   });

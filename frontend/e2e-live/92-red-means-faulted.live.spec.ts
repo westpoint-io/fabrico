@@ -62,8 +62,8 @@ import { LABEL_COLOURS } from '../src/render/synth/skin';
 //
 // THE LEGS
 //   1. the paused cold demo at rest: one whole-viewport capture at each of four zooms, every red
-//      count 0, the tick unchanged: the boot zoom, 100%, 0.6 (below the belt LOD cut of 0.75,
-//      where the fault-belt cap grows) and 0.25, the zoom floor, below the machine LOD cut, where
+//      count 0, the tick unchanged: the boot zoom, 100%, 0.6 (below the belt LOD cut of 0.75)
+//      and 0.25, the zoom floor, below the machine LOD cut, where
 //      every machine is its low-zoom kind block (review IN-C-02 and WR-B-05: the boot zoom and 100%
 //      were one zoom, and the zoom the user zooms out to, where the Source block was brick red,
 //      was never read).

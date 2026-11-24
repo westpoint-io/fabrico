@@ -9,6 +9,7 @@ import {
   collarRingStroke,
   curvedW,
   deviceOutline,
+  faultCapRingRadius,
   faultCapRingStroke,
   markerAcross,
   plugStemWidth,
@@ -207,6 +208,12 @@ describe('the belt end marks: caps, collars and the plug stem', () => {
     expect(faultCapRingStroke(0.25)).toBe(6);
     expect(faultCapRingStroke(0.75)).toBeCloseTo(8 / 3, 12);
     expect(faultCapRingStroke(1)).toBe(2);
+  });
+  it('the fault-exit cap ring keeps its outer edge at 7 world px: radius 4 / 5.5 / 6 / 6 at zoom 0.25 / 0.5 / 1 / 2', () => {
+    expect(faultCapRingRadius(0.25, 0.25)).toBe(4);
+    expect(faultCapRingRadius(0.5, 0.5)).toBe(5.5);
+    expect(faultCapRingRadius(1, 1)).toBe(6);
+    expect(faultCapRingRadius(2, 2)).toBe(6);
   });
   it('the plug stem is 8 / 8 / 10 / 8 / 8 world px at quantum 0.25 / 1 / 0.1 / 1.25 / 2: whole device px, at least 1', () => {
     expect(plugStemWidth(0.25)).toBe(8);
