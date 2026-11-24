@@ -1258,23 +1258,94 @@ function capDisc(img: DecodedImage, diameter: number): void {
   }
 }
 
-describe('cap in cell: a belt end cap no wider than one cell', () => {
-  it('passes an 8 px cap in an 8 px cell', () => {
+/**
+ * A square cap `n` device px on a side around device (`cx`, `cy`), so the scan one pixel out from
+ * the centre reads exactly `n` pixels of it. A disc that small rounds differently on each row.
+ */
+function capBlock(img: DecodedImage, cx: number, cy: number, n: number, colour: number = LOCKED_SKIN.palette.ramp[4]): void {
+  const lo = Math.floor(n / 2);
+  fillRect(img, cx - lo, cy - lo, cx - lo + n - 1, cy - lo + n - 1, colour);
+}
+
+/** The cap check's size zooms past 0.25: 0.75 at ratio 1, where a cell is 24 px and the table allows ceil(12 x 0.75) + 1 = 10. */
+const AT_THREE_QUARTERS: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 0.75 };
+
+describe('cap in cell: a belt end cap no wider than one cell, nor than the size table allows', () => {
+  it('passes a 3 px cap in an 8 px cell at 0.25, on the cell and on the table bound of 4 px', () => {
     const img = blank();
-    capDisc(img, 8);
+    capBlock(img, 24, 20, 3);
     const rows = measureCapWidth(img, capFacts(), CAP_BELT);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ beltId: 7, n: 1, end: 'Tail', mark: 'cap', cellPx: 8 });
-    expect(rows[0].cap).toMatchObject({ measured: true, widthPx: 8 });
+    expect(rows[0]).toMatchObject({ beltId: 7, n: 1, end: 'Tail', mark: 'cap', cellPx: 8, tablePx: 4 });
+    expect(rows[0].cap).toMatchObject({ measured: true, widthPx: 3 });
     expect(gradeCapInCell(rows, AT_QUARTER).offenders).toEqual([]);
   });
 
-  it('fails a 12 px cap in an 8 px cell', () => {
+  it('fails a 12 px cap in an 8 px cell at 0.25 on both the cell and the table bound', () => {
     const img = blank();
     capDisc(img, 12);
     const rows = measureCapWidth(img, capFacts(), CAP_BELT);
     expect(rows[0].cap).toMatchObject({ measured: true, widthPx: 12 });
-    expect(gradeCapInCell(rows, AT_QUARTER).offenders).toEqual([expect.objectContaining({ key: '7:collar-1', unmeasured: false })]);
+    const offenders = gradeCapInCell(rows, AT_QUARTER).offenders;
+    expect(offenders).toEqual([expect.objectContaining({ key: '7:collar-1', unmeasured: false })]);
+    expect(offenders[0].text).toMatch(/12 device px wide in a cell of 8 px/);
+    expect(offenders[0].text).toMatch(/over the size table's 4 px/);
+  });
+
+  it('at 0.75 passes a 9 px cap in a 24 px cell, and fails a 15 px cap on the table bound of 10 px though it fits the cell', () => {
+    const at = capFacts({ camera: { x: 0, y: 0, scale: 0.75 } });
+    const nine = blank();
+    capBlock(nine, 72, 60, 9);
+    const fits = measureCapWidth(nine, at, CAP_BELT);
+    expect(fits[0]).toMatchObject({ cellPx: 24, tablePx: 10 });
+    expect(fits[0].cap).toMatchObject({ measured: true, widthPx: 9 });
+    expect(gradeCapInCell(fits, AT_THREE_QUARTERS).offenders).toEqual([]);
+
+    const fifteen = blank();
+    capBlock(fifteen, 72, 60, 15);
+    const wide = measureCapWidth(fifteen, at, CAP_BELT);
+    expect(wide[0].cap).toMatchObject({ measured: true, widthPx: 15 });
+    const offenders = gradeCapInCell(wide, AT_THREE_QUARTERS).offenders;
+    expect(offenders).toEqual([expect.objectContaining({ key: '7:collar-1', unmeasured: false })]);
+    expect(offenders[0].text).toMatch(/over the size table's 10 px/);
+    expect(offenders[0].text).not.toMatch(/in a cell of/);
+  });
+
+  // The band one cell along the belt: the two tiles' lane, device x 24 to 39 and rows 18 to 22 at
+  // scale 0.25. The band is read past the seam at x 32, clear of the plug stem.
+  const paintLane = (img: DecodedImage) => fillRect(img, 24, 18, 39, 22, LOCKED_SKIN.palette.ramp[1]);
+
+  it('fails a cap whose centre colour is within MIN_CONTRAST of the band one cell along the belt', () => {
+    const img = blank();
+    paintLane(img);
+    // 28 from the band but 57 from the board, so the width scan still finds the cap.
+    capBlock(img, 24, 20, 3, 0x3a3f4a);
+    const rows = measureCapWidth(img, capFacts(), CAP_BELT);
+    expect(rows[0].cap).toMatchObject({ measured: true, widthPx: 3 });
+    expect(rows[0].band).toMatchObject({ read: true, centre: 0x3a3f4a, band: LOCKED_SKIN.palette.ramp[1] });
+    const offenders = gradeCapInCell(rows, AT_QUARTER).offenders;
+    expect(offenders).toEqual([expect.objectContaining({ key: '7:collar-1', unmeasured: false })]);
+    expect(offenders[0].text).toMatch(/from the band one cell along the belt/);
+  });
+
+  it('passes the In cap 0x565f70 against the band 0x2a2f3a, 84.6 apart', () => {
+    const img = blank();
+    paintLane(img);
+    capBlock(img, 24, 20, 3, LOCKED_SKIN.palette.ramp[3]);
+    const rows = measureCapWidth(img, capFacts(), CAP_BELT);
+    expect(rows[0].band).toMatchObject({ read: true, centre: 0x565f70, band: 0x2a2f3a, distance: 84.629 });
+    expect(gradeCapInCell(rows, AT_QUARTER).offenders).toEqual([]);
+  });
+
+  it('counts a band whose sampling box is fully under a mask as unmeasured', () => {
+    const img = blank();
+    paintLane(img);
+    capBlock(img, 24, 20, 3, LOCKED_SKIN.palette.ramp[3]);
+    // A dot centred on the band's sampling box (device 32, 20): the box is fully masked.
+    const rows = measureCapWidth(img, capFacts({ itemDots: [{ x: 128, y: 80 }] }), CAP_BELT);
+    expect(rows[0].cap).toMatchObject({ measured: true, widthPx: 3 });
+    expect(rows[0].band).toMatchObject({ read: false });
+    expect(gradeCapInCell(rows, AT_QUARTER).offenders).toEqual([expect.objectContaining({ key: '7:collar-1', unmeasured: true })]);
   });
 
   it('scans a north port cap off the grid line that covers the two rows either side of a whole-pixel cell edge', () => {
@@ -1292,7 +1363,11 @@ describe('cap in cell: a belt end cap no wider than one cell', () => {
     }
     const rows = measureCapWidth(img, capFacts({ nodes: [node], belts: [belt] }), belt);
     expect(rows[0].cap).toMatchObject({ measured: true, widthPx: 8 });
-    expect(gradeCapInCell(rows, AT_QUARTER).offenders).toEqual([]);
+    // 8 px fits the 8 px cell; only the size table's 4 px bound at 0.25 is broken.
+    const offenders = gradeCapInCell(rows, AT_QUARTER).offenders;
+    expect(offenders).toHaveLength(1);
+    expect(offenders[0].text).toMatch(/over the size table's 4 px/);
+    expect(offenders[0].text).not.toMatch(/in a cell of/);
   });
 
   it('reads a cap under an item dot as not measured, and the grade counts it as unmeasured', () => {
@@ -1358,7 +1433,7 @@ describe('a cell with no subject for its property fails', () => {
   it('no subjects, cap-in-cell: a cell with no belt end cap or collar fails, and one clean cap passes', () => {
     noSubject('cap-in-cell', AT_QUARTER, measureTileProperties(blank(), capFacts({ belts: [{ ...CAP_BELT, docks: [] }] })));
     const img = blank();
-    capDisc(img, 8);
+    capBlock(img, 24, 20, 3);
     passes('cap-in-cell', AT_QUARTER, measureTileProperties(img, capFacts()));
   });
 
