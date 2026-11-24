@@ -35,7 +35,7 @@ import type { BeltView, NodeView } from '../../src/protocol/decode';
 import { CABLE_WIDTH } from '../../src/render/cableGeometry';
 import { DOT_SIZE, itemDotGrow, snapToDevicePixel } from '../../src/render/layers/items';
 import { railBandAt, straightTickCommands, treadBandAt } from '../../src/render/synth/beltGeometry';
-import type { DecodedImage } from './canvasDots';
+import { isDotInk, type DecodedImage } from './canvasDots';
 import type { CaptureBelt, CaptureFacts, CaptureNode, CapturePort, CaptureRect } from './captureFacts';
 import { isBootZoom, machinesDrawnAsVectors, treadDrawnAsDash, zoomId, type CaptureCell, type PropertyId } from './captureMatrix';
 
@@ -355,17 +355,9 @@ function worldBoxMask(facts: CaptureFacts, x0: number, y0: number, x1: number, y
   return { x0: Math.min(a.x, b.x) - clearance, y0: Math.min(a.y, b.y) - clearance, x1: Math.max(a.x, b.x) + clearance, y1: Math.max(a.y, b.y) + clearance, what };
 }
 
-/**
- * Every mask a capture carries, in device px: the chrome panels and the label words over the
- * board; each label node's footprint (a label has a box, not a chassis); each cable segment, as
- * wide as its stroke; each item dot's box; and each alert ring. A sample line that crosses any of
- * them is skipped.
- */
-export function captureMasks(facts: CaptureFacts): MaskRect[] {
+/** Each label node's box as drawn, as a device-px mask one device px wider. */
+function labelMasks(facts: CaptureFacts): MaskRect[] {
   const out: MaskRect[] = [];
-  for (const p of facts.panels) out.push(cssRectMask(facts, p, 'a chrome panel'));
-  for (const o of facts.overlays ?? []) out.push(cssRectMask(facts, o, 'the status strip'));
-  for (const w of facts.labelWords) out.push(cssRectMask(facts, w, 'label words'));
   // A label's box is drawn on the chassis inset with a detail-weight border that never drops under
   // one screen px (`labelStrokeWidth` in the machine layer), so its ink starts that far inside the
   // label's cells. The mask covers the box as drawn, one device px wider, so a machine's sample line
@@ -388,6 +380,12 @@ export function captureMasks(facts: CaptureFacts): MaskRect[] {
       ),
     );
   }
+  return out;
+}
+
+/** Each resting cable segment, as wide as its stroke, as a device-px mask one device px wider. */
+function cableMasks(facts: CaptureFacts): MaskRect[] {
+  const out: MaskRect[] = [];
   // A cable is drawn `CABLE_WIDTH` world px wide, and never thinner than one screen px.
   const halfCable = Math.max(CABLE_WIDTH / 2, 0.5 / facts.camera.scale);
   for (const line of facts.cables) {
@@ -399,15 +397,35 @@ export function captureMasks(facts: CaptureFacts): MaskRect[] {
       );
     }
   }
+  return out;
+}
+
+/**
+ * Every mask a capture carries, in device px: the chrome panels and the label words over the
+ * board; each label node's footprint (a label has a box, not a chassis); each cable segment, as
+ * wide as its stroke; each item dot's box; and each alert ring. A sample line that crosses any of
+ * them is skipped.
+ */
+export function captureMasks(facts: CaptureFacts): MaskRect[] {
+  const out: MaskRect[] = [];
+  for (const p of facts.panels) out.push(cssRectMask(facts, p, 'a chrome panel'));
+  for (const o of facts.overlays ?? []) out.push(cssRectMask(facts, o, 'the status strip'));
+  for (const w of facts.labelWords) out.push(cssRectMask(facts, w, 'label words'));
+  out.push(...labelMasks(facts), ...cableMasks(facts));
   // Below zoom 1 the item layer grows each dot in world px so it keeps its on-screen size.
   const dot = (DOT_SIZE * itemDotGrow(facts.camera.scale)) / 2;
   for (const d of facts.itemDots) {
     out.push(worldBoxMask(facts, d.x - dot, d.y - dot, d.x + dot, d.y + dot, 'an item dot', MASK_CLEARANCE_PX));
   }
-  for (const r of facts.alertRings) {
-    out.push(worldBoxMask(facts, r.x - ALERT_RING_MASK_R, r.y - ALERT_RING_MASK_R, r.x + ALERT_RING_MASK_R, r.y + ALERT_RING_MASK_R, 'an alert ring', MASK_CLEARANCE_PX));
-  }
+  out.push(...alertRingMasks(facts));
   return out;
+}
+
+/** Each alert ring around a faulted machine, as a device-px mask. */
+function alertRingMasks(facts: CaptureFacts): MaskRect[] {
+  return facts.alertRings.map((r) =>
+    worldBoxMask(facts, r.x - ALERT_RING_MASK_R, r.y - ALERT_RING_MASK_R, r.x + ALERT_RING_MASK_R, r.y + ALERT_RING_MASK_R, 'an alert ring', MASK_CLEARANCE_PX),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -848,6 +866,7 @@ export interface TileMeasurements {
   'rail-vs-outline': RailRow[];
   'cap-in-cell': CapRow[];
   'belt-band': BeltBandRow[];
+  'dot-in-cell': DotRow[];
 }
 
 /**
@@ -2351,6 +2370,147 @@ export function gradeCapInCell(rows: readonly CapRow[], cell: CaptureCell): Grad
 }
 
 // ---------------------------------------------------------------------------
+// Item dots against the size table (dot-in-cell, STRK-03)
+// ---------------------------------------------------------------------------
+//
+// Each item dot is read from its plotted centre (`facts.itemDots`), mapped to device px through
+// the snapped camera translate. The centre lands on a pixel corner, and the pixel below and right
+// of it is the centre pixel. From there one run goes along the row and one down the column,
+// counting contiguous dot ink (`isDotInk`, red over blue by more than 40, which no ramp colour
+// reaches), at most `ceil(tablePx / 2)` pixels each way: a run that long on both sides is already
+// over the bound, so reading further would only skip more dots. The width is the shorter of the
+// two runs. On a full belt the slot pitch is 8 world px,
+// 2 device px at 0.25 against a dot about 3 across, so neighbours on the same belt merge with this
+// dot along the flow. Across the flow the next belt is a cell away, so the shorter run is the
+// dot's own diameter. An oversized dot is wide on both axes, so the shorter run still catches it.
+//
+// The bound is under the cell at every quantum the capture set boots at (`ceil(11.2q) + 1` against
+// `32q`, 4 against 8 at the smallest), so a dot within the bound fits its cell, and the grade checks
+// the bound alone.
+//
+// What else is warm: a faulted chassis and its alert ring, the sand and clay machine tints, the
+// low-zoom machine block, and a fault-exit cap. A dot whose scan box touches a machine, a label, a
+// cable (drawn above the items, comet heads included), an alert ring or a belt end plug is
+// skipped: it is not a subject. Those masks are fixed to the world, so every tile of a cell skips
+// the same dots. A chrome panel or the canvas edge differs per tile, so a dot one tile can't read
+// is left for another, and one no tile read is a never-clear offender.
+
+/**
+ * One dot's reading. `atLeast` is set when a run reached the end of its scan, so the true width may
+ * be larger than `widthPx`.
+ */
+export type DotResult = { measured: true; widthPx: number; rowPx: number; columnPx: number; atLeast: boolean } | { measured: false; reason: string };
+
+/** One item dot against its cell and the size table's marker bound. */
+export interface DotRow {
+  /** The dot's index in `facts.itemDots`, which is its key: `dot-<index>`. */
+  dot: number;
+  /** The dot's plotted centre, world px. */
+  x: number;
+  y: number;
+  cellPx: number;
+  /** The widest the size table lets a dot be, in device px: `ceil(MARKER_MAX_ACROSS x q) + 1`. */
+  tablePx: number;
+  width: DotResult;
+}
+
+/** The size table's bound on a marker's width in device px at quantum `q`: the 0.35-cell cap, rounded up, plus one pixel. */
+export function markerBoundPx(q: number): number {
+  return Math.ceil(MARKER_MAX_ACROSS * q) + 1;
+}
+
+/** How far a dot's runs read each way from the centre pixel: half the bound, rounded up, so `2 x reach + 1` is over it. */
+function dotReach(q: number): number {
+  return Math.ceil(markerBoundPx(q) / 2);
+}
+
+/** The pixel below and right of a dot's snapped centre. */
+function dotCentrePixel(facts: CaptureFacts, dot: { x: number; y: number }): { x: number; y: number } {
+  const d = worldToDevice(facts, dot.x, dot.y);
+  return { x: Math.floor(wholeIfClose(d.x)), y: Math.floor(wholeIfClose(d.y)) };
+}
+
+/** The device-px box one dot's scan reads: `dotReach` each way from the centre pixel. */
+function dotScanBox(facts: CaptureFacts, dot: { x: number; y: number }): DeviceBox {
+  const reach = dotReach(deviceScale(facts));
+  const c = dotCentrePixel(facts, dot);
+  return { x0: c.x - reach, y0: c.y - reach, x1: c.x + reach + 1, y1: c.y + reach + 1 };
+}
+
+/**
+ * The masks that skip a dot, all fixed to the world: each machine cell, each label box, each cable
+ * segment, each alert ring and each belt end plug (caps and collars, not the dark stems).
+ */
+export function dotMasks(facts: CaptureFacts): MaskRect[] {
+  const out: MaskRect[] = [...labelMasks(facts), ...cableMasks(facts), ...alertRingMasks(facts), ...plugMasks(facts, undefined, false)];
+  for (const n of facts.nodes) {
+    if (n.isLabel) continue;
+    for (const [cx, cy] of n.cells) out.push(worldBoxMask(facts, cx * CELL, cy * CELL, (cx + 1) * CELL, (cy + 1) * CELL, 'a machine', MASK_CLEARANCE_PX));
+  }
+  return out;
+}
+
+/** The first of `masks` one dot's scan box touches, if any. */
+function dotMaskHit(facts: CaptureFacts, dot: { x: number; y: number }, masks: readonly MaskRect[]): MaskRect | undefined {
+  const b = dotScanBox(facts, dot);
+  return maskHit(masks, b.x0, b.y0, b.x1 - 1, b.y1 - 1);
+}
+
+/**
+ * Measure one item dot's width in device px: the shorter of the runs of dot ink along its centre
+ * pixel's row and column, each at most `dotReach` either side. A dot whose scan box runs off the
+ * capture or crosses one of `masks`, or with no dot ink at its centre, is not measured.
+ */
+export function measureDotWidth(
+  image: DecodedImage,
+  facts: CaptureFacts,
+  dot: { x: number; y: number },
+  masks: readonly MaskRect[] = [...dotMasks(facts), ...facts.labelWords.map((w) => cssRectMask(facts, w, 'label words'))],
+): DotResult {
+  const reach = dotReach(deviceScale(facts));
+  const c = dotCentrePixel(facts, dot);
+  const box = dotScanBox(facts, dot);
+  if (box.x0 < 0 || box.y0 < 0 || box.x1 > image.width || box.y1 > image.height) return { measured: false, reason: 'the scan runs off the capture' };
+  const hit = dotMaskHit(facts, dot, masks);
+  if (hit !== undefined) return { measured: false, reason: `the scan crosses ${hit.what}` };
+  const ink = (x: number, y: number) => isDotInk(image.data, (y * image.width + x) << 2);
+  if (!ink(c.x, c.y)) return { measured: false, reason: 'no dot ink at its centre' };
+  let atLeast = false;
+  const run = (dx: number, dy: number): number => {
+    let n = 0;
+    while (n < reach && ink(c.x + dx * (n + 1), c.y + dy * (n + 1))) n++;
+    if (n === reach) atLeast = true;
+    return n;
+  };
+  const rowPx = run(-1, 0) + run(1, 0) + 1;
+  const columnPx = run(0, -1) + run(0, 1) + 1;
+  const widthPx = Math.min(rowPx, columnPx);
+  return { measured: true, widthPx, rowPx, columnPx, atLeast: atLeast && widthPx === 2 * reach + 1 };
+}
+
+/**
+ * Grade the dot-in-cell property. A dot fails when it is wider than the size table's marker bound
+ * (`tablePx`), which is under its cell (see above). A dot that wasn't measured is an offender.
+ */
+export function gradeDotInCell(rows: readonly DotRow[], cell: CaptureCell): Grade {
+  const off = offenderList();
+  for (const row of rows) {
+    const key = `dot-${row.dot}`;
+    const who = `item dot ${row.dot} at world (${round3(row.x)}, ${round3(row.y)})`;
+    if (!row.width.measured) {
+      off.add(key, true, `${who}: not measured (${row.width.reason})`);
+      continue;
+    }
+    const w = row.width;
+    if (w.widthPx > row.tablePx) {
+      off.add(key, false, `${who}: ${w.atLeast ? 'at least ' : ''}${w.widthPx} device px wide, over the size table's ${row.tablePx} px in a cell of ${row.cellPx} px (row ${w.rowPx}, column ${w.columnPx})`);
+    }
+  }
+  const offenders = off.list();
+  return gradeOf(`item dots against cells at ${cellLabel(cell)}: ${rows.length} dots, ${offenders.length} offenders`, offenders);
+}
+
+// ---------------------------------------------------------------------------
 // One tile, every property; one cell, any property
 // ---------------------------------------------------------------------------
 
@@ -2393,6 +2553,10 @@ export function subjectsOf(facts: CaptureFacts): Record<PropertyId, string[]> {
     'rail-vs-outline': belts.filter((b) => straightTiles(b).length > 0).map((b) => `${b.id}:rail`),
     'cap-in-cell': belts.flatMap((b) => beltEndMarks(facts, b).map((m) => `${b.id}:collar-${m.n}`)),
     'belt-band': belts.flatMap((b) => straightTiles(b).filter((n) => !bandHiddenByOwnPlug(facts, b, n)).map((n) => `${b.id}:band-${n}`)),
+    'dot-in-cell': (() => {
+      const masks = dotMasks(facts);
+      return facts.itemDots.flatMap((d, i) => (dotMaskHit(facts, d, masks) === undefined ? [`dot-${i}`] : []));
+    })(),
   };
 }
 
@@ -2451,11 +2615,19 @@ export function measureTileProperties(image: DecodedImage, facts: CaptureFacts):
     });
   });
 
+  const dotSubjects = want('dot-in-cell');
+  const q = deviceScale(facts);
+  const dots: DotRow[] = facts.itemDots.flatMap((d, i) =>
+    dotSubjects.has(`dot-${i}`) && clear(dotScanBox(facts, d))
+      ? [{ dot: i, x: d.x, y: d.y, cellPx: round3(CELL * q), tablePx: markerBoundPx(q), width: measureDotWidth(image, facts, d) }]
+      : [],
+  );
+
   return {
     scene: sceneMachines(facts),
     gl: facts.gl,
     subjects,
-    measurements: { 'outline-sides': outlines, 'glyph-strokes': glyphs, 'fault-ring': rings, 'belt-dash': dashes, 'rail-vs-outline': rails, 'cap-in-cell': caps, 'belt-band': bands },
+    measurements: { 'outline-sides': outlines, 'glyph-strokes': glyphs, 'fault-ring': rings, 'belt-dash': dashes, 'rail-vs-outline': rails, 'cap-in-cell': caps, 'belt-band': bands, 'dot-in-cell': dots },
   };
 }
 
@@ -2468,10 +2640,14 @@ const NO_SUBJECT: Record<PropertyId, string> = {
   'rail-vs-outline': 'no belt rail',
   'cap-in-cell': 'no belt end cap or collar',
   'belt-band': 'no straight belt tile',
+  'dot-in-cell': 'no item dot clear of machines, labels, cables, alert rings and belt end plugs',
 };
 
+/** A measured row of any property but `outline-sides`. */
+type GradedRow = GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow | DotRow;
+
 /** The subject a measured row belongs to. */
-function rowSubject(property: Exclude<PropertyId, 'outline-sides'>, row: GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow): string {
+function rowSubject(property: Exclude<PropertyId, 'outline-sides'>, row: GradedRow): string {
   switch (property) {
     case 'glyph-strokes':
       return String((row as GlyphLegRow).nodeId);
@@ -2485,6 +2661,8 @@ function rowSubject(property: Exclude<PropertyId, 'outline-sides'>, row: GlyphLe
       return `${(row as CapRow).beltId}:collar-${(row as CapRow).n}`;
     case 'belt-band':
       return `${(row as BeltBandRow).beltId}:band-${(row as BeltBandRow).tile}`;
+    case 'dot-in-cell':
+      return `dot-${(row as DotRow).dot}`;
   }
 }
 
@@ -2534,12 +2712,12 @@ export function gradeCell(property: PropertyId, cell: CaptureCell, tiles: readon
     const { outlines, neverClear } = outlinesForCell(tiles.map((t) => ({ scene: t.scene, outlines: t.measurements['outline-sides'] })));
     return gradeOutlineSides(outlines, cell, live, neverClear);
   }
-  const picked: (GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow)[] = [];
+  const picked: GradedRow[] = [];
   const neverClear: Offender[] = [];
   for (const subject of subjects) {
-    let rows: (GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow)[] = [];
+    let rows: GradedRow[] = [];
     for (const t of tiles) {
-      const here = (t.measurements[property] as (GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow)[]).filter((r) => rowSubject(property, r) === subject);
+      const here = (t.measurements[property] as GradedRow[]).filter((r) => rowSubject(property, r) === subject);
       if (here.length === 0) continue;
       // A rail is compared with the outline of its own capture: prefer a tile that measured both.
       if (property === 'rail-vs-outline' && rows.length === 0) rows = here;
@@ -2562,7 +2740,9 @@ export function gradeCell(property: PropertyId, cell: CaptureCell, tiles: readon
             ? gradeRailVsOutline(picked as RailRow[], cell)
             : property === 'cap-in-cell'
               ? gradeCapInCell(picked as CapRow[], cell)
-              : gradeBeltBand(picked as BeltBandRow[], cell);
+              : property === 'dot-in-cell'
+                ? gradeDotInCell(picked as DotRow[], cell)
+                : gradeBeltBand(picked as BeltBandRow[], cell);
   if (neverClear.length === 0) return graded;
   return { offenders: [...graded.offenders, ...neverClear], explain: `${graded.explain}\n  ${neverClear.map((o) => o.text).join('\n  ')}` };
 }

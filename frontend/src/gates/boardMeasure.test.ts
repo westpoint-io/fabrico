@@ -1475,13 +1475,23 @@ describe('dot in cell: an item dot no wider than its cell, nor than the size tab
     }
   });
 
-  it('fails a dot wider than its cell', () => {
+  it('fails a dot far over the bound as at least 5 px, its scan cut at ceil(4 / 2) pixels each way', () => {
     const img = blank();
     dotBlock(img, 24, 20, 9);
     const tile = measureTileProperties(img, dotFacts(0.25, [{ x: 96, y: 80 }]));
+    expect(tile.measurements['dot-in-cell'][0].width).toMatchObject({ measured: true, widthPx: 5, atLeast: true });
     const offenders = gradeDotInCell(tile.measurements['dot-in-cell'], AT_QUARTER).offenders;
     expect(offenders).toHaveLength(1);
-    expect(offenders[0].text).toMatch(/in a cell of 8 px/);
+    expect(offenders[0].text).toMatch(/at least 5 device px wide, over the size table's 4 px in a cell of 8 px/);
+  });
+
+  it('holds the bound under the cell at every quantum the capture set boots at, so a dot within it fits its cell', () => {
+    for (const boot of CAPTURE_BOOTS) {
+      for (const zoom of [0.25, 0.5, 0.75]) {
+        const q = boot.dpr * zoom;
+        expect(Math.ceil(0.35 * CELL * q) + 1, `dpr ${boot.dpr} zoom ${zoom}`).toBeLessThan(CELL * q);
+      }
+    }
   });
 
   it('reads each of a row of touching dots along a belt by its run across the belt, not the merged run along it', () => {

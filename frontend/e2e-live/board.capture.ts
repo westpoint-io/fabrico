@@ -1,9 +1,9 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { PNG } from 'playwright-core/lib/utilsBundle';
 import { addWorkBudget } from '../e2e/support/frameSampler';
-import { pauseAndSettle, resumeIfPaused } from './support/beltBoard';
+import { pauseAndSettle, resumeIfPaused, transport } from './support/beltBoard';
 import { measureTileProperties } from './support/boardMeasure';
 import { collectCaptureFacts } from './support/captureFacts';
 import {
@@ -11,6 +11,7 @@ import {
   CAPTURE_ROOT,
   CAPTURE_WAIT_OVERSHOOT_MS,
   CAPTURE_ZOOMS,
+  MARKER_BOUND_ZOOMS,
   bootId,
   captureBootCeilingMs,
   captureDir,
@@ -18,12 +19,15 @@ import {
   zoomId,
   type CaptureEntry,
   type CaptureManifest,
+  type CapturePass,
+  type CaptureZoom,
 } from './support/captureMatrix';
 import { ZOOM_TOLERANCE, panBy, tilePlan, zoomTo, type TileOffset } from './support/captureZoom';
 import {
   cameraOf,
   captureClip,
   expectRenderLoopAlive,
+  readScene,
   resetToDemo,
   waitForAppReady,
   waitForCameraSettle,
@@ -45,6 +49,14 @@ import {
 // whole sampling area is clear there. It writes the PNGs
 // (`z-<zoom>-t<tile>.png`), each capture's facts (`z-<zoom>-t<tile>.facts.json`) and `manifest.json` under `test-results/capture/<boot id>/`, entries
 // in zoom order then tile order, which the grading project (`board-grade.capture.ts`) reads.
+//
+// TWO PASSES. Pause drains the board before it holds, so the captures above have no item in flight.
+// That keeps item dots off every belt measurement, and leaves the dot check nothing to read. So once
+// every zoom is captured, the test plays the board until items are on the belts, holds it with one
+// Step (one tick, then held, with the items where they are), pins the render clock to that tick and
+// captures the dot zooms again (`MARKER_BOUND_ZOOMS`, PNGs `z-<zoom>-items-t<tile>.png`). Each entry
+// records its pass, and the grading project grades `dot-in-cell` from the items pass and every other
+// property from the board pass (`capturePassFor`).
 //
 // THE TIME LIMIT. A test's limit is the config's 90 s, plus the budget every wait adds for itself
 // (`addWaitBudget`, `addFrameBudget`), plus two measured shares added here with `addWorkBudget`:
@@ -99,6 +111,41 @@ const TILE_WORK = 'the zoom or pan and its settle, the facts read, decode, measu
  * antialiasing on). Doubled that is 175.4 s, rounded up to 180.
  */
 const BOOT_WORK_BUDGET_MS = 180_000;
+
+/**
+ * The test-limit share for the items pass's hold: playing until items are on the belts, the Step and
+ * the settle. None of those waits adds a budget. Locally the board shows 12 dots within about 2 s of
+ * Play; 30 s leaves room for a runner several times slower.
+ */
+const ITEMS_WORK_BUDGET_MS = 30_000;
+
+/**
+ * How many item dots the board must show before the items pass holds it. The demo timer feeds one
+ * item every 8 ticks and a playing board shows 13 to 19, so 12 spreads them over several belts, and
+ * some sit clear of machines, cables and belt end plugs at every dot zoom.
+ */
+const ITEMS_PASS_MIN_DOTS = 12;
+
+/**
+ * After a Step, wait until the toolbar offers Play and two reads 200 ms apart see the same tick.
+ * Answers that tick.
+ */
+async function settleHeldTick(page: Page, what: string): Promise<number> {
+  await expect(transport(page), `${what}: the Step held the board (the toggle offers Play)`).toHaveAttribute('aria-label', 'Play');
+  let heldAt = -1;
+  await expect
+    .poll(
+      async () => {
+        const t = (await readScene(page)).tick;
+        const settled = t === heldAt;
+        heldAt = t;
+        return settled;
+      },
+      { message: `${what}: the host stopped ticking after the Step`, intervals: [200], timeout: 10_000 },
+    )
+    .toBe(true);
+  return heldAt;
+}
 
 // The ceilings must fit the global limit before any boot runs.
 const LIMIT_PROBLEMS = captureLimitProblems();
@@ -188,29 +235,31 @@ for (const boot of CAPTURE_BOOTS) {
         `CAPTURE_BOOT ${id} bootMs=${bootMs} uncoveredMs=${bootMs - (waitsGranted - grantedAtBootStart)} bootBudgetMs=${BOOT_WORK_BUDGET_MS} ceilingMs=${ceilingMs} refitMoved=${fitAfterFonts.x - fitAtBoot.x},${fitAfterFonts.y - fitAtBoot.y},${fitAfterFonts.scale - fitAtBoot.scale}`,
       );
       const entries: CaptureEntry[] = [];
-      for (const zoom of CAPTURE_ZOOMS) {
+      /** Capture one zoom in one pass: every tile of it, measured, as manifest entries. */
+      const captureAt = async (zoom: CaptureZoom, pass: CapturePass, heldTick: number): Promise<void> => {
         const zid = zoomId(zoom);
+        const where = pass === 'items' ? `${zid} items` : zid;
         const zoomStart = Date.now();
         let gestureMsMax = 0;
         let workMsMax = 0;
         let uncoveredMsMax = 0;
         // Tile 0's share is given before the zoom gesture, each later tile's before its pan.
-        share(TILE_WORK_BUDGET_MS, `${id} zoom=${zid} tile=0: ${TILE_WORK}`);
+        share(TILE_WORK_BUDGET_MS, `${id} zoom=${where} tile=0: ${TILE_WORK}`);
         let tileStart = Date.now();
         let grantedAtTileStart = waitsGranted;
         const zoomGestureStart = tileStart;
         const zoomCamera = zoom === 'boot' ? await cameraOf(page) : await zoomTo(page, zoom);
-        hold(`${id} zoom=${zid}: the zoom gesture`);
+        hold(`${id} zoom=${where}: the zoom gesture`);
         gestureMsMax = Date.now() - zoomGestureStart;
         if (zoom !== 'boot') {
-          expect(Math.abs(zoomCamera.scale - zoom), `${id} zoom=${zid}: the camera landed on the zoom asked for`).toBeLessThanOrEqual(ZOOM_TOLERANCE);
+          expect(Math.abs(zoomCamera.scale - zoom), `${id} zoom=${where}: the camera landed on the zoom asked for`).toBeLessThanOrEqual(ZOOM_TOLERANCE);
         }
         // The tile plan is made from tile 0's facts: where the board and the chrome sit at the
         // zoom's own camera.
         let plan: TileOffset[] = [{ dx: 0, dy: 0 }];
         let at: TileOffset = { dx: 0, dy: 0 };
         for (let tile = 0; tile < plan.length; tile++) {
-          const label = `${id} zoom=${zid} tile=${tile}`;
+          const label = `${id} zoom=${where} tile=${tile}`;
           let camera = zoomCamera;
           if (tile > 0) {
             const want = plan[tile];
@@ -233,7 +282,7 @@ for (const boot of CAPTURE_BOOTS) {
           await expectRenderLoopAlive(page, label, { boardHeld: true });
           hold(`${label}: the render health check`);
 
-          const png = `${id}/z-${zid}-t${tile}.png`;
+          const png = `${id}/z-${zid}${pass === 'items' ? '-items' : ''}-t${tile}.png`;
           const buf = await captureClip(page, { x: 0, y: 0, ...VIEWPORT }, join(CAPTURE_ROOT, png));
           hold(`${label}: the capture`);
           const workStart = Date.now();
@@ -251,7 +300,7 @@ for (const boot of CAPTURE_BOOTS) {
             boot.aa === 'on' ? { antialias: true, samples: expect.any(Number) } : { antialias: false, samples: 0 },
           );
           if (boot.aa === 'on') expect(facts.gl.samples, `${label}: an antialiased context has samples`).toBeGreaterThan(0);
-          expect(facts.tick, `${label}: the board is still held on the tick it paused on`).toBe(pausedAt);
+          expect(facts.tick, `${label}: the board is still held on the tick it stopped on`).toBe(heldTick);
 
           const image = PNG.sync.read(buf);
           expect([image.width, image.height], `${label}: the capture is the viewport in device px`).toEqual([
@@ -267,6 +316,7 @@ for (const boot of CAPTURE_BOOTS) {
 
           entries.push({
             cell: { ...boot, zoom },
+            pass,
             zoomId: zid,
             tile,
             png,
@@ -289,9 +339,34 @@ for (const boot of CAPTURE_BOOTS) {
         }
         // `uncoveredMsMax` is what TILE_WORK_BUDGET_MS is derived from: read it off a CI run.
         console.log(
-          `CAPTURE_TILES ${id} zoom=${zid} tiles=${plan.length} scale=${zoomCamera.scale} zoomMs=${Date.now() - zoomStart} gestureMsMax=${gestureMsMax} workMsMax=${workMsMax} uncoveredMsMax=${uncoveredMsMax} workBudgetMs=${TILE_WORK_BUDGET_MS}`,
+          `CAPTURE_TILES ${id} zoom=${where} tiles=${plan.length} scale=${zoomCamera.scale} zoomMs=${Date.now() - zoomStart} gestureMsMax=${gestureMsMax} workMsMax=${workMsMax} uncoveredMsMax=${uncoveredMsMax} workBudgetMs=${TILE_WORK_BUDGET_MS}`,
         );
-      }
+      };
+      for (const zoom of CAPTURE_ZOOMS) await captureAt(zoom, 'board', pausedAt);
+
+      // THE ITEMS PASS. Pause drains the board before it holds, so the board pass above has no item
+      // in flight, which keeps dots off every belt measurement. Item dots are graded on a second
+      // hold: play until items are on the belts, then take one Step, which runs one tick and holds
+      // with the items where they are. The dot zooms are captured again on that hold.
+      share(ITEMS_WORK_BUDGET_MS, `${id}: play until items are on the belts, then hold them with one Step`);
+      await page.evaluate(() => (window as unknown as { __fabrico?: { pinClock(n: number | null): void } }).__fabrico?.pinClock(null));
+      await resumeIfPaused(page);
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { __fabrico: { itemDots(): unknown[] } }).__fabrico.itemDots().length), {
+          message: `${id}: items reach the belts while the board plays`,
+          intervals: [200],
+          timeout: 30_000,
+        })
+        .toBeGreaterThanOrEqual(ITEMS_PASS_MIN_DOTS);
+      await page.getByRole('button', { name: 'Step' }).click();
+      const steppedAt = await settleHeldTick(page, `${id} items pass`);
+      await page.evaluate((n) => {
+        const hook = (window as unknown as { __fabrico?: { pinClock(n: number | null): void } }).__fabrico;
+        if (hook === undefined) throw new Error('window.__fabrico is not installed');
+        hook.pinClock(n);
+      }, steppedAt);
+      hold(`${id} items pass: the Step`);
+      for (const zoom of MARKER_BOUND_ZOOMS) await captureAt(zoom, 'items', steppedAt);
       const manifest: CaptureManifest = { boot, entries };
       writeFileSync(join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
       errors.assertNone(`${id} after the last capture`);

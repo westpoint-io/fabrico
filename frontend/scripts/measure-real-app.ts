@@ -342,7 +342,7 @@ async function main(): Promise<void> {
           cam = await settled(() => p.evaluate<Camera>(CAMERA), sameCamera, `zoom=${zid}: the wheel`);
         }
         if (Math.abs(cam.scale - zoom) > cz.ZOOM_TOLERANCE) throw new Error(`zoom=${zid}: the camera reads ${cam.scale} after a reset and two wheels`);
-        const want = matchCameras?.entries.find((e) => e.cell.zoom === zoom && e.tile === 0)?.camera;
+        const want = matchCameras?.entries.find((e) => e.cell.zoom === zoom && e.pass === 'board' && e.tile === 0)?.camera;
         if (matchCameras !== null && want === undefined) throw new Error(`zoom=${zid}: --camera-from has no tile 0 at this zoom`);
         if (want !== undefined) {
           // A pan wheel moves the board by minus its delta (the pan branch of the wheel handler).
@@ -379,7 +379,7 @@ async function main(): Promise<void> {
         const image = crop(root, cropW, cropH);
         if (tile === 0) {
           first = facts;
-          const tiles = matchCameras?.entries.filter((e) => e.cell.zoom === zoom).sort((a, b) => a.tile - b.tile);
+          const tiles = matchCameras?.entries.filter((e) => e.cell.zoom === zoom && e.pass === 'board').sort((a, b) => a.tile - b.tile);
           plan =
             tiles === undefined || zoom === 'boot'
               ? cz.tilePlan(facts, viewport)

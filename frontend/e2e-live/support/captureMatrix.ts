@@ -41,11 +41,34 @@ export interface CaptureCell extends CaptureBoot {
  * - `cap-in-cell`: a belt end cap is no wider than one cell (STRK-03).
  * - `belt-band`: the lane between a straight belt tile's rails reads the band colour, one ramp step
  *   off the board, and no column along a run reads the board colour (STRK-04).
+ * - `dot-in-cell`: an item dot is no wider than its cell, nor than the size table's marker bound,
+ *   `ceil(MARKER_MAX_ACROSS x q) + 1` device px (STRK-03).
  */
-export type PropertyId = 'outline-sides' | 'glyph-strokes' | 'fault-ring' | 'belt-dash' | 'rail-vs-outline' | 'cap-in-cell' | 'belt-band';
+export type PropertyId = 'outline-sides' | 'glyph-strokes' | 'fault-ring' | 'belt-dash' | 'rail-vs-outline' | 'cap-in-cell' | 'belt-band' | 'dot-in-cell';
 
 /** Every property, in the order the grading project generates its tests. */
-export const PROPERTY_IDS: readonly PropertyId[] = ['outline-sides', 'glyph-strokes', 'fault-ring', 'belt-dash', 'rail-vs-outline', 'cap-in-cell', 'belt-band'];
+export const PROPERTY_IDS: readonly PropertyId[] = ['outline-sides', 'glyph-strokes', 'fault-ring', 'belt-dash', 'rail-vs-outline', 'cap-in-cell', 'belt-band', 'dot-in-cell'];
+
+/**
+ * The zooms the size table's marker bound is graded at: below zoom 1, where markers grow to keep
+ * their size on screen and the 0.35-cell cap is what stops them.
+ */
+export const MARKER_BOUND_ZOOMS: readonly number[] = [0.25, 0.5, 0.75];
+
+/**
+ * Which of a boot's two capture passes a property is graded from.
+ *
+ * - `board`: the board after the toolbar's Pause. Pause drains the board before it holds, so no
+ *   item is in flight and nothing on a belt is masked by a dot. Every property but `dot-in-cell`.
+ * - `items`: the board held by one Step taken while it plays, so the items in flight stay on their
+ *   belts. Captured at `MARKER_BOUND_ZOOMS` only, and graded for `dot-in-cell` only.
+ */
+export type CapturePass = 'board' | 'items';
+
+/** The pass a property's cells are graded from. */
+export function capturePassFor(property: PropertyId): CapturePass {
+  return property === 'dot-in-cell' ? 'items' : 'board';
+}
 
 /**
  * The fractional pixel ratio the capture set boots at besides 1 and 2: the `devicePixelRatio` read
@@ -231,11 +254,13 @@ export function machinesDrawnAsVectors(zoom: CaptureZoom): boolean {
  */
 export interface CaptureEntry {
   cell: CaptureCell;
+  /** The pass the capture belongs to; a cell's tiles are the entries of its property's pass. */
+  pass: CapturePass;
   /** The zoom's token in test titles and on the page (`zoomId`). */
   zoomId: string;
   /** The tile's place in its zoom's tile order, from 0. */
   tile: number;
-  /** The PNG, relative to `CAPTURE_ROOT`. */
+  /** The PNG, relative to `CAPTURE_ROOT`: `z-<zoom>-t<tile>.png`, or `z-<zoom>-items-t<tile>.png` in the items pass. */
   png: string;
   /** The camera scale the board's own fit landed on at this boot, read before any wheel. */
   bootScale: number;
@@ -254,7 +279,7 @@ export interface CaptureEntry {
   /**
    * Per property, every subject the scene holds for it, whether or not this tile could read it:
    * machine ids (`outline-sides`), Factory glyph node ids, `<node>:fault-<port>`,
-   * `<belt>:tile-<n>`, `<belt>:rail`, `<belt>:collar-<n>`. The grade takes the union over a cell's
+   * `<belt>:tile-<n>`, `<belt>:rail`, `<belt>:collar-<n>`, `dot-<index in itemDots>`. The grade takes the union over a cell's
    * tiles, so a subject no tile measured is an offender, and a cell with no subject at all fails.
    */
   subjects: Record<PropertyId, string[]>;
@@ -287,6 +312,7 @@ export function outlineSidesPromisedAt(zoom: CaptureZoom): boolean {
  *   no stroke under a device pixel at any zoom; a rail is compared with an outline, which only
  *   exists there).
  * - `belt-dash`, `cap-in-cell` and `belt-band`: every zoom (belts draw at every zoom).
+ * - `dot-in-cell`: zooms 0.25, 0.5 and 0.75 (`MARKER_BOUND_ZOOMS`), where dots grow.
  */
 export function propertyGradedAt(property: PropertyId, zoom: CaptureZoom): boolean {
   switch (property) {
@@ -300,6 +326,8 @@ export function propertyGradedAt(property: PropertyId, zoom: CaptureZoom): boole
     case 'cap-in-cell':
     case 'belt-band':
       return true;
+    case 'dot-in-cell':
+      return typeof zoom === 'number' && MARKER_BOUND_ZOOMS.includes(zoom);
   }
 }
 
