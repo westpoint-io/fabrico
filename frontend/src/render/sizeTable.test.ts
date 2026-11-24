@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { W, chassisBand, deviceOutline, quantumOf } from './sizeTable.ts';
+import { MARKER_MAX_ACROSS, SIZE_TABLE, W, chassisBand, deviceOutline, markerAcross, quantumOf } from './sizeTable.ts';
 
 // sizeTable.test.ts - the size table's rules, driven with plain numbers.
 //
@@ -91,5 +91,109 @@ describe('chassisBand, where the drawn chassis sits in device px from the cell e
   });
   it('at quantum 2 the band runs from 4 to 10', () => {
     expect(chassisBand(2)).toEqual({ outer: 4, inner: 10 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The full table. Every expected number below is copied by hand from the design's "Device px at
+// the named zooms" tables for ratios 1 and 2, at zoom 0.25, 1 and 4.
+// ---------------------------------------------------------------------------
+
+type EntryName = keyof typeof SIZE_TABLE;
+
+/** Device px for one entry at zoom 0.25, 1 and 4, at ratio `dpr`. */
+function at(name: EntryName, dpr: number): number[] {
+  return [0.25, 1, 4].map((z) => {
+    const v = SIZE_TABLE[name].device(z, dpr);
+    // Markers are drawn sizes, read to one decimal like the design table.
+    return SIZE_TABLE[name].role === 'marker' ? Math.round(v * 10) / 10 : v;
+  });
+}
+
+describe('the size table at zoom 0.25, 1 and 4', () => {
+  it('the chassis outline is 1 / 3 / 12 device px at ratio 1 and 2 / 6 / 24 at ratio 2', () => {
+    expect(at('chassisOutline', 1)).toEqual([1, 3, 12]);
+    expect(at('chassisOutline', 2)).toEqual([2, 6, 24]);
+  });
+  it('glyph strokes, label borders, the selection outline and the alert ring are 1 / 2 / 8 and 1 / 4 / 16', () => {
+    for (const name of ['glyphStroke', 'labelBorder', 'selection', 'alertRing'] as const) {
+      expect(at(name, 1), name).toEqual([1, 2, 8]);
+      expect(at(name, 2), name).toEqual([1, 4, 16]);
+    }
+  });
+  it('the hover ring is 1 / 1 / 4 and 1 / 2 / 8', () => {
+    expect(at('hoverRing', 1)).toEqual([1, 1, 4]);
+    expect(at('hoverRing', 2)).toEqual([1, 2, 8]);
+  });
+  it('the rotate-handle ring is 1 / 2 / 6 and 1 / 3 / 12', () => {
+    expect(at('rotateRing', 1)).toEqual([1, 2, 6]);
+    expect(at('rotateRing', 2)).toEqual([1, 3, 12]);
+  });
+  it('nub strokes are 1 / 1 / 5 and 1 / 3 / 10', () => {
+    expect(at('nubStroke', 1)).toEqual([1, 1, 5]);
+    expect(at('nubStroke', 2)).toEqual([1, 3, 10]);
+  });
+  it('the belt tread is 1 / 2 / 8 and 1 / 4 / 16', () => {
+    expect(at('treadBand', 1)).toEqual([1, 2, 8]);
+    expect(at('treadBand', 2)).toEqual([1, 4, 16]);
+  });
+  it('the plug stem is 2 / 8 / 32 and 4 / 16 / 64', () => {
+    expect(at('plugStem', 1)).toEqual([2, 8, 32]);
+    expect(at('plugStem', 2)).toEqual([4, 16, 64]);
+  });
+  it('the rail is 1 / 1 / 4 and 1 / 2 / 8', () => {
+    expect(at('rail', 1)).toEqual([1, 1, 4]);
+    expect(at('rail', 2)).toEqual([1, 2, 8]);
+  });
+  it('the lane is 6 / 20 / 80 and 10 / 40 / 160', () => {
+    expect(at('lane', 1)).toEqual([6, 20, 80]);
+    expect(at('lane', 2)).toEqual([10, 40, 160]);
+  });
+  it('the cable is 1 / 2 / 8 and 2 / 4 / 16', () => {
+    expect(at('cable', 1)).toEqual([1, 2, 8]);
+    expect(at('cable', 2)).toEqual([2, 4, 16]);
+  });
+  it('the belt cap is 3.0 / 12.0 / 48.0 and 6.0 / 24.0 / 96.0 across', () => {
+    expect(at('beltCap', 1)).toEqual([3, 12, 48]);
+    expect(at('beltCap', 2)).toEqual([6, 24, 96]);
+  });
+  it('the item dot is 2.8 / 4.8 / 19.2 and 5.6 / 9.6 / 38.4 across', () => {
+    expect(at('itemDot', 1)).toEqual([2.8, 4.8, 19.2]);
+    expect(at('itemDot', 2)).toEqual([5.6, 9.6, 38.4]);
+  });
+  it('the junction collar is 4.0 / 16.0 / 64.0 and 8.0 / 32.0 / 128.0 across', () => {
+    expect(at('collar', 1)).toEqual([4, 16, 64]);
+    expect(at('collar', 2)).toEqual([8, 32, 128]);
+  });
+});
+
+describe('the size table rules hold across the named zooms', () => {
+  const ZOOMS = [0.25, 0.5, 0.75, 1, 1.3027, 2, 2.8853387774251424, 4];
+  const RATIOS = [1, 1.181793212890625, 2];
+
+  it('every entry is at least 1 device px at zoom 0.25 and ratio 1', () => {
+    for (const name of Object.keys(SIZE_TABLE) as EntryName[]) {
+      expect(SIZE_TABLE[name].device(0.25, 1), name).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('a rail or a cable is never wider than the chassis outline at the same quantum', () => {
+    for (const z of ZOOMS) {
+      for (const r of RATIOS) {
+        const outline = SIZE_TABLE.chassisOutline.device(z, r);
+        expect(SIZE_TABLE.rail.device(z, r), `rail at zoom ${z} ratio ${r}`).toBeLessThanOrEqual(outline);
+        expect(SIZE_TABLE.cable.device(z, r), `cable at zoom ${z} ratio ${r}`).toBeLessThanOrEqual(outline);
+      }
+    }
+  });
+
+  it('the item dot is 4.8 world px across at zoom 1 and stops at 11.2, the 0.35-cell cap, at zoom 0.25', () => {
+    expect(MARKER_MAX_ACROSS).toBeCloseTo(11.2, 9);
+    expect(markerAcross(SIZE_TABLE.itemDot.native, 1)).toBeCloseTo(4.8, 9);
+    expect(markerAcross(SIZE_TABLE.itemDot.native, 0.25)).toBeCloseTo(11.2, 9);
+  });
+
+  it('the belt cap stays 12 world px across at zoom 0.25, 0.999, 1 and 4', () => {
+    for (const z of [0.25, 0.999, 1, 4]) expect(markerAcross(SIZE_TABLE.beltCap.native, z), `zoom ${z}`).toBe(12);
   });
 });
