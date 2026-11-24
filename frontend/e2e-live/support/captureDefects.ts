@@ -92,8 +92,15 @@ export interface DeclaredDefect {
  * reads blends of the band and the rail ink on the lane row beside a rail, from the page's
  * compositing, with no board-coloured column and no unmeasured tile. The status strip under the
  * toolbar is chrome for the tile picker now, so the two ratio-1.1818 full-screen boot outline rows
- * lost machines 3 and 7, which read clean in the tile that measures them. 36 rows in all. Widths
- * are device px.
+ * lost machines 3 and 7, which read clean in the tile that measures them. 36 rows in all.
+ *
+ * Since the belt tread floors its band at one device pixel with both edges on whole device pixels,
+ * the low-zoom tick draws one device row at zoom 0.25 and both belt-dash rows (zoom 0.25 at ratios
+ * 1 and 1.1818) are gone. The belt-band row at ratio 1.1818, antialiasing on, zoom 1 is gone too:
+ * that cell reads only the band once the tread's edges sit on whole device pixels. Before, the tread
+ * drew 1.18 device px either side of the centre, so with antialiasing on its edge rows were partly
+ * covered, and the measurer reads up to one pixel short of the tread. 33 rows in all. Widths are
+ * device px.
  */
 export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   {
@@ -270,35 +277,6 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '3:fault-1', '4:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
     why: 'ratio 1.1818, antialiasing on, zoom 0.5: 6 bare fault rings fail on the hole alone, filled on 2 of 17 rays each (the rays at 45 degrees), with no gap and effective widths of 1.547 to 1.618 device px; machine 5 passes. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The closing plan reports it as open',
-  },
-  {
-    property: 'belt-dash',
-    dpr: 1,
-    aa: 'shipped',
-    zoom: 0.25,
-    fixes: 'STRK-02',
-    offenders: [
-      '20:tile-2', '21:tile-1', '22:tile-1', '25:tile-2', '25:tile-3', '26:tile-1', '26:tile-2', '26:tile-3',
-      '27:tile-1', '28:tile-1', '28:tile-3',
-    ],
-    why: 'ratio 1, antialiasing as shipped, zoom 0.25: 11 straight tiles show no tick or a broken one (below the tread detail cut each tile draws one tick 16 world px long), dark px of the px read: belt 20 tile 2 1 of 1; belt 21 tile 1 1 of 1; belt 22 tile 1 1 of 1; belt 25 tile 2 1 of 1; belt 25 tile 3 1 of 1; belt 26 tile 1 1 of 1; belt 26 tile 2 1 of 1; belt 26 tile 3 1 of 1; belt 27 tile 1 1 of 1; belt 28 tile 1 1 of 1; belt 28 tile 3 1 of 1',
-  },
-  {
-    property: 'belt-dash',
-    dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
-    zoom: 0.25,
-    fixes: 'STRK-02',
-    offenders: [
-      '20:tile-2',
-      '21:tile-1',
-      '22:tile-1',
-      '25:tile-2', '25:tile-3',
-      '26:tile-1', '26:tile-2', '26:tile-3',
-      '27:tile-1',
-      '28:tile-1', '28:tile-3',
-    ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.25: 11 straight tiles fail with the camera translate on whole device pixels (device px): belt 20 tile 2 (cell 12,2, tick): 1 gap in the tick, the longest 2 px (2 px read); belt 21 tile 1 (cell 12,4, tick): 1 gap in the tick, the longest 2 px (2 px read); belt 22 tile 1 (cell 5,6, tick): 1 gap in the tick, the longest 2 px (2 px read); belt 25 tile 2 (cell 17,3, tick): 1 gap in the tick, the longest 2 px (2 px read); belt 25 tile 3 (cell 18,3, tick): 1 gap in the tick, the longest 2 px (2 px read); belt 26 tile 1 (cell 21,0, tick): 1 gap in the tick, the longest 2 px (2 px read); belt 26 tile 2 (cell 22,0, tick): 1 gap in the tick, the longest 2 px (2 px read); belt 26 tile 3 (cell 23,0, tick): 1 gap in the tick, the longest 2 px (2 px read); belt 27 tile 1 (cell 23,3, tick): 1 gap in the tick, the longest 2 px (2 px read); belt 28 tile 1 (cell 22,5, tick): 1 gap in the tick, the longest 1 px (1 px read); belt 28 tile 3 (cell 23,6, tick): 1 gap in the tick, the longest 2 px (2 px read)',
   },
   {
     property: 'cap-in-cell',
@@ -510,20 +488,6 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '28:band-1',
     ],
     why: 'ratio 1.1818, antialiasing on, zoom 0.75: 25 of 31 straight tiles read 23 to 50 lane px (of 190 to 420 read per tile) off the band colour 0x2a2f3a, most often 0x3d434f, 0x3c414d, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
-  },
-  {
-    property: 'belt-band',
-    dpr: FRACTIONAL_DPR,
-    aa: 'on',
-    zoom: 1,
-    fixes: 'STRK-04',
-    offenders: [
-      '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
-      '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
-      '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
-      '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
-    ],
-    why: 'ratio 1.1818, antialiasing on, zoom 1: 31 of 31 straight tiles read 10 to 48 lane px (of 422 to 760 read per tile) off the band colour 0x2a2f3a, most often 0x4b515e, 0x4b515d, 0x505663, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the closing walk checks them on the real binary',
   },
   {
     property: 'belt-band',

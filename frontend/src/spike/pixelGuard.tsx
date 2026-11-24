@@ -408,11 +408,11 @@ const RAIL_SCALES: readonly number[] = [0.75, 0.8, 0.85, 0.9, 0.95, 1];
 /**
  * The camera's MINIMUM-ZOOM CLAMP, mirrored from `belts.ts MIN_SCALE`.
  *
- * Probed once, outside the six gate scales, to MEASURE the one hazard the device rule
- * deliberately cannot reach: at DPR 1 this quantum makes the 2 world px tread band half
- * a device pixel, and a band narrower than one device pixel may contain no pixel centre
- * at all. Below the LOD cut it is the bold tick's band, which is what a player actually
- * sees at that zoom.
+ * Probed once, outside the six gate scales, for the low-zoom tread: at DPR 1 this quantum
+ * makes the 2 world px tread band half a device pixel, which with antialiasing off covers
+ * no pixel centre. The tread now floors its band at one device pixel
+ * (`beltGeometry.ts treadBandAt`), and this probe is where that is measured. Below the
+ * LOD cut it is the bold tick's band, which is what a player actually sees at that zoom.
  */
 const RAIL_MIN_ZOOM_CLAMP = 0.25;
 
@@ -479,12 +479,10 @@ interface RailReport {
   /**
    * The TREAD band on the tile centreline, measured on the same terms as the rails.
    *
-   * It is here for ONE reason: the 2 world px tread band is at least one device pixel
-   * wide only while the quantum is at or above 0.5, and the camera's minimum-zoom clamp
-   * allows 0.25 at DPR 1. The device rule deliberately does not reach the tread - the
-   * tread lives inside the SCALE-FREE cached contexts and applying the rule to it would
-   * make that geometry scale-dependent, which is the property this whole plan exists to
-   * preserve. So the hazard is MEASURED and RAISED rather than silently carried.
+   * It is here for the low-zoom tick: an unfloored 2 world px band is under one device
+   * pixel below quantum 0.5, and the camera's minimum-zoom clamp allows 0.25 at DPR 1.
+   * The tread takes the one-device-pixel floor, and `belt-rail-continuity.spec.ts` reads
+   * this report at the clamp to hold the tick to the columns it spans.
    */
   readonly tread: RailBandReport | null;
   /** Per-join seam windows. Present for EVERY run, straight and bent alike. */

@@ -1,5 +1,6 @@
 import { test, expect, type Browser } from '@playwright/test';
 import { BELT_GEOM, CELL } from '../shared/geometry';
+import { TICK_HALF } from '../src/render/synth/beltGeometry';
 
 // THE BELT RAIL-CONTINUITY GATE (BELT-05 - plan 61-09).
 //
@@ -365,57 +366,52 @@ test('the CONTROL breaks the same joins, on the bends as well as on the straight
 });
 
 // ---------------------------------------------------------------------------
-// THE ONE HAZARD THE DEVICE RULE DELIBERATELY CANNOT REACH (plan 61-09)
+// THE LOW-ZOOM TREAD TICK AT THE MINIMUM-ZOOM CLAMP
 // ---------------------------------------------------------------------------
 //
-// THE ARITHMETIC. The tread band is 2 WORLD px across flow, so it is at least one device
-// pixel wide only while the quantum is at or above 0.5. The full-detail band never goes
-// below 0.75 (the LOD cut), so the full-detail tread is safe. The LOW-ZOOM tick is
-// selected below that cut, and the camera's minimum-zoom clamp (`belts.ts MIN_SCALE`)
-// allows a quantum of 0.25 at DPR 1 - where the band is HALF a device pixel and can
-// contain no pixel centre at all.
+// The tread band is 2 world px across flow. Below the LOD cut the belt draws the bold
+// low-zoom tick instead of the marching dash, and the camera's minimum-zoom clamp
+// (`belts.ts MIN_SCALE`) allows a quantum of 0.25 at DPR 1, where 2 world px is half a
+// device pixel. Drawn at that width with antialiasing off, the tick covered no pixel
+// centre and vanished: 0 of 80 device columns on this run.
 //
-// IT IS NOT FIXED HERE, AND THE REASON IS A PROPERTY OF THE DESIGN RATHER THAN OF THE
-// CALENDAR. The tread lives inside the SCALE-FREE cached contexts. Applying the device
-// rule to it would make the tread geometry scale-dependent, which is exactly the
-// property plan 61-09 spent its whole argument preserving (it is why the rails LEFT
-// those contexts instead of the contexts acquiring a quantum). Fixing it would need the
-// tread to move out too, which is a different design.
+// The tread now takes the quantum (`beltGeometry.ts treadBandAt`): its band is
+// `max(1, round(2 * q))` device px with both edges on whole device pixels around the
+// snapped tile centre. At 0.25 that is one device row, and each tile's tick spans
+// `2 * TICK_HALF * q` = 4 device columns.
 //
-// OWNER: plan 61-08, for a `WINDOWS.md` row.
+// This case reads the shipped tread on the ten-tile straight run at the clamp and holds
+// it to exactly the columns the ten ticks span, with the nine gaps between them. The
+// rails are read too, so a regression that blanks the whole belt at low zoom fails here
+// rather than passing as "no tread".
 const LOW_ZOOM_CLAMP = 0.25;
 
-test('RAISED, not fixed: the low-zoom TREAD band at the minimum-zoom clamp', async ({
-  browser,
-}) => {
+test('the low-zoom tread tick survives at the minimum-zoom clamp', async ({ browser }) => {
   const reports = await readReports(browser);
   const r = pick(reports, 'straight', LOW_ZOOM_CLAMP, 'shipped');
   const tread = r.tread as RailBandReport;
   expect(tread, 'the fixture must measure the tread band at the clamp').toBeTruthy();
+  expect(r.width, 'the run is 80 device px wide at the clamp').toBe(80);
 
-  // THE MEASURED NUMBER, RECORDED AS AN ASSERTION so the finding cannot rot into prose.
-  // **IF THIS CASE EVER REDDENS, THE HAZARD HAS BEEN FIXED** - close the WINDOWS row and
-  // update this case deliberately. Do NOT re-bless the number to make it pass again.
-  expect(tread.present, `the low-zoom tread band at quantum ${LOW_ZOOM_CLAMP}`).toBe(false);
-  expect(tread.columns, 'device columns carrying the low-zoom tread band').toBe(0);
-  expect(r.width, 'the run really is 80 device px wide at the clamp').toBe(80);
+  // Each tile's tick runs TICK_HALF either side of its centre, which `belts.ts` snaps to a
+  // whole device pixel; at the clamp both tick ends land on whole device pixels too.
+  const tiles = r.width / (CELL * LOW_ZOOM_CLAMP);
+  expect(tiles, 'the straight run is ten tiles').toBe(10);
+  const perTick = 2 * TICK_HALF * LOW_ZOOM_CLAMP;
+  expect(perTick, 'device columns one tick spans at the clamp').toBe(4);
+  expect(tread.present, `the low-zoom tread at quantum ${LOW_ZOOM_CLAMP}`).toBe(true);
+  expect(tread.columns, 'device columns carrying the low-zoom tread').toBe(tiles * perTick);
+  expect(tread.gaps, 'the dark columns between the ten ticks').toBe(
+    (tiles - 1) * (CELL * LOW_ZOOM_CLAMP - perTick),
+  );
+  // One device row, the floored band.
+  expect(tread.rows, 'the tick is one device row tall at the clamp').toHaveLength(1);
 
-  // THE RAILS, BY CONTRAST, SURVIVE THERE - which is what says the hazard is about the
-  // TREAD and not about low zoom in general, and that the rail fix reaches below the six
-  // gate scales even though the gate does not assert there.
+  // The rails survive there as well.
   const north = r.north as RailBandReport;
   const south = r.south as RailBandReport;
   expect(north.present, 'the north rail at the minimum-zoom clamp').toBe(true);
   expect(south.present, 'the south rail at the minimum-zoom clamp').toBe(true);
   expect(north.columns).toBe(north.total);
   expect(south.columns).toBe(south.total);
-
-  // AND THE THRESHOLD, as arithmetic rather than as a claim: the band is BELT_GEOM.band
-  // world px, so it clears one device pixel exactly when the quantum reaches 1/band.
-  expect(BELT_GEOM.band).toBe(2);
-  expect(1 / BELT_GEOM.band).toBe(0.5);
-  expect(LOW_ZOOM_CLAMP).toBeLessThan(1 / BELT_GEOM.band);
-  // ... while the LOD cut floors the FULL-detail quantum at 0.75, safely above it.
-  expect(24 / CELL).toBe(0.75);
-  expect(24 / CELL).toBeGreaterThan(1 / BELT_GEOM.band);
 });

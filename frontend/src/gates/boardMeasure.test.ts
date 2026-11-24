@@ -1024,6 +1024,34 @@ describe('belt dash: no gap in a straight tile dash or its low-zoom tick', () =>
     expect(g.offenders.map((o) => o.key)).toEqual(['7:tile-1']);
   });
 
+  it('at the minimum-zoom clamp, passes the one-row floored tick on either side of the centre and fails a missing tick', () => {
+    // At scale 0.25 the tile centres sit at device x 12, 20, 28 on row 12. The floored tread is
+    // one device row on the band's far side of the centre: row 12 for a tile drawn unrotated, row
+    // 11 for one turned half a turn (the middle tile here). A tick is 4 px, x c-2 to c+1. Rails:
+    // north on row 9, south on row 14.
+    const quarter = facts({ camera: { x: 0, y: 0, scale: 0.25 }, nodes: [], belts: [DASH_BELT] });
+    const paintTick = (img: DecodedImage, missing?: number): void => {
+      for (let x = 8; x < 32; x++) {
+        paint(img, x, 9, TREAD_INK);
+        paint(img, x, 14, TREAD_INK);
+      }
+      [12, 20, 28].forEach((c, i) => {
+        if (i !== missing) for (let x = c - 2; x < c + 2; x++) paint(img, x, i === 1 ? 11 : 12, TREAD_INK);
+      });
+    };
+    const clean = blank();
+    paintTick(clean);
+    const rows = measureBeltDash(clean, quarter, DASH_BELT);
+    expect(rows[0].mode).toBe('tick');
+    for (const r of rows) expect(r.stroke, `tile ${r.tile}`).toMatchObject({ measured: true, gaps: 0, core: 1 });
+    expect(gradeBeltDash(rows, AT_QUARTER, false).offenders).toEqual([]);
+
+    const img = blank();
+    paintTick(img, 2);
+    const g = gradeBeltDash(measureBeltDash(img, quarter, DASH_BELT), AT_QUARTER, false);
+    expect(g.offenders.map((o) => o.key)).toEqual(['7:tile-2']);
+  });
+
   it('reads a tile fully under a cable as not measured, and the grade counts it as unmeasured', () => {
     const img = blank();
     dashBelt(img);

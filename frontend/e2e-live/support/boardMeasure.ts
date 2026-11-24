@@ -22,7 +22,7 @@ import {
 import type { BeltView, NodeView } from '../../src/protocol/decode';
 import { CABLE_WIDTH } from '../../src/render/cableGeometry';
 import { DOT_SIZE, itemDotGrow, snapToDevicePixel } from '../../src/render/layers/items';
-import { railBandAt, straightTickCommands } from '../../src/render/synth/beltGeometry';
+import { railBandAt, straightTickCommands, treadBandAt } from '../../src/render/synth/beltGeometry';
 import type { DecodedImage } from './canvasDots';
 import type { CaptureBelt, CaptureFacts, CaptureNode, CapturePort, CaptureRect } from './captureFacts';
 import { isBootZoom, machinesDrawnAsVectors, shippedConst, treadDrawnAsDash, zoomId, type CaptureCell, type PropertyId } from './captureMatrix';
@@ -1459,11 +1459,13 @@ export function beltMasks(facts: CaptureFacts): MaskRect[] {
 // The belt dash and its low-zoom tick (belt-dash, STRK-02)
 // ---------------------------------------------------------------------------
 //
-// A straight tile draws a 2 px centreline tread (`BELT_GEOM.band`): at `treadDrawnAsDash` zooms a
-// marching dash, 10 on and 6 off, and below that one static tick on the tile centre
+// A straight tile draws a 2 px centreline tread (`BELT_GEOM.band`), floored at one device pixel
+// with its edges on whole device pixels (`treadBandAt`): at `treadDrawnAsDash` zooms a marching
+// dash, 10 on and 6 off, and below that one static tick on the tile centre
 // (`straightTickCommands`). The measurer walks the tile's centreline one device pixel at a time.
-// At each step it reads the pixels across the tread band against the floor halfway out to the
-// rail, and the step is ink when any of them reaches coverage FRINGE_MIN. Corners are out of scope.
+// At each step it reads the pixels across the drawn tread band against the floor halfway out to
+// the rail, and the step is ink when any of them reaches coverage FRINGE_MIN. Corners are out of
+// scope.
 //
 // The march phase isn't needed. A tile is two whole dash periods long, so in the dash pattern every
 // unclipped dark run between two inked runs is one gap long (`BELT_GEOM.gap`). A shorter one is a
@@ -1510,14 +1512,23 @@ function dashColumns(
     lo = cAlong + Math.min(...tickXs) * q + 1;
     hi = cAlong + Math.max(...tickXs) * q - 1;
   }
-  const bh = (BELT_GEOM.band / 2) * q;
+  // The drawn band's edges in device px from the snapped centre, from the renderer's own rule
+  // (`treadBandAt`). An odd width sits one pixel further on the band's far side (W 1 is 0..+1,
+  // W 3 is -1..+2), and the tile's rotation decides which screen side that is: a tile flowing the
+  // other way draws the band mirrored. So the window is the band and its mirror together,
+  // `-hi..+hi`, and the floor is read outside both.
+  const half = treadBandAt(q).hi * q;
   const rb = railBandAt(q);
   const window: number[] = [];
-  for (let p = Math.floor(cAcross - bh - 1); p <= Math.ceil(cAcross + bh + 1); p++) {
-    if (p + 0.5 >= cAcross - bh - 0.5 && p + 0.5 <= cAcross + bh + 0.5) window.push(p);
+  // A row is in the window when its centre lies inside that span, with a quarter pixel of slack
+  // for a centre that is not exactly whole. The band's edges are on whole device pixels, so no
+  // antialiased fringe reaches past them, and a wider window would reach the rail at the clamp.
+  for (let p = Math.floor(cAcross - half - 1); p <= Math.ceil(cAcross + half + 1); p++) {
+    if (p + 0.5 >= cAcross - half - 0.25 && p + 0.5 <= cAcross + half + 0.25) window.push(p);
   }
   if (window.length === 0) window.push(Math.floor(cAcross));
-  const f = (bh + (rb.d - rb.t)) / 2;
+  // The floor is read halfway from the band's outer edge out to the rail's inner edge.
+  const f = (half + (rb.d - rb.t)) / 2;
   const floorHi = Math.max(Math.floor(cAcross + f), Math.max(...window) + 1);
   const floorLo = Math.min(Math.floor(cAcross - f), Math.min(...window) - 1);
   const cols: DashColumn[] = [];
