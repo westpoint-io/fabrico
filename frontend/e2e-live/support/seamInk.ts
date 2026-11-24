@@ -21,10 +21,12 @@ import { EMPTY_FLOOR_BODY, EMPTY_FLOOR_HEADING } from '../../src/chrome/configCo
 export type Box = readonly [number, number, number, number];
 
 /**
- * THE INK SIGNATURE, and why it reads these two boxes. The belt lane is HOLLOW: two 1 px
- * rails `laneHalf` 10 either side of the centreline, painted on the board's own ground
- * colour, plus a centreline dash that marches with the render clock (`BELT_GEOM`,
- * `shared/geometry.ts`). So the signature reads RAILS, never the centreline:
+ * THE INK SIGNATURE, and why it reads these two boxes. A belt is two 1 px rails `laneHalf` 10
+ * either side of the centreline over a lane filled with `ramp[1]`, plus a centreline dash that
+ * marches with the render clock (`BELT_GEOM`, `shared/geometry.ts`). The fill is 15, 16 and 19
+ * levels off the ground per channel, inside `INK_TOLERANCE`, so it doesn't count as ink and the
+ * corner-against-T reading below is the same as on a lane with no fill. So the signature reads
+ * RAILS, never the centreline:
  *
  *   - S, by the SOUTH edge east of centre, x 18..30, y 24..30; E, by the EAST edge south
  *     of centre, x 24..30, y 18..30 (world px inside the tile).

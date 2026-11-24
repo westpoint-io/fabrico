@@ -520,6 +520,28 @@ paragraph transcribes that Phase 61 DID move - `elbowR` 15 -> 16, `laneHalf` 14 
 2026-08-09), which is the only instrument that could move them. The `4.8px ringless item dot`
 keeps its LOOK and changes only its representation (see the restatement block above).
 
+**RE-LOCKED BY PHASE 108, 2026-11-24 - the belt lane is now filled.** The Phase 53 lock above
+says the rails sit "over a hollow interior", which is axis 2's `ramp[0]` interior, the same colour
+as the board. Zoomed out, a belt drawn that way is two hairlines on the board and a run is hard to
+follow. The maintainer chose a filled lane from a mock on 2026-11-23, and this supersedes the hollow
+interior of axis 2 (D-01). What changed:
+
+- The lane between the rails is filled with `ramp[1]` `#2a2f3a`, rail outer edge to rail outer
+  edge, at every zoom, on straights and corners. The fill sits under the rails and the dash.
+- The plug stem, the 8 px bar from a belt's end tile to the machine's nub, moved from `ramp[1]` to
+  `ramp[0]`. In `ramp[1]` it would have vanished into the fill (1.00:1). In `ramp[0]` it reads as a
+  dark socket and the caps keep their contrast.
+- The rails, the dash, the caps (Out `ramp[4]`, In `ramp[3]`, fault exit a `ramp[3]` ring) and the
+  collar didn't change. Rails and dash keep drawing at every zoom.
+
+Contrasts on the locked ramp: the band against the board is 1.23:1, the rails and dash on the band
+6.85:1 (they were 8.44:1 on the hollow lane, and the rail's outer edge is still 8.44:1 against the
+board), the In cap against the stem 2.57:1 and the Out cap against the stem 8.44:1. The band alone
+is under the 3:1 WCAG 1.4.11 asks of a boundary; the rails carry the boundary at 8.44:1, and the
+band is an extra cue that holds a run together at low zoom. Both colours are existing ramp indices,
+so axis 6's no-new-hex rule still holds. The 53 lock's values are on record if the hollow look is
+ever wanted back.
+
 ---
 
 ## 5. State Matrix
@@ -534,7 +556,7 @@ nine axes; per-state treatment is none of them. Rows below marked *(not locked)*
 | Element    | idle | working | faulted | selected | overlay |
 |------------|------|---------|---------|----------|---------|
 | machine    | **3u `ramp[4]` outline, no fill, no bevel, no shadow; kind carried by the 2u glyph** (lock axes 2, 3, 4, 7) | accent trim, 10 fps animated - **which part carries it is *(not locked)*** | fault accent trim + fault-blink (section 4) - **which part carries it is *(not locked)*** | + `build`-accent selection outline (board-drawn) | + fault-accent overlay ring (board-drawn) |
-| belt       | centreline-dash tread, hollow ramp-0 interior, inverted ramp-4 hairline rails, at the **20 px lane** of section 2g | tread marches at 10 fps | inherits machine fault trim | n/a | n/a |
+| belt       | centreline-dash tread, lane filled `ramp[1]` at every zoom (re-locked 2026-11-24, replacing the hollow ramp-0 interior), inverted ramp-4 hairline rails, plug stem `ramp[0]`, at the **20 px lane** of section 2g | tread marches at 10 fps | inherits machine fault trim | n/a | n/a |
 | item       | `item` accent dot | dot slides at 10 fps along belt | n/a | n/a | n/a |
 | port nub   | *(not locked)* - port stubs were held constant across all four board directions, so the board compared chassis and glyph treatment only and stated nothing about the stub | working accent when its machine works | fault accent when faulted | n/a | n/a |
 | selection  | absent | absent | absent | 2px `build`-accent ring drawn over the tile | n/a |
