@@ -122,6 +122,7 @@ vi.mock('pixi.js', async (importOriginal) => {
       r?: number;
       width?: number;
       color?: number;
+      cap?: string;
     }> = [];
     // Recorded so "a removed tile takes its two children with it" is assertable. A belt
     // tile is a `Container` holding a tread `Graphics` and a rail `Graphics` (plan
@@ -160,9 +161,9 @@ vi.mock('pixi.js', async (importOriginal) => {
       this.ops.push({ op: 'lineTo', x, y });
       return this;
     }
-    stroke(o?: number | { width?: number; color?: number }): this {
+    stroke(o?: number | { width?: number; color?: number; cap?: string }): this {
       const s = typeof o === 'object' && o !== null ? o : {};
-      this.ops.push({ op: 'stroke', width: s.width, color: s.color });
+      this.ops.push({ op: 'stroke', width: s.width, color: s.color, ...(s.cap === undefined ? {} : { cap: s.cap }) });
       return this;
     }
     circle(x: number, y: number, r: number): this {
@@ -1331,50 +1332,50 @@ describe('belts - corner chirality + dominant dock cap (FLOW-05/07)', () => {
     expect(cache.created, 'the belt layer holds no raster asset after plan 61-03').toBe(0);
   });
 
-  // (d) FLOW-07 dominant cap: a docked end draws a solid cap of native radius 6,
-  // floored on-screen via 6 / Math.min(1, scale); an undocked end draws NO cap.
-  it('the docked cap radius follows 6 / Math.min(1, scale) at several zooms', () => {
-    for (const z of [1, 2, 0.5, 0.25]) {
-      const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => z, () => 1);
+  // (d) The docked cap is a marker 12 world px across, which is over the 0.35-cell marker cap,
+  // so it never grows: it scales with the board at every zoom. An undocked end draws NO cap.
+  it('the docked cap radius is 6 world px at zoom 0.25, 0.5, 1 and 4', () => {
+    for (const z of [0.25, 0.5, 1, 4]) {
+      const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => z, () => z);
       layer.draw(dockedBeltScene(), 0);
       const ends = endsGraphics(layer);
       expect(ends.circles, `a docked end draws exactly one cap at zoom ${z}`).toHaveLength(1);
-      expect(ends.circles[0].r).toBeCloseTo(6 / Math.min(1, z));
+      expect(ends.circles[0].r, `zoom ${z}`).toBe(6);
     }
   });
 
-  it('the docked cap is dominant (native 6px) and grows below zoom 1, never shrinks above', () => {
-    // At zoom 1 the native cap is 6 (was 2.5): dominant. At 0.25 it grows to 24
-    // world px so the on-screen role read survives; at 2x it stays 6 (no shrink).
+  it('the docked cap radius stays finite and 6 at a degenerate zoom and below the minimum zoom', () => {
     const mk = (z: number): number => {
       const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => z, () => 1);
       layer.draw(dockedBeltScene(), 0);
       return endsGraphics(layer).circles[0].r;
     };
-    expect(mk(1)).toBeCloseTo(6);
-    expect(mk(0.25)).toBeCloseTo(24);
-    expect(mk(2)).toBeCloseTo(6);
-    // Strictly larger than the old 2.5px dot at every zoom (dominance guarantee).
-    for (const z of [1, 0.5, 0.25]) expect(mk(z)).toBeGreaterThan(2.5);
+    // scale 0 is a camera-init transient; 0.1 is under the camera's minimum zoom.
+    for (const z of [0, 0.1, Number.NaN]) expect(mk(z), `zoom ${z}`).toBe(6);
   });
 
-  // (d3) WR-03: capR = CAP_R / min(1, scale) is now guarded (scale 0 -> finite) and
-  // ceilinged (never balloons past the lane), matching the itemDotGrow discipline.
-  it('the dominant cap radius is finite at scale 0 and bounded below the min-zoom clamp (WR-03)', () => {
-    const mk = (z: number): number => {
-      const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => z, () => 1);
+  it('the plug stem strokes W(8, q) / q world px, round-capped, in ramp[0]', () => {
+    for (const q of [0.1, 1, 1.3027]) {
+      const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => q, () => q);
       layer.draw(dockedBeltScene(), 0);
-      return endsGraphics(layer).circles[0].r;
-    };
-    // scale 0 (camera-init transient): finite, NOT Infinity, clamped to the ceiling (24).
-    expect(Number.isFinite(mk(0))).toBe(true);
-    expect(mk(0)).toBeCloseTo(24);
-    // Below the 0.25 min-zoom clamp: bounded at the ceiling, does NOT balloon unbounded.
-    expect(mk(0.1)).toBeCloseTo(24);
-    // At/above the clamp: unchanged from before the guard (regression protection).
-    expect(mk(0.25)).toBeCloseTo(24);
-    expect(mk(1)).toBeCloseTo(6);
-    expect(mk(2)).toBeCloseTo(6);
+      const ops = (endsGraphics(layer) as unknown as { ops: Array<{ op: string; width?: number; color?: number; cap?: string }> }).ops;
+      const stem = ops.find((o) => o.op === 'stroke');
+      expect(stem?.width, `quantum ${q}`).toBeCloseTo(Math.max(1, Math.round(8 * q)) / q, 12);
+      expect(stem?.color).toBe(LOCKED_SKIN.palette.ramp[0]);
+      expect(stem?.cap).toBe('round');
+    }
+  });
+
+  it('a zoom change below 1 at the same quantum no longer rebuilds the belt: the geoKey carries no zoom bucket', () => {
+    let z = 0.5;
+    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => z, () => 1);
+    layer.draw(dockedBeltScene(), 0);
+    const before = [...tileSprites(layer)];
+    z = 0.3;
+    layer.draw(dockedBeltScene(), 1);
+    const after = tileSprites(layer);
+    expect(after).toHaveLength(before.length);
+    for (let i = 0; i < before.length; i++) expect(after[i], `tile ${i}`).toBe(before[i]);
   });
 
   // -------------------------------------------------------------------------
@@ -1489,29 +1490,29 @@ describe('belts - corner chirality + dominant dock cap (FLOW-05/07)', () => {
     }
   });
 
-  it('the collar takes the plug cap floor formula verbatim and ceilings at 28 world px', () => {
-    // COLLAR_R_MAX = NUB_RING_R / MIN_SCALE = 7 / 0.25. Inherited one for one from
-    // CAP_R_MAX rather than minted, so the two marks grow together under a zoom-out.
-    const ringAt = (z: number): number => {
-      const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => z, () => 1);
+  it('the collar ring sits on radius 7 at every zoom, stroked curvedW(2, q) / q world px', () => {
+    // The collar is a marker 16 across, over the 0.35-cell cap, so it scales with the board. Its
+    // ring is a curved stroke: never under 1.5 device px, so 6 world px at quantum 0.25.
+    const ringAt = (z: number): { r: number; width: number } => {
+      const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => z, () => z);
       layer.draw(joinedPair(), 0);
-      return endsAt(layer, 0).circles[1].r;
+      const e = endsAt(layer, 0);
+      return { r: e.circles[1].r, width: e.ops[3].width as number };
     };
-    expect(ringAt(1)).toBeCloseTo(7);
-    expect(ringAt(2)).toBeCloseTo(7); // never shrinks above zoom 1
-    expect(ringAt(0.5)).toBeCloseTo(14);
-    expect(ringAt(0.25)).toBeCloseTo(28);
-    expect(ringAt(0.1)).toBeCloseTo(28); // below the clamp: bounded, not ballooning
-    expect(Number.isFinite(ringAt(0))).toBe(true); // scale-0 camera-init transient
-    expect(ringAt(0)).toBeCloseTo(28);
+    expect(ringAt(1)).toEqual({ r: 7, width: 2 });
+    expect(ringAt(2)).toEqual({ r: 7, width: 2 });
+    expect(ringAt(0.5)).toEqual({ r: 7, width: 3 });
+    expect(ringAt(0.25)).toEqual({ r: 7, width: 6 });
+    // A degenerate zoom draws the zoom-1 collar rather than a non-finite one.
+    expect(ringAt(0)).toEqual({ r: 7, width: 2 });
   });
 
   it('the disc stays welded to the ring inner edge at low zoom, so the grommet never falls apart', () => {
-    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 0.25, () => 1);
+    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 0.25, () => 0.25);
     layer.draw(joinedPair(), 0);
     const [disc, ring] = endsAt(layer, 0).circles;
-    expect(ring.r).toBeCloseTo(28);
-    expect(disc.r).toBeCloseTo(28 - 1); // ringR - NUB_RING_STROKE / 2
+    expect(ring.r).toBe(7);
+    expect(disc.r).toBe(7 - 3); // ringR - the drawn 6 world px stroke / 2
   });
 
   it('the collar centre is device-pixel snapped with the LIVE quantum, like the plug cap', () => {
@@ -1636,6 +1637,37 @@ describe('belts - corner chirality + dominant dock cap (FLOW-05/07)', () => {
     const d = endsAt(layer, 0);
     expect(d.circles, 'one role cap per upstream machine').toHaveLength(2);
     expect(d.ops.filter((o) => o.op === 'stroke'), 'one stem per upstream machine').toHaveLength(2);
+  });
+
+  it('a FAN-IN Tail\'s extra plug takes the same stem colour and size rule as the first', () => {
+    const scene = dockedBeltScene();
+    const belt = scene.belts.get(1) as unknown as { docks: unknown[] };
+    belt.docks = [
+      { end: 'Tail', node: 10, port: 0 },
+      { end: 'Tail', node: 11, port: 0 },
+    ];
+    (scene.nodes as Map<number, unknown>).set(11, {
+      id: 11,
+      kind: 0,
+      cell_x: 1,
+      cell_y: 5,
+      state: 0,
+      w: 1,
+      h: 1,
+      rot: 0,
+      ports: [{ index: 0, cell_x: 1, cell_y: 5, side: 1 /* E */, role: 1 /* Out */ }],
+    });
+    // At quantum 0.1 the 8 px stem would be 0.8 device px; both stems take the floor, 10 world px.
+    const q = 0.1;
+    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => q, () => q);
+    layer.draw(scene, 0);
+    const d = endsAt(layer, 0);
+    const stems = d.ops.filter((o) => o.op === 'stroke');
+    expect(stems.map((o) => ({ width: o.width, color: o.color }))).toEqual([
+      { width: 10, color: LOCKED_SKIN.palette.ramp[0] },
+      { width: 10, color: LOCKED_SKIN.palette.ramp[0] },
+    ]);
+    expect(d.circles.map((c) => c.r)).toEqual([6, 6]);
   });
 
   it('anchorKey FOLDS the discriminant, so a seam key names itself as one', () => {
@@ -1935,6 +1967,18 @@ describe('belts - a docked fault exit is neutral (CHROME-18)', () => {
     ]);
     // Nothing the belt layer plots is the fault accent.
     expect(all.filter((c) => c.color === accents.fault), 'no circle on the belt layer is the fault accent').toEqual([]);
+  });
+
+  it('the fault-exit cap keeps the cap\'s fixed radius at zoom 0.25, its ring stroke floored at 1.5 device px', () => {
+    const { ramp } = LOCKED_SKIN.palette;
+    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 0.25, () => 0.25);
+    layer.draw(faultDockScene(), 0);
+    const { x: faultX, y: faultY } = nubAnchorOf(4, 4, 2);
+    const atFault = inkedCircles(endsOf(layer, 0)).filter((c) => Math.abs(c.x - faultX) < 4 && Math.abs(c.y - faultY) < 4);
+    expect(atFault.map((c) => ({ r: c.r, action: c.action, color: c.color, width: c.width }))).toEqual([
+      { r: 6, action: 'stroke', color: ramp[3], width: 6 },
+      { r: 2, action: 'fill', color: ramp[3], width: undefined },
+    ]);
   });
 });
 

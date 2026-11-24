@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { MARKER_MAX_ACROSS, SIZE_TABLE, W, chassisBand, curvedW, deviceOutline, markerAcross, quantumOf } from './sizeTable.ts';
+import {
+  MARKER_MAX_ACROSS,
+  SIZE_TABLE,
+  W,
+  beltCapRadius,
+  chassisBand,
+  collarRingRadius,
+  collarRingStroke,
+  curvedW,
+  deviceOutline,
+  faultCapRingStroke,
+  markerAcross,
+  plugStemWidth,
+  quantumOf,
+} from './sizeTable.ts';
 import { NUB_STROKE } from '../protocol/ports.ts';
 
 // sizeTable.test.ts - the size table's rules, driven with plain numbers.
@@ -169,6 +183,38 @@ describe('the size table at zoom 0.25, 1 and 4', () => {
   it('the junction collar is 4.0 / 16.0 / 64.0 and 8.0 / 32.0 / 128.0 across', () => {
     expect(at('collar', 1)).toEqual([4, 16, 64]);
     expect(at('collar', 2)).toEqual([8, 32, 128]);
+  });
+  it('the fault-exit cap is 3.5 / 14.0 / 56.0 and 7.0 / 28.0 / 112.0 across', () => {
+    expect(at('faultCap', 1)).toEqual([3.5, 14, 56]);
+    expect(at('faultCap', 2)).toEqual([7, 28, 112]);
+  });
+});
+
+describe('the belt end marks: caps, collars and the plug stem', () => {
+  it('a plug cap is 6 world px in radius at zoom 0.25, 0.5, 1 and 4, and at a degenerate zoom', () => {
+    for (const z of [0.25, 0.5, 1, 4, 0, Number.NaN]) expect(beltCapRadius(z), `zoom ${z}`).toBe(6);
+  });
+  it('the collar ring sits on radius 7 at every zoom', () => {
+    for (const z of [0.25, 0.5, 1, 4]) expect(collarRingRadius(z), `zoom ${z}`).toBe(7);
+  });
+  it('the collar ring stroke is 6 / 3 / 2 / 2 world px at quantum 0.25 / 0.5 / 1 / 2: never under 1.5 device px', () => {
+    expect(collarRingStroke(0.25)).toBe(6);
+    expect(collarRingStroke(0.5)).toBe(3);
+    expect(collarRingStroke(1)).toBe(2);
+    expect(collarRingStroke(2)).toBe(2);
+  });
+  it('the fault-exit cap ring stroke is 6 / 8/3 / 2 world px at quantum 0.25 / 0.75 / 1', () => {
+    expect(faultCapRingStroke(0.25)).toBe(6);
+    expect(faultCapRingStroke(0.75)).toBeCloseTo(8 / 3, 12);
+    expect(faultCapRingStroke(1)).toBe(2);
+  });
+  it('the plug stem is 8 / 8 / 10 / 8 / 8 world px at quantum 0.25 / 1 / 0.1 / 1.25 / 2: whole device px, at least 1', () => {
+    expect(plugStemWidth(0.25)).toBe(8);
+    expect(plugStemWidth(1)).toBe(8);
+    expect(plugStemWidth(0.1)).toBe(10);
+    expect(plugStemWidth(1.25)).toBe(8);
+    expect(plugStemWidth(2)).toBe(8);
+    expect(plugStemWidth(1.3027)).toBeCloseTo(10 / 1.3027, 12);
   });
 });
 
