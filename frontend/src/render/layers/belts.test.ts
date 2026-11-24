@@ -219,8 +219,9 @@ vi.mock('../synth/beltGeometry.ts', async (importOriginal) => {
 // `flowDirAt` is the FLOW-01 addition; `cornerChiralityOf` + `drawBeltTilePath` are
 // the FLOW-05 additions (cornerChiralityOf does not exist yet in the RED state).
 const {
-  BAND_PART,
+  BAND_GROUP,
   ENDS_PART,
+  ROOTS_FROM,
   TILES_PART,
   anchorKey,
   createBeltLayer,
@@ -351,6 +352,11 @@ type BeltViewT = import('../../protocol/decode.ts').BeltView;
 type TileViewT = import('../../protocol/decode.ts').TileView;
 
 /** A GPU-free cache: every "texture" is a unique tagged object (no Pixi bake). */
+/** The belt roots, in first-draw order: the layer's children after the band group. */
+function beltRoots(layer: { layer: { children: unknown[] } }): unknown[] {
+  return layer.layer.children.slice(ROOTS_FROM);
+}
+
 function fakeCache(): InstanceType<typeof SynthTextureCache> {
   let n = 0;
   return new SynthTextureCache((): SynthTexture => ({ id: n++, destroy: (): void => {} }) as never);
@@ -397,7 +403,7 @@ function straightBeltScene(ticksPerSlot: number = ONE_BUCKET_PER_TICK_INTERVAL):
 function tileSprites(
   layer: { layer: { children: unknown[] } },
 ): Array<{ texture: unknown; rotation: number }> {
-  const root = layer.layer.children[0] as { children: unknown[] };
+  const root = beltRoots(layer)[0] as { children: unknown[] };
   const tiles = root.children[TILES_PART] as { children: unknown[] };
   return tiles.children as Array<{ texture: unknown; rotation: number }>;
 }
@@ -459,7 +465,7 @@ function tileBinds(layer: { layer: { children: unknown[] } }): unknown[] {
 function tileSpritesRaw(
   layer: { layer: { children: unknown[] } },
 ): Array<{ texture: unknown; rotation: number; position: { x: number; y: number } }> {
-  const root = layer.layer.children[0] as { children: unknown[] };
+  const root = beltRoots(layer)[0] as { children: unknown[] };
   const tiles = root.children[TILES_PART] as { children: unknown[] };
   return tiles.children as Array<{
     texture: unknown;
@@ -1172,7 +1178,7 @@ describe('belts - zoom LOD + tread device-pixel snap (FLOW-03/06)', () => {
 function endsGraphics(
   layer: { layer: { children: unknown[] } },
 ): { circles: Array<{ x: number; y: number; r: number }> } {
-  const root = layer.layer.children[0] as { children: unknown[] };
+  const root = beltRoots(layer)[0] as { children: unknown[] };
   return root.children[ENDS_PART] as { circles: Array<{ x: number; y: number; r: number }> };
 }
 
@@ -1383,7 +1389,7 @@ describe('belts - corner chirality + dominant dock cap (FLOW-05/07)', () => {
     circles: Array<{ x: number; y: number; r: number }>;
     ops: Array<{ op: string; x?: number; y?: number; r?: number; width?: number; color?: number }>;
   } => {
-    const root = layer.layer.children[i] as { children: unknown[] };
+    const root = beltRoots(layer)[i] as { children: unknown[] };
     return root.children[ENDS_PART] as never;
   };
 
@@ -1896,7 +1902,7 @@ describe('belts - a docked fault exit is neutral (CHROME-18)', () => {
     return out;
   };
   const endsOf = (layer: { layer: { children: unknown[] } }, i: number): { ops: Op[] } => {
-    const root = layer.layer.children[i] as { children: unknown[] };
+    const root = beltRoots(layer)[i] as { children: unknown[] };
     return root.children[ENDS_PART] as { ops: Op[] };
   };
 
@@ -1993,11 +1999,11 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
       railContexts,
     );
     layer.draw(tileScene([straight(2, 5, 0), corner(3, 5, 1, 2)]), 0);
-    expect(layer.layer.children).toHaveLength(1);
+    expect(beltRoots(layer)).toHaveLength(1);
 
     const order: string[] = [];
     const rootsAtFree: number[] = [];
-    const root = layer.layer.children[0] as { destroy: (o?: unknown) => void };
+    const root = beltRoots(layer)[0] as { destroy: (o?: unknown) => void };
     const realRootDestroy = root.destroy.bind(root);
     root.destroy = (o?: unknown): void => {
       order.push('root.destroy');
@@ -2013,7 +2019,7 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
         order.push(name);
         // The load-bearing observation: by the time a free runs, the layer must
         // already hold no roots, so nothing can still be pointing at what is freed.
-        rootsAtFree.push(layer.layer.children.length);
+        rootsAtFree.push(beltRoots(layer).length);
         real();
       };
     }
@@ -2031,7 +2037,7 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
     expect(rootsAtFree).toEqual([0, 0, 0]);
     // ... and the end state is still tidy, so the order assertion is an ADDITION to
     // the old guarantee rather than a replacement for it.
-    expect(layer.layer.children).toHaveLength(0);
+    expect(beltRoots(layer)).toHaveLength(0);
     expect(contexts.live).toBe(0);
     // BELT-05 (plan 61-09): the RAIL cache is torn down by the SAME one path. A
     // bucket-count change routes through `setPainter` and the painter
@@ -2061,7 +2067,7 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
 
     for (let f = 0; f < 8; f++) layer.draw(emptyBoardScene(), f);
 
-    expect(layer.layer.children, 'an empty board adds no belt child').toHaveLength(0);
+    expect(beltRoots(layer), 'an empty board adds no belt child').toHaveLength(0);
     expect(contexts.created, 'an empty board plots no belt geometry').toBe(0);
     expect(contexts.size).toBe(0);
     expect(cache.created, 'an empty board bakes no belt texture').toBe(0);
@@ -2069,7 +2075,7 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
     // Non-vacuity: the SAME layer populates the moment a belt exists, so the zeros
     // above are a property of the empty board and not of a layer that never draws.
     layer.draw(straightBeltScene(), 0);
-    expect(layer.layer.children).toHaveLength(1);
+    expect(beltRoots(layer)).toHaveLength(1);
     expect(contexts.created).toBeGreaterThan(0);
   });
 
@@ -2096,8 +2102,8 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
         contexts,
       );
       layer.draw(tileScene([straight(2, 5, 0), corner(3, 5, 1, 2)]), 0);
-      expect(layer.layer.children, 'the populated belt mounted no root').toHaveLength(1);
-      const root = layer.layer.children[0] as { destroyed: boolean; children: unknown[] };
+      expect(beltRoots(layer), 'the populated belt mounted no root').toHaveLength(1);
+      const root = beltRoots(layer)[0] as { destroyed: boolean; children: unknown[] };
       const tiles = root.children[TILES_PART] as { destroyed: boolean; children: unknown[] };
       expect(tiles.children.length, 'the populated belt drew no tiles').toBeGreaterThan(0);
 
@@ -2107,7 +2113,7 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
       // Destroyed AND unmounted - not merely one of the two, since either alone leaves a
       // live reference into the released rail generation.
       expect(root.destroyed, 'the sprite root survived').toBe(true);
-      expect(layer.layer.children, 'the sprite root is still mounted').toHaveLength(0);
+      expect(beltRoots(layer), 'the sprite root is still mounted').toHaveLength(0);
       // The tile CONTAINER goes with the root, so nothing under it is reachable from the
       // layer any more. The stub's `destroy({children: true})` recurses one level with a
       // BARE `destroy()` (its comment says the non-recursive form is modelled on purpose,
@@ -2120,7 +2126,7 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
       // empty rather than re-minting anything for a belt with nothing to draw.
       layer.draw(tileScene([]), 2);
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(layer.layer.children).toHaveLength(0);
+      expect(beltRoots(layer)).toHaveLength(0);
     } finally {
       warn.mockRestore();
     }
@@ -2141,7 +2147,7 @@ describe('belts - cache lifetime, empty board, many belts (plan 61-02)', () => {
         contexts,
       );
       layer.draw(manyBeltScene(n), 0);
-      return { contexts: contexts.created, children: layer.layer.children.length };
+      return { contexts: contexts.created, children: beltRoots(layer).length };
     };
 
     const few = measure(2);
@@ -2299,23 +2305,24 @@ function recordKeys(cache: InstanceType<typeof BeltContextCache>): string[] {
 /** The recorded keys of one family, by key prefix. */
 const familyOf = (keys: readonly string[], prefix: string): string[] => keys.filter((k) => k.startsWith(prefix));
 
-/** The band Graphics of the first belt root, one per tile. */
+/** The band Graphics of the belt drawn `i`th (first by default), one per tile. */
 function bandGraphics(
   layer: { layer: { children: unknown[] } },
+  i = 0,
 ): Array<{ context: unknown; rotation: number; position: { x: number; y: number }; destroyed: boolean }> {
-  const root = layer.layer.children[0] as { children: unknown[] };
-  return (root.children[BAND_PART] as { children: unknown[] }).children as never;
+  const group = layer.layer.children[BAND_GROUP] as { children: unknown[] };
+  return (group.children[i] as { children: unknown[] }).children as never;
 }
 
 describe('belts - the band under every belt', () => {
-  it('stacks the belt root as band, tiles, ends, with one band Graphics per tile at the tile\'s position and rotation', () => {
-    expect([BAND_PART, TILES_PART, ENDS_PART]).toEqual([0, 1, 2]);
+  it('puts the band group under every belt root, each root as tiles then ends, with one band Graphics per tile at the tile\'s position and rotation', () => {
+    expect([BAND_GROUP, ROOTS_FROM, TILES_PART, ENDS_PART]).toEqual([0, 1, 0, 1]);
     const q = { v: 1.3027 };
     const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 1, () => q.v, SHIPPED_PAINTER, new BeltContextCache(), new BeltContextCache());
     const tiles = [straight(2, 5, 0), straight(3, 5, 0), corner(4, 5, 1, 2), straight(4, 6, 1)];
     layer.draw(tileScene(tiles), 0);
-    const root = layer.layer.children[0] as { children: unknown[] };
-    expect(root.children).toHaveLength(3);
+    const root = beltRoots(layer)[0] as { children: unknown[] };
+    expect(root.children).toHaveLength(2);
     const band = bandGraphics(layer);
     const treads = tileSpritesRaw(layer);
     expect(band).toHaveLength(tiles.length);
@@ -2337,6 +2344,28 @@ describe('belts - the band under every belt', () => {
     const after = bandGraphics(layer).map((g) => at(g.position));
     expect(after, 'the re-snap moved the band').not.toEqual(before);
     after.forEach((p, i) => expect(p).toEqual(at(moved[i].position)));
+  });
+
+  it('keeps every belt\'s band under every belt\'s tiles and ends, so a later belt\'s band cannot cover an earlier belt\'s collar', () => {
+    // Two belts end to end. The upstream Head draws the collar on the seam, and the collar
+    // reaches into the downstream belt's first tile, so the downstream band must sit below it.
+    const a = { id: 1, latency: 8, fill: 0, items: [], tiles: [straight(2, 5, 0), straight(3, 5, 0)], docks: [], ticks_per_slot: 6 };
+    const b = { id: 2, latency: 8, fill: 0, items: [], tiles: [straight(4, 5, 0), straight(5, 5, 0)], docks: [], ticks_per_slot: 6 };
+    const scene = { tick: 0, nodes: new Map(), belts: new Map([[1, a], [2, b]]), canUndo: false, canRedo: false } as unknown as SceneStateT;
+    const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => 1, () => 1);
+    layer.draw(scene, 0);
+    const children = layer.layer.children as unknown[];
+    expect(children).toHaveLength(3);
+    const group = children[BAND_GROUP] as { children: Array<{ children: unknown[] }> };
+    expect(group.children.map((c) => c.children.length), 'one band container per belt').toEqual([2, 2]);
+    // Both roots come after the group, and neither holds a band.
+    for (const root of beltRoots(layer) as Array<{ children: unknown[] }>) expect(root.children).toHaveLength(2);
+    expect(children.indexOf(group)).toBeLessThan(children.indexOf(beltRoots(layer)[0]));
+    // Removing a belt takes its band container out of the group too.
+    const gone = group.children[1] as unknown as { destroyed: boolean };
+    layer.draw({ ...scene, belts: new Map([[1, a]]) } as unknown as SceneStateT, 1);
+    expect(group.children).toHaveLength(1);
+    expect(gone.destroyed).toBe(true);
   });
 
   it('holds five band entries per painter: one straight, two corners and two low-zoom corners', () => {
@@ -3122,7 +3151,7 @@ describe('belts - the seam between release and the Dock echo (74.1-20, WR-05)', 
 
   /** The tile objects of the belt root at `i` (roots are created in first-draw order). */
   const tilesOfRoot = (layer: { layer: { children: unknown[] } }, i: number): unknown[] => {
-    const root = layer.layer.children[i] as { children: unknown[] };
+    const root = beltRoots(layer)[i] as { children: unknown[] };
     return (root.children[TILES_PART] as { children: unknown[] }).children;
   };
 
@@ -3190,7 +3219,7 @@ describe('belts - the seam between release and the Dock echo (74.1-20, WR-05)', 
     const drawn = layer.drawnTilesOf(NEW_ID);
     if (drawn === null) throw new Error('the new belt has no sprite on this frame');
     // Roots: partner belts first (if any), then the reference, then the new belt.
-    const roots = layer.layer.children.length;
+    const roots = beltRoots(layer).length;
     const seamTile = tilesOfRoot(layer, roots - 1)[0] as { rotation: number };
     const refTile = tilesOfRoot(layer, roots - 2)[0] as { rotation: number };
     const cornerDrawn =

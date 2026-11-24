@@ -132,14 +132,22 @@ const COLLAR_R_MAX = NUB_RING_R / MIN_SCALE; // = 28: the collar ring radius at 
 export const TREAD_CHILD = 0;
 export const RAIL_CHILD = 1;
 
-// A belt's root holds three parts, bottom to top: the BAND container (one lane-fill
-// `Graphics` per tile), the TILES container (each tile's tread and rails) and the ENDS
-// `Graphics` (stems, caps, collars). The band sits in its own container under every tile
-// of the belt, not inside each tile, because a band overhangs its tile along flow by up to
-// a device pixel to close the seam, and inside tile i+1 it would paint over tile i's dash.
-export const BAND_PART = 0;
-export const TILES_PART = 1;
-export const ENDS_PART = 2;
+// The belt layer's children, bottom to top: the BAND GROUP, then one root per belt. The band
+// group holds one container per belt with a lane-fill `Graphics` per tile. A belt's root holds
+// two parts: the TILES container (each tile's tread and rails) and the ENDS `Graphics` (stems,
+// caps, collars).
+//
+// The band is not inside each tile, because a band overhangs its tile along flow by up to a
+// device pixel to close the seam, and inside tile i+1 it would paint over tile i's dash. And
+// it is not inside the belt's own root either: a collar sits on the seam and reaches into the
+// downstream belt's first tile, and a low-zoom cap can reach into a neighbouring belt's lane,
+// so a later belt's band would cover them. Under every root, every band is under every
+// belt's tiles and ends.
+export const BAND_GROUP = 0;
+/** Where the belt roots start among the layer's children. */
+export const ROOTS_FROM = 1;
+export const TILES_PART = 0;
+export const ENDS_PART = 1;
 
 /**
  * THE PUBLISHED RESYNC LURCH METRIC (plan 61-04), in world px, PER BELT since Phase 62.
@@ -596,7 +604,7 @@ export const anchorKey = (a: EndAnchor | null): string => (a ? `${a.kind},${a.x}
 /** One belt: a root holding the per-tile tread Sprites + the docked-end plugs. */
 interface BeltSprite {
   root: Container;
-  band: Container; // one lane-fill Graphics per belt tile, under every tile
+  band: Container; // one lane-fill Graphics per belt tile, in the band group under every root
   tiles: Container; // one oriented chevron-tread Sprite per belt tile
   ends: Graphics; // docked-end plug connectors + role caps
   geoKey: string;
@@ -794,6 +802,8 @@ export function createBeltLayer(
   railContexts: BeltContextCache = new BeltContextCache(),
 ): BeltLayer {
   const layer = new Container();
+  const bandGroup = new Container();
+  layer.addChild(bandGroup);
   const sprites = new Map<number, BeltSprite>();
   const skin = activeSkin;
   let painter = initialPainter;
@@ -1318,6 +1328,8 @@ export function createBeltLayer(
       if (!scene.belts.has(handle)) {
         layer.removeChild(sprite.root);
         sprite.root.destroy({ children: true });
+        bandGroup.removeChild(sprite.band);
+        sprite.band.destroy({ children: true });
         sprites.delete(handle);
       }
     }
@@ -1340,6 +1352,8 @@ export function createBeltLayer(
         if (dead !== undefined) {
           layer.removeChild(dead.root);
           dead.root.destroy({ children: true });
+          bandGroup.removeChild(dead.band);
+          dead.band.destroy({ children: true });
           sprites.delete(belt.id);
         }
         if (!warnedEmpty.has(belt.id)) {
@@ -1356,8 +1370,10 @@ export function createBeltLayer(
         const band = new Container();
         const tiles = new Container();
         const ends = new Graphics();
-        // Bottom to top: band, tiles, ends (`BAND_PART`, `TILES_PART`, `ENDS_PART`).
-        root.addChild(band, tiles, ends);
+        // The band goes in the band group under every root; the root holds tiles then ends
+        // (`TILES_PART`, `ENDS_PART`). See `BAND_GROUP`.
+        bandGroup.addChild(band);
+        root.addChild(tiles, ends);
         sprite = { root, band, tiles, ends, geoKey: '', centers: [], kinds: [], offsets: [], drawn: [] };
         sprites.set(belt.id, sprite);
         layer.addChild(root);
@@ -1548,6 +1564,8 @@ export function createBeltLayer(
     for (const [, sprite] of sprites) {
       layer.removeChild(sprite.root);
       sprite.root.destroy({ children: true });
+      bandGroup.removeChild(sprite.band);
+      sprite.band.destroy({ children: true });
     }
     sprites.clear();
     cache.destroyAll();
