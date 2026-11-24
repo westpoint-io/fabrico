@@ -34,7 +34,8 @@
 //       frame-driven, and a still surface must not depend on a clock.
 //   (b) #surface-belt-corner  RENDER-02/FEEL-02 corner-geom - the SHIPPED VECTOR
 //       corner, drawn through the primitives that actually ship: the shipped
-//       painter's `corner` tread context over its `cornerRails` context, on a
+//       painter's `corner` tread context over its `cornerRails` context over its
+//       `cornerBand` lane fill, on a
 //       fixed-size antialias-off Pixi Application. BOTH chiralities x three
 //       sampled march buckets (2 rows x 3 columns, 2px substrate gutters, 100x66).
 //
@@ -1283,14 +1284,19 @@ async function boot(): Promise<void> {
   });
 
   // The tile geometry is authored with its ORIGIN AT THE TILE CENTRE, so each tile is
-  // positioned at its cell centre rather than its top-left. Rails are drawn BENEATH the
-  // tread, which is the order `belts.ts` composes its Container children in
-  // (RAIL_CHILD under TREAD_CHILD) - a reversed order here would gate a stacking the
-  // layer does not draw.
+  // positioned at its cell centre rather than its top-left. The lane fill goes first, then
+  // the rails, then the tread: `belts.ts` draws each belt's band container under its tiles,
+  // and inside a tile RAIL_CHILD under TREAD_CHILD - a reversed order here would gate a
+  // stacking the layer does not draw.
   for (const [row, chirality] of CORNER_CHIRALITIES.entries()) {
     for (const [col, bucket] of CORNER_BUCKETS.entries()) {
       const cx = col * CORNER_STRIDE + CORNER_TILE / 2;
       const cy = row * CORNER_STRIDE + CORNER_TILE / 2;
+      const band = new Graphics(
+        SHIPPED_PAINTER.cornerBand(LOCKED_SKIN, CORNER_QUANTUM, chirality),
+      );
+      band.position.set(cx, cy);
+      cornerApp.stage.addChild(band);
       const rails = new Graphics(
         SHIPPED_PAINTER.cornerRails(LOCKED_SKIN, CORNER_QUANTUM, chirality),
       );

@@ -23,7 +23,8 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 //                              centring or footprint-math regression flips this surface.
 //   - belt-corner.png         RENDER-02  the SHIPPED VECTOR belt corner, drawn through
 //                              the shipped painter's own `corner` tread context over its
-//                              `cornerRails` context, at BOTH chiralities x three sampled
+//                              `cornerRails` context over its `cornerBand` lane fill, at
+//                              BOTH chiralities x three sampled
 //                              march buckets. Re-pointed in plan 61-07: it previously
 //                              composed a sheet of raster corner bakes into an
 //                              <img>, and plan 61-03 had made the belt layer fully
