@@ -149,7 +149,8 @@ vi.mock('pixi.js', () => {
   return { Container, Graphics };
 });
 
-const { createWireLayer, CABLE_LANE_OFFSET } = await import('./wires.ts');
+const { createWireLayer, CABLE_LANE_OFFSET, cableStrokeWidth, cometHeadGrow } = await import('./wires.ts');
+const { chassisOutlineW, HEAD_R: TABLE_HEAD_R } = await import('../sizeTable.ts');
 const { LOCKED_SKIN } = await import('../synth/skins/locked.ts');
 const { CELL } = await import('../../../shared/geometry.ts');
 const { nubAnchor, unitDelta } = await import('../../protocol/ports.ts');
@@ -2147,6 +2148,55 @@ describe('wires - the cable and its mark never draw under one screen pixel (LOW-
       expect(mark.width, `mark at zoom ${zoom}`).toBe(LOCKED_CABLE_WIDTH);
     }
     expect(LOCKED_CABLE_WIDTH, 'the locked cable width').toBe(2);
+  });
+});
+
+describe('wires - the cable width and the comet head read the size table', () => {
+  it('a cable is 1 device px at zoom 0.25 and ratio 1, 2 at zoom 1, and 2 at zoom 0.25 and ratio 2', () => {
+    expect(cableStrokeWidth(0.25, 1) * 0.25).toBe(1);
+    expect(cableStrokeWidth(0.25, 1)).toBe(4);
+    expect(cableStrokeWidth(1, 1)).toBe(2);
+    expect(cableStrokeWidth(0.5, 2) * 0.5).toBe(2);
+    expect(cableStrokeWidth(0.5, 2)).toBe(4);
+  });
+
+  it('is whole device px, at least one CSS px, and never wider than the chassis outline at the same quantum', () => {
+    for (const dpr of [1, 1.181793212890625, 2]) {
+      for (const zoom of [0.25, 0.3, 0.5, 0.75, 1, 1.5, 2, 2.8853387774251424, 4]) {
+        const q = zoom * dpr;
+        const device = cableStrokeWidth(q, dpr) * q;
+        const at = `zoom ${zoom} ratio ${dpr}`;
+        expect(Math.abs(device - Math.round(device)), at).toBeLessThan(1e-9);
+        expect(device, at).toBeGreaterThanOrEqual(Math.min(Math.round(dpr), chassisOutlineW(q)));
+        expect(device, at).toBeLessThanOrEqual(chassisOutlineW(q));
+      }
+    }
+  });
+
+  it('reads a quantum that is not a finite number above 0 as no width change: CABLE_WIDTH', () => {
+    for (const q of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(cableStrokeWidth(q, 1), String(q)).toBe(LOCKED_CABLE_WIDTH);
+  });
+
+  it('the layer strokes the resting cable at the table width for its quantum and ratio', () => {
+    const at = (zoom: number, dpr: number): number => {
+      const layer = createWireLayer(LOCKED_SKIN, () => zoom, () => zoom * dpr);
+      layer.draw(wireScene([]), 0, 0);
+      return cablesGfx(layer as unknown as SplitLayer).polylines[0].width;
+    };
+    expect(at(0.25, 2)).toBe(4);
+    // At ratio 1.18 and zoom 1 the cable is 2 device px, so 2 / 1.18 world px, where the old
+    // floor drew 2 world px (2.36 device px).
+    expect(at(1, 1.181793212890625)).toBeCloseTo(2 / 1.181793212890625, 12);
+  });
+
+  it('the comet head grows on its own marker entry: 11.2 / 6 at zoom 0.25 and 1 at zoom 1', () => {
+    expect(TABLE_HEAD_R).toBe(3);
+    expect(cometHeadGrow(1)).toBe(1);
+    expect(cometHeadGrow(4)).toBe(1);
+    expect(cometHeadGrow(0.75)).toBeCloseTo(4 / 3, 12);
+    expect(cometHeadGrow(0.5)).toBeCloseTo(11.2 / 6, 12);
+    expect(cometHeadGrow(0.25)).toBeCloseTo(11.2 / 6, 12);
+    expect(cometHeadGrow(Number.NaN)).toBe(1);
   });
 });
 

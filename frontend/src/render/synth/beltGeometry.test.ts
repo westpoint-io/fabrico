@@ -65,6 +65,7 @@ import {
 // than re-typed. See the lurch case for why importing `loop.ts` keeps this suite
 // DOM-free and GL-free.
 import { RESYNC_GAP_TICKS } from '../loop.ts';
+import { SIZE_TABLE } from '../sizeTable.ts';
 
 /** Every march bucket of the shipped lattice, so no case looks at one bucket only. */
 const K = 4;
@@ -231,6 +232,18 @@ describe('the device-quantum rail rule (plan 61-09)', () => {
       expect(band.d).toBe(BELT_GEOM.laneHalf * q);
       expect(band.t).toBe(BELT_GEOM.rail * q);
       expect(band.over).toBeCloseTo(0, 12);
+    }
+  });
+
+  it("takes the rail width from the size table's rail guide entry, today's width at every zoom up to 4", () => {
+    // The guide rule caps a rail at the chassis outline's width; at the rail's 2 world px
+    // against the outline's 3 that cap never binds, so the rail draws the same device rows.
+    for (const zoom of [0.25, 0.5, 1, 1.3027, 2, 2.8853387774251424, 4]) {
+      for (const ratio of [1, 1.181793212890625, 2]) {
+        const q = zoom * ratio;
+        expect(railBandAt(q).t, `zoom ${zoom} ratio ${ratio}`).toBe(Math.max(1, Math.round(BELT_GEOM.rail * q)));
+        expect(railBandAt(q).t, `zoom ${zoom} ratio ${ratio}`).toBe(SIZE_TABLE.rail.device(zoom, ratio));
+      }
     }
   });
 

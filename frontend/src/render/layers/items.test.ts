@@ -168,6 +168,7 @@ import {
 } from './items.ts';
 import { LOCKED_SKIN } from '../synth/skins/locked.ts';
 import { CELL } from '../../../shared/geometry.ts';
+import { MARKER_MAX_ACROSS } from '../sizeTable.ts';
 import { MAX_ZOOM } from '../camera.ts';
 // 56-05 (VEC-04): the mocked classes, imported as VALUES so the batching assertion can
 // check display-object types with `toBeInstanceOf` rather than duck-typing them.
@@ -302,40 +303,38 @@ describe('snapToDevicePixel - device-pixel quantum snap (MOTION-07)', () => {
   });
 });
 
-describe('itemDotGrow - dot zoom-floor (FLOW-03)', () => {
-  // The per-particle world-scale grown from the zoom floor so a native ~2.8px core
-  // never vanishes at low zoom. Shape mirrors ports.ts nubHitRadiusWorld
-  // (1 / Math.min(1, scale)), capped so the grown world radius never balloons past
-  // the lane: grow <= (0.4 * CELL) / CORE_R. Pure math, no layer construction
-  // (mirrors the snapToDevicePixel suite above).
+describe('itemDotGrow - the item dot on the size table marker rule', () => {
+  // Below zoom 1 the dot grows in world px so it keeps its size on screen, and stops where its
+  // diameter reaches the marker cap, 0.35 of a cell (11.2 world px) measured across: at most
+  // 11.2 / 4.8 = 2.333 times its native 4.8 px. Pure math, no layer construction.
+  const CAP = MARKER_MAX_ACROSS / (2 * CORE_R);
 
-  const CAP = (0.4 * CELL) / CORE_R; // ~5.333 for CELL=32, CORE_R=2.4
-
-  it('is native size (grow 1) at zoom >= 1 - no ballooning at 4x', () => {
-    // Math.min(1, scale) = 1 for scale >= 1 -> grow = 1. The dot stays its baked
-    // native size at zoom 1 and does not balloon at max zoom 4.
+  it('is native size (grow 1) at zoom 1 and above', () => {
     expect(itemDotGrow(1)).toBe(1);
-    expect(itemDotGrow(4)).toBe(1);
     expect(itemDotGrow(2)).toBe(1);
+    expect(itemDotGrow(4)).toBe(1);
   });
 
-  it('grows as 1/scale below zoom 1 (while under the cap)', () => {
-    // Below zoom 1 the dot grows in world units so its on-screen size holds:
-    // grow = 1 / scale as long as that stays under the cap.
-    expect(itemDotGrow(0.5)).toBeCloseTo(2, 10); // 1 / 0.5
-    expect(itemDotGrow(0.25)).toBeCloseTo(4, 10); // 1 / 0.25 (still < CAP ~4.571)
+  it('grows as 1 / zoom below zoom 1 while the dot is under the cap', () => {
+    expect(itemDotGrow(0.5)).toBeCloseTo(2, 10);
+    expect(itemDotGrow(0.75)).toBeCloseTo(4 / 3, 10);
   });
 
-  it('caps the grow factor so the dot never balloons past the lane', () => {
-    // For a very small scale the raw 1/scale would explode; the cap holds it at
-    // (0.4 * CELL) / CORE_R so the grown world radius stays <= 0.4*CELL.
+  it('stops at the 0.35-cell cap: 11.2 / 4.8 at zoom 0.25 and below', () => {
+    expect(CAP).toBeCloseTo(11.2 / 4.8, 12);
+    expect(itemDotGrow(0.25)).toBeCloseTo(CAP, 10);
+    expect(itemDotGrow(0.1)).toBeCloseTo(CAP, 10);
     expect(itemDotGrow(0.01)).toBeCloseTo(CAP, 10);
-    expect(itemDotGrow(0.1)).toBeCloseTo(CAP, 10); // 1/0.1 = 10 > CAP -> capped
-    // The grown world core radius never exceeds 0.4 * CELL.
-    expect(itemDotGrow(0.01) * CORE_R).toBeLessThanOrEqual(0.4 * CELL + 1e-9);
+    expect(itemDotGrow(0.01) * 2 * CORE_R).toBeLessThanOrEqual(MARKER_MAX_ACROSS + 1e-9);
+    // 2.8 device px across at zoom 0.25 and ratio 1, against the 4.8 the 0.4-cell cap allowed.
+    expect(itemDotGrow(0.25) * 2 * CORE_R * 0.25).toBeCloseTo(2.8, 10);
   });
 
-  it('is monotonic non-increasing in scale over (0, 1]', () => {
+  it('reads a zoom that is not a finite number above 0 as 1', () => {
+    for (const z of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(itemDotGrow(z), String(z)).toBe(1);
+  });
+
+  it('is monotonic non-increasing in zoom over (0, 1]', () => {
     const samples = [0.05, 0.1, 0.25, 0.4, 0.5, 0.75, 1];
     for (let k = 1; k < samples.length; k++) {
       expect(itemDotGrow(samples[k])).toBeLessThanOrEqual(itemDotGrow(samples[k - 1]) + 1e-12);
@@ -480,9 +479,10 @@ describe('the dot texture is rasterised per ZOOM BUCKET and never upsampled', ()
     // At zoom >= 1 grow is 1, so the drawn scale is just DPR x zoom.
     expect(dotDeviceScale(8, 4)).toBe(8); // zoom 4 on a 2x display
     expect(dotDeviceScale(1, 1)).toBe(1);
-    // BELOW zoom 1 the two cancel: itemDotGrow holds the ON-SCREEN size, so bucketing
-    // on raw zoom would rasterise the low-zoom dot at a quarter of its drawn size.
-    expect(dotDeviceScale(0.25, 0.25)).toBeCloseTo(1, 9); // grow 4 x quantum 0.25
+    // BELOW zoom 1 the grow holds the dot's on-screen size down to the marker cap, so
+    // bucketing on raw zoom would rasterise the low-zoom dot under its drawn size.
+    expect(dotDeviceScale(0.5, 0.5)).toBeCloseTo(1, 9); // grow 2 x quantum 0.5
+    expect(dotDeviceScale(0.25, 0.25)).toBeCloseTo((11.2 / 4.8) * 0.25, 9); // the capped grow
     expect(dotZoomBucket(dotDeviceScale(0.25, 0.25))).toBe(1);
   });
 
@@ -532,6 +532,17 @@ describe('the per-bucket repaint keeps ONE texture and frees NOTHING', () => {
       canRedo: false,
     } as unknown as SceneState;
   }
+
+  it('draws no dot with no items on screen, and the dots come back with the items', () => {
+    const layer = layerAt(() => 0.25, () => 0.25);
+    layer.draw(sceneWithItems(3), 0);
+    expect(layer.plottedDots()).toHaveLength(3);
+    layer.draw(sceneWithItems(0), 1);
+    expect(layer.plottedDots()).toEqual([]);
+    expect(layer.layer.particleChildren).toHaveLength(0);
+    layer.draw(sceneWithItems(2), 2);
+    expect(layer.plottedDots()).toHaveLength(2);
+  });
 
   it('RESIZES the one texture in place and DESTROYS NOTHING (the regression gate)', () => {
     // THIS IS THE FIXED DEFECT, AND THE `destroy:` ABSENCE IS THE WHOLE ASSERTION.
