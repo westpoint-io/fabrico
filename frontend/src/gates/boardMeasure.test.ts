@@ -1727,8 +1727,8 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
   const tileOf = (m: MachineOutline, antialias: boolean | null): TileRecord => ({
     scene: [{ nodeId: m.nodeId, kind: m.kind }],
     gl: { antialias, samples: antialias === true ? 4 : 0 },
-    subjects: { 'outline-sides': [String(m.nodeId)], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [], 'dot-in-cell': [] },
-    measurements: { 'outline-sides': [m], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [], 'dot-in-cell': [] },
+    subjects: { 'outline-sides': [String(m.nodeId)], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [], 'dot-in-cell': [], 'overlay-rings': [], 'alert-ring': [] },
+    measurements: { 'outline-sides': [m], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [], 'dot-in-cell': [], 'overlay-rings': [], 'alert-ring': [] },
   });
 
   it('fails a shipped cell whose four sides read core 3 fringe 2, which the cores alone would pass', () => {
@@ -1906,11 +1906,15 @@ describe('overlay rings: the selection outline', () => {
   });
 });
 
-/** The 2x2 NODE's rotate handle: centre (100, 28), a disc r 7 in the panel ramp, the ring at r 7 in the build accent. */
+/**
+ * The 2x2 NODE's rotate handle: centre (100, 28), a disc r 7 in the panel ramp, the ring at r 7 in the build accent,
+ * 1.5 px wide as drawn at zoom 1. A ring 1 px wide centred on a pixel corner holds no pixel centre on the exact diagonal
+ * rays, which is why curved strokes have a 1.5 device px floor.
+ */
 function rotateRing(img: DecodedImage, opts: { ringInk?: (deg: number) => number | null; half?: number } = {}): void {
   const cx = 100;
   const cy = 28;
-  const half = opts.half ?? 0.5;
+  const half = opts.half ?? 0.75;
   for (let y = cy - 12; y <= cy + 12; y++) {
     for (let x = cx - 12; x <= cx + 12; x++) {
       const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
@@ -1927,7 +1931,7 @@ function rotateRing(img: DecodedImage, opts: { ringInk?: (deg: number) => number
 describe('overlay rings: the rotate handle ring', () => {
   const rotateOf = (rows: ReturnType<typeof measureOverlayRings>) => rows.filter((r): r is RotateRingRow => r.subject === 'rotate');
 
-  it('passes a continuous 1 px ring', () => {
+  it('passes a continuous ring as wide as the shipped 1.5 px stroke', () => {
     const img = blank();
     rotateRing(img);
     const rows = rotateOf(measureOverlayRings(img, facts(), { select: NODE.id }));

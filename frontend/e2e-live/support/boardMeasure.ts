@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { BELT_GEOM, CELL, INSET, NUB_PUSH, nubAnchor } from '../../shared/geometry';
+import { BELT_GEOM, CELL, HANDLE_OFFSET, INSET, NUB_PUSH, nubAnchor } from '../../shared/geometry';
 import {
   CHASSIS_STROKE_U,
   MARKER_MAX_ACROSS,
@@ -20,6 +20,8 @@ import {
 import { cameraSnapOffset } from '../../src/render/cameraSnap';
 import { legCentre } from '../../src/render/glyphGeometry';
 import { CHASSIS_INSET_U } from '../../src/render/layers/machineChassis';
+import { alertRingBandPx } from '../../src/render/layers/machineState';
+import { FRAMES, faultBlinkAlpha } from '../../src/render/faultBlink';
 import { LOCKED_SKIN } from '../../src/render/synth/skins/locked';
 import {
   NUB_ELECTRICAL_HALF,
@@ -37,7 +39,7 @@ import { DOT_SIZE, itemDotGrow, snapToDevicePixel } from '../../src/render/layer
 import { railBandAt, straightTickCommands, treadBandAt } from '../../src/render/synth/beltGeometry';
 import { isDotInk, type DecodedImage } from './canvasDots';
 import type { CaptureBelt, CaptureFacts, CaptureNode, CapturePort, CaptureRect } from './captureFacts';
-import { isBootZoom, machinesDrawnAsVectors, treadDrawnAsDash, zoomId, type CaptureCell, type PropertyId } from './captureMatrix';
+import { isBootZoom, machinesDrawnAsVectors, ringSidesPromisedAt, treadDrawnAsDash, zoomId, type CaptureCell, type PropertyId } from './captureMatrix';
 
 // boardMeasure.ts - pure measuring and grading over a decoded board capture.
 //
@@ -869,6 +871,8 @@ export interface TileMeasurements {
   'cap-in-cell': CapRow[];
   'belt-band': BeltBandRow[];
   'dot-in-cell': DotRow[];
+  'overlay-rings': OverlayRingRow[];
+  'alert-ring': AlertRingRow[];
 }
 
 /**
@@ -2512,6 +2516,684 @@ export function gradeDotInCell(rows: readonly DotRow[], cell: CaptureCell): Grad
   return gradeOf(`item dots against cells at ${cellLabel(cell)}: ${rows.length} dots, ${offenders.length} offenders`, offenders);
 }
 
+// ===========================================================================
+// Overlay rings and the alert ring (plan 108-07)
+// ===========================================================================
+//
+// The rings pass holds the board on a faulted tick with one machine selected and the real pointer
+// on another (`board.capture.ts`), and these read what that puts on screen:
+//
+// - THE HOVER RING, around the hovered cell, in the chassis outline's own ink (`ramp[4]`) and
+//   touching it from outside. The eye can't tell the two apart, so each side is read as one merged
+//   run, outside the ring to inside the chassis, with the same coverage reader as an outline side.
+//   The run must be wider than the chassis alone by at least one device px and by no more than the
+//   ring's table width, `W(1, q)`. The hovered machine is a one-cell idle machine, so its chassis is
+//   in that ink and the ring sits on its own outline.
+// - THE SELECTION OUTLINE, in the build accent, over the chassis. Read by accent coverage (below),
+//   so the grey chassis under it and the board floor both read as no ink. Each side must equal the
+//   table width `W(2, q)`.
+// - THE ROTATE HANDLE'S RING, the build-accent circle of radius 7 diagonally outside the selection's
+//   top-right corner. Read on rays from its centre like a fault ring: no gap, and at least one device
+//   px on every ray.
+// - THE ALERT RING, 2u wide and 3u outside a faulted machine's box, in the fault accent at the alpha
+//   of its blink. Read by accent coverage scaled by that alpha, on a sample line at every device px
+//   along each side, so a short gap shows.
+//
+// Sides are read on their straight part only: the hover ring and the selection outline are rounded
+// rects (corner radius 8 on a 2 px inset, and the selection's corner ticks reach 6 or 10 px), and
+// every port nub on a side sits over the ring there. A side whose straight part a port nub or a
+// docked belt's plug covers entirely is reported as covered and left out of the grade: the eye sees
+// the plug there, not the ring. A side with room for a line that still can't be read is not
+// measured, and that is an offender.
+//
+// ACCENT COVERAGE. The board's floor, its grid lines, a belt rail, an idle chassis and the rotate
+// handle's disc are all on one grey ramp (`ramp[0]` to `ramp[4]`), and each accent stands off that
+// ramp. Taking the grey direction out of both the pixel and the accent before projecting gives a
+// coverage that reads 0 on every grey and 1 on the accent, so a grid line beside a ring or the
+// chassis under the selection never reads as ink. A pixel whose colour is off the grey-to-accent
+// blend (a green working chassis, a yellow label) is refused, as the outline reader refuses one.
+
+/** The machines a rings capture shows, by node id, and the alpha its alert ring is drawn at. */
+export interface RingTargets {
+  hover?: number;
+  select?: number;
+  fault?: number;
+  /** The alert ring's alpha at the pinned render clock (`alertRingAlpha`); the blink's peak when absent. */
+  faultAlpha?: number;
+}
+
+/** The hover ring's and the selection outline's corner radius, in world px (`overlay.ts` RADIUS). */
+export const OVERLAY_RADIUS = 8;
+/** The hover ring's stroke, in world px (`overlay.ts` hoverRing). */
+export const HOVER_STROKE = 1;
+/** The selection outline's stroke, in world px (`overlay.ts` showSelection). */
+export const SELECTION_STROKE = 2;
+/** The rotate handle's ring radius and stroke, in world px (`overlay.ts` drawRotateHandle). */
+export const ROTATE_R = 7;
+export const ROTATE_STROKE = 1.5;
+
+/** The alert ring's alpha at the top of its blink: the highest `faultBlinkAlpha` over one loop (0.8). */
+export const ALERT_PEAK_ALPHA = Math.max(...Array.from({ length: FRAMES }, (_, f) => faultBlinkAlpha(f)));
+
+/**
+ * A ring whose strongest pixel reads under this share of the alpha the clock draws it at is refused:
+ * it isn't the blink the capture pinned. A ring one device px wide split evenly over two pixels
+ * still reads half its alpha, so this sits under a half.
+ */
+export const ALERT_ALPHA_MIN_SHARE = 0.4;
+
+/** The board ramp's grey direction, `ramp[4] - ramp[0]`, as a unit vector. */
+const GREY_AXIS: Rgb = (() => {
+  const d = sub(rgbOf(LOCKED_SKIN.palette.ramp[4]), rgbOf(LOCKED_SKIN.palette.ramp[0]));
+  const n = Math.sqrt(dot(d, d));
+  return [d[0] / n, d[1] / n, d[2] / n];
+})();
+
+/**
+ * The floor every accent reading is taken against: the board colour. Any grey on the ramp would do,
+ * since the grey direction is taken out, so a line or ray whose end lands on a grid line, a rail or
+ * another shape still reads against the board.
+ */
+const ACCENT_FLOOR: Rgb = rgbOf(LOCKED_SKIN.palette.ramp[0]);
+
+/** `v` with its component along the board's grey ramp taken out. */
+function deGrey(v: Rgb): Rgb {
+  const t = dot(v, GREY_AXIS);
+  return [v[0] - t * GREY_AXIS[0], v[1] - t * GREY_AXIS[1], v[2] - t * GREY_AXIS[2]];
+}
+
+/**
+ * How much of `accent` a pixel holds over `floor`, with the grey ramp taken out of both, clamped to
+ * [0, 1], and how far the pixel sits off the floor-to-accent blend once the grey is out (RGB
+ * distance). Every grey reads 0; the accent reads 1.
+ */
+export function accentCoverage(pixel: Rgb, floor: Rgb, accent: Rgb): { cov: number; off: number } {
+  const d = deGrey(sub(accent, floor));
+  const v = deGrey(sub(pixel, floor));
+  const len2 = dot(d, d);
+  if (len2 === 0) return { cov: 0, off: Math.sqrt(dot(v, v)) };
+  const raw = dot(v, d) / len2;
+  const c = Math.min(1, Math.max(0, raw));
+  return { cov: c, off: dist(v, [d[0] * c, d[1] * c, d[2] * c]) };
+}
+
+/** One line read by accent coverage: `peak` is the strongest raw coverage on it, before any alpha scaling. */
+export type AccentLineReading =
+  | { ok: true; core: number; fringe: number; effective: number; peak: number; inked: boolean }
+  | { ok: false; reason: string };
+
+/**
+ * Read one stroke of `accent` off one sample line, outside to inside, against the board colour.
+ * `alpha` is the alpha the stroke is drawn at: coverage is read against it, so a fully covered
+ * pixel of a ring drawn at 0.8 reads 1. A line with no accent on it reads `inked: false` and a core
+ * of 0, not unread: a missing ring is a width of 0. A line is refused when a pixel in the stroke is
+ * off the blend, or when other ink of the accent sits on the line apart from the stroke.
+ */
+export function readAccentLine(pixels: readonly Rgb[], accent: Rgb, alpha = 1): AccentLineReading {
+  const n = pixels.length;
+  if (n < 3) return { ok: false, reason: 'the line is shorter than 3 px' };
+  const raw = pixels.map((p) => accentCoverage(p, ACCENT_FLOOR, accent));
+  let peakAt = 0;
+  for (let k = 1; k < n; k++) if (raw[k].cov > raw[peakAt].cov) peakAt = k;
+  const peak = raw[peakAt].cov;
+  if (peak < FRINGE_MIN * alpha) return { ok: true, core: 0, fringe: 0, effective: 0, peak, inked: false };
+  const cov = raw.map((r) => Math.min(1, r.cov / alpha));
+  let start = peakAt;
+  while (start - 1 >= 0 && cov[start - 1] >= FRINGE_MIN) start--;
+  let end = peakAt;
+  while (end + 1 <= n - 1 && cov[end + 1] >= FRINGE_MIN) end++;
+  for (let k = start; k <= end; k++) if (raw[k].off > OFF_BLEND_MAX) return { ok: false, reason: 'a pixel of another colour touches the stroke' };
+  for (let k = 0; k < n; k++) {
+    if ((k < start || k > end) && cov[k] >= FRINGE_MIN) return { ok: false, reason: 'other ink of the same colour sits on the line beside the stroke' };
+  }
+  let core = 0;
+  let fringe = 0;
+  let effective = 0;
+  for (let k = start; k <= end; k++) {
+    if (cov[k] >= CORE_MIN) core++;
+    else fringe++;
+    effective += cov[k];
+  }
+  return { ok: true, core, fringe, effective, peak, inked: true };
+}
+
+/** A world-px box. */
+interface WorldBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The world-px box of a set of footprint cells. */
+function cellsBox(cells: readonly (readonly [number, number])[]): WorldBox {
+  const xs = cells.map(([x]) => x);
+  const ys = cells.map(([, y]) => y);
+  return { x0: Math.min(...xs) * CELL, y0: Math.min(...ys) * CELL, x1: (Math.max(...xs) + 1) * CELL, y1: (Math.max(...ys) + 1) * CELL };
+}
+
+/** A side result that also says when a port nub or a belt plug covers the whole side. */
+export type RingSideResult = SideResult | { measured: false; covered: true; reason: string };
+
+/** One side of an axis-aligned ring, in device px, with the pixel range each sample line reads. */
+interface RingBand extends StrokeBand {
+  side: SideName;
+  /** The first and last pixel index on the `across` axis a line reads, margins included. */
+  first: number;
+  last: number;
+  /** Why the whole side is covered, when a nub or a plug covers its straight part. */
+  covered?: string;
+}
+
+/** How far a port nub reaches along its side, by role: the fault ring with its stroke, or the plain disc. */
+function nubReach(role: number): number {
+  return role === PORT_ROLE.FAULT ? NUB_FAULT_RING_R + NUB_STROKE / 2 : NUB_R;
+}
+
+/**
+ * One side of a ring around `box`: the band from `outerIn` to `innerIn` world px inside the box edge
+ * (negative is outside), lines along the side from `alongIn` world px in from each end, clear of the
+ * port nubs on that side by half a device px, and off every plug mask. `marginOut` and `marginIn`
+ * are the device px read past the band on the outer and inner side. With `every`, a line at every
+ * device px; otherwise up to `LINES_PER_SIDE`, spread.
+ */
+function ringBand(
+  facts: CaptureFacts,
+  node: CaptureNode,
+  box: WorldBox,
+  side: SideName,
+  band: { outerIn: number; innerIn: number; alongIn: number; marginOut: number; marginIn: number; every: boolean },
+  plugs: readonly MaskRect[],
+): RingBand {
+  const across: 'x' | 'y' = side === 'left' || side === 'right' ? 'x' : 'y';
+  const edge = side === 'left' ? box.x0 : side === 'right' ? box.x1 : side === 'top' ? box.y0 : box.y1;
+  const inward = side === 'left' || side === 'top' ? 1 : -1;
+  const at = (w: number) => (across === 'x' ? worldToDevice(facts, w, 0).x : worldToDevice(facts, 0, w).y);
+  const alongDev = (w: number) => (across === 'x' ? worldToDevice(facts, 0, w).y : worldToDevice(facts, w, 0).x);
+  const outer = at(edge + inward * band.outerIn);
+  const inner = at(edge + inward * band.innerIn);
+  const outsideFirst = outer < inner;
+  const lo = Math.min(outer, inner);
+  const hi = Math.max(outer, inner);
+  const first = Math.ceil(lo - 0.5) - (outsideFirst ? band.marginOut : band.marginIn);
+  const last = Math.floor(hi - 0.5) + (outsideFirst ? band.marginIn : band.marginOut);
+  const alongLo = across === 'x' ? box.y0 : box.x0;
+  const alongHi = across === 'x' ? box.y1 : box.x1;
+  const firstPx = Math.ceil(alongDev(alongLo + band.alongIn));
+  const lastPx = Math.floor(alongDev(alongHi - band.alongIn)) - 1;
+  const base = { side, across, outer, inner, first, last };
+  if (firstPx > lastPx) return { ...base, lines: [], noLines: 'the side has no straight part long enough for a sample line at this zoom' };
+  const blocked = node.ports
+    .filter((p) => p.side === SIDE_INDEX[side])
+    .map((p) => {
+      const a = nubAnchor(p.cell_x, p.cell_y, p.side);
+      const c = across === 'x' ? a.y : a.x;
+      return [alongDev(c - nubReach(p.role)) - 0.5, alongDev(c + nubReach(p.role)) + 0.5] as const;
+    });
+  const clearOfNubs: number[] = [];
+  for (let px = firstPx; px <= lastPx; px++) if (!blocked.some(([b0, b1]) => px + 1 > b0 && px < b1)) clearOfNubs.push(px);
+  if (clearOfNubs.length === 0) return { ...base, lines: [], covered: 'a port nub covers the whole straight part of the side' };
+  const lineBox = (px: number) => (across === 'x' ? { x0: first, y0: px, x1: last, y1: px } : { x0: px, y0: first, x1: px, y1: last });
+  const clearOfPlugs = clearOfNubs.filter((px) => {
+    const b = lineBox(px);
+    return maskHit(plugs, b.x0, b.y0, b.x1, b.y1) === undefined;
+  });
+  if (clearOfPlugs.length === 0) return { ...base, lines: [], covered: 'a port nub or a docked belt plug covers the whole straight part of the side' };
+  return { ...base, lines: band.every ? clearOfPlugs : spread(clearOfPlugs, LINES_PER_SIDE) };
+}
+
+/** The pixels of each line of a ring band that is on the image and off every mask, outside first, and why the rest were skipped. */
+function ringBandPixels(image: DecodedImage, band: RingBand, masks: readonly MaskRect[]): { lines: { at: number; pixels: Rgb[] }[]; skips: Map<string, number> } {
+  const skips = new Map<string, number>();
+  const skip = (why: string) => skips.set(why, (skips.get(why) ?? 0) + 1);
+  const lines: { at: number; pixels: Rgb[] }[] = [];
+  const outsideFirst = band.outer < band.inner;
+  for (const line of band.lines) {
+    const xy = (k: number) => (band.across === 'x' ? { x: k, y: line } : { x: line, y: k });
+    const a = xy(band.first);
+    const b = xy(band.last);
+    if (Math.min(a.x, a.y) < 0 || b.x >= image.width || b.y >= image.height) {
+      skip('the line runs off the capture');
+      continue;
+    }
+    const hit = maskHit(masks, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
+    if (hit !== undefined) {
+      skip(`the line crosses ${hit.what}`);
+      continue;
+    }
+    const pixels: Rgb[] = [];
+    for (let k = band.first; k <= band.last; k++) {
+      const p = xy(k);
+      pixels.push(pixelAt(image, p.x, p.y));
+    }
+    if (!outsideFirst) pixels.reverse();
+    lines.push({ at: line, pixels });
+  }
+  return { lines, skips };
+}
+
+/** A side's median core, fringe and effective width over the lines that read, or why none did. */
+function sideOf(band: RingBand, readings: readonly { core: number; fringe: number; effective: number }[], skips: Map<string, number>): RingSideResult {
+  if (band.covered !== undefined) return { measured: false, covered: true, reason: band.covered };
+  if (band.lines.length === 0) return { measured: false, reason: band.noLines ?? 'no sample line' };
+  if (readings.length === 0) return { measured: false, reason: `all ${band.lines.length} sample lines skipped: ${skipText(skips)}` };
+  return {
+    measured: true,
+    core: median(readings.map((r) => r.core)),
+    fringe: median(readings.map((r) => r.fringe)),
+    effective: median(readings.map((r) => r.effective)),
+    lines: readings.length,
+    skipped: band.lines.length - readings.length,
+  };
+}
+
+/** The hover ring or the selection outline of one machine, side by side. */
+export interface OverlaySidesRow {
+  subject: 'hover' | 'selection';
+  nodeId: number;
+  /** Device px per world px in the capture. */
+  quantum: number;
+  sides: Record<SideName, RingSideResult>;
+}
+
+export type RotateRingResult =
+  | { measured: true; rays: number; skipped: number; gaps: number; minCore: number; minEffective: number }
+  | { measured: false; reason: string };
+
+/** The rotate handle's ring of the selected machine. */
+export interface RotateRingRow {
+  subject: 'rotate';
+  nodeId: number;
+  ring: RotateRingResult;
+}
+
+export type OverlayRingRow = OverlaySidesRow | RotateRingRow;
+
+/** The rotate handle's centre in world px for a machine with this box: 6 px out past the selection's top-right corner. */
+export function rotateHandleCentreOf(box: { x1: number; y0: number }): { x: number; y: number } {
+  return { x: box.x1 - INSET + HANDLE_OFFSET, y: box.y0 + INSET - HANDLE_OFFSET };
+}
+
+/** The rotate ring's centre in device px, its band's inner and outer radius, and how far its rays reach. */
+function rotateGeometry(facts: CaptureFacts, box: WorldBox) {
+  const k = deviceScale(facts);
+  const c = rotateHandleCentreOf(box);
+  const centre = worldToDevice(facts, c.x, c.y);
+  // The band as drawn today (1.5 world px, scaled) or at the curved-stroke floor, whichever is wider.
+  const stroke = Math.max(ROTATE_STROKE * k, curvedW(ROTATE_STROKE, k));
+  const ringIn = ROTATE_R * k - stroke / 2;
+  const ringOut = ROTATE_R * k + stroke / 2;
+  return { k, centre, ringIn, ringOut, reach: ringOut + Math.max(2, Math.round(k)) };
+}
+
+/** Read the rotate ring on `RING_RAYS` rays from its centre. */
+function measureRotateRing(image: DecodedImage, facts: CaptureFacts, box: WorldBox, masks: readonly MaskRect[]): RotateRingResult {
+  const accent = rgbOf(LOCKED_SKIN.palette.accents.build);
+  const { centre: c, ringIn, ringOut, reach } = rotateGeometry(facts, box);
+  const skips = new Map<string, number>();
+  const skip = (why: string) => skips.set(why, (skips.get(why) ?? 0) + 1);
+  const rays: { gap: boolean; core: number; effective: number }[] = [];
+  for (let i = 0; i < RING_RAYS; i++) {
+    const th = (i * 2 * Math.PI) / RING_RAYS;
+    const dx = Math.cos(th);
+    const dy = Math.sin(th);
+    const pix: { x: number; y: number; r: number }[] = [];
+    const seen = new Set<number>();
+    let offImage = false;
+    for (let t = 0; t <= reach + 1e-9; t += 0.25) {
+      const px = Math.floor(c.x + dx * t);
+      const py = Math.floor(c.y + dy * t);
+      if (px < 0 || py < 0 || px >= image.width || py >= image.height) {
+        offImage = true;
+        break;
+      }
+      const key = py * image.width + px;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pix.push({ x: px, y: py, r: Math.hypot(px + 0.5 - c.x, py + 0.5 - c.y) });
+    }
+    if (offImage) {
+      skip('the ray runs off the capture');
+      continue;
+    }
+    const hit = masks.find((m) => pix.some((p) => p.x + 1 > m.x0 && p.x < m.x1 && p.y + 1 > m.y0 && p.y < m.y1));
+    if (hit !== undefined) {
+      skip(`the ray crosses ${hit.what}`);
+      continue;
+    }
+    const cov = pix.map((p) => accentCoverage(pixelAt(image, p.x, p.y), ACCENT_FLOOR, accent));
+    if (pix.some((p, j) => p.r > ringOut + 0.75 && cov[j].cov >= HOLE_FLOOR_MAX)) {
+      skip('other build-accent ink sits on the ray beyond the ring');
+      continue;
+    }
+    let inked = false;
+    let core = 0;
+    pix.forEach((p, j) => {
+      if (p.r >= ringIn - 0.75 && p.r <= ringOut + 0.75) {
+        if (cov[j].cov >= FRINGE_MIN) inked = true;
+        if (cov[j].cov >= CORE_MIN) core++;
+      }
+    });
+    // The line integral of the coverage across the ring window, bilinear between pixel centres, as
+    // the fault ring's effective width is read.
+    const covAt = (x: number, y: number) => {
+      const px = Math.min(image.width - 1, Math.max(0, x));
+      const py = Math.min(image.height - 1, Math.max(0, y));
+      return accentCoverage(pixelAt(image, px, py), ACCENT_FLOOR, accent).cov;
+    };
+    let effective = 0;
+    const step = 0.1;
+    for (let t = Math.max(0, ringIn - 0.75); t <= ringOut + 0.75 + 1e-9; t += step) {
+      const u = c.x + dx * t - 0.5;
+      const v = c.y + dy * t - 0.5;
+      const x0 = Math.floor(u);
+      const y0 = Math.floor(v);
+      const fx = u - x0;
+      const fy = v - y0;
+      const top = covAt(x0, y0) * (1 - fx) + covAt(x0 + 1, y0) * fx;
+      const bottom = covAt(x0, y0 + 1) * (1 - fx) + covAt(x0 + 1, y0 + 1) * fx;
+      effective += (top * (1 - fy) + bottom * fy) * step;
+    }
+    rays.push({ gap: !inked, core, effective });
+  }
+  if (rays.length === 0) return { measured: false, reason: `no ray could be read: ${skipText(skips)}` };
+  return {
+    measured: true,
+    rays: rays.length,
+    skipped: RING_RAYS - rays.length,
+    gaps: rays.filter((r) => r.gap).length,
+    minCore: Math.min(...rays.map((r) => r.core)),
+    minEffective: round3(Math.min(...rays.map((r) => r.effective))),
+  };
+}
+
+/** The corner ticks' length: 6 px on a one-cell box, 10 px when either side spans two cells or more (`overlay.ts` showSelection). */
+function selectionTick(box: WorldBox): number {
+  return Math.max(box.x1 - box.x0, box.y1 - box.y0) >= 2 * CELL ? 10 : 6;
+}
+
+/**
+ * Measure the hover ring of `targets.hover` and the selection outline and rotate handle ring of
+ * `targets.select`, one row each, hover first. A target the facts don't hold reads not measured.
+ */
+export function measureOverlayRings(image: DecodedImage, facts: CaptureFacts, targets: RingTargets, masks: readonly MaskRect[] = captureMasks(facts)): OverlayRingRow[] {
+  const q = deviceScale(facts);
+  const margin = sampleMargin(facts);
+  const chassisIn = chassisBandInsetsPx(q).inner;
+  const plugs = plugMasks(facts);
+  const rows: OverlayRingRow[] = [];
+  const allSides = (reason: string): Record<SideName, RingSideResult> => ({
+    top: { measured: false, reason },
+    right: { measured: false, reason },
+    bottom: { measured: false, reason },
+    left: { measured: false, reason },
+  });
+  if (targets.hover !== undefined) {
+    const node = facts.nodes.find((n) => n.id === targets.hover);
+    if (node === undefined) rows.push({ subject: 'hover', nodeId: targets.hover, quantum: q, sides: allSides(`machine ${targets.hover} is not in the scene`) });
+    else if (node.cells.length !== 1) rows.push({ subject: 'hover', nodeId: node.id, quantum: q, sides: allSides(`the hovered machine spans ${node.cells.length} cells; its hover ring rings one`) });
+    else {
+      const box = cellsBox(node.cells);
+      const sides = {} as Record<SideName, RingSideResult>;
+      for (const side of SIDES) {
+        const band = ringBand(facts, node, box, side, { outerIn: 0, innerIn: chassisIn, alongIn: INSET + OVERLAY_RADIUS, marginOut: 0, marginIn: margin, every: false }, plugs);
+        const { lines, skips } = ringBandPixels(image, band, masks);
+        const readings: { core: number; fringe: number; effective: number }[] = [];
+        for (const l of lines) {
+          const r = readSampleLine(l.pixels);
+          if (r.ok) readings.push(r);
+          else skips.set(r.reason, (skips.get(r.reason) ?? 0) + 1);
+        }
+        sides[side] = sideOf(band, readings, skips);
+      }
+      rows.push({ subject: 'hover', nodeId: node.id, quantum: q, sides });
+    }
+  }
+  if (targets.select !== undefined) {
+    const node = facts.nodes.find((n) => n.id === targets.select);
+    if (node === undefined || node.cells.length === 0) {
+      rows.push({ subject: 'selection', nodeId: targets.select, quantum: q, sides: allSides(`machine ${targets.select} is not in the scene`) });
+      rows.push({ subject: 'rotate', nodeId: targets.select, ring: { measured: false, reason: `machine ${targets.select} is not in the scene` } });
+    } else {
+      const box = cellsBox(node.cells);
+      const accent = rgbOf(LOCKED_SKIN.palette.accents.build);
+      const sides = {} as Record<SideName, RingSideResult>;
+      for (const side of SIDES) {
+        const band = ringBand(
+          facts,
+          node,
+          box,
+          side,
+          { outerIn: 0, innerIn: chassisIn, alongIn: INSET + Math.max(OVERLAY_RADIUS, selectionTick(box)), marginOut: 0, marginIn: margin, every: false },
+          plugs,
+        );
+        const { lines, skips } = ringBandPixels(image, band, masks);
+        const readings: { core: number; fringe: number; effective: number }[] = [];
+        for (const l of lines) {
+          const r = readAccentLine(l.pixels, accent);
+          if (r.ok) readings.push(r);
+          else skips.set(r.reason, (skips.get(r.reason) ?? 0) + 1);
+        }
+        sides[side] = sideOf(band, readings, skips);
+      }
+      rows.push({ subject: 'selection', nodeId: node.id, quantum: q, sides });
+      rows.push({ subject: 'rotate', nodeId: node.id, ring: measureRotateRing(image, facts, box, masks) });
+    }
+  }
+  return rows;
+}
+
+export type AlertSideResult =
+  | { measured: true; core: number; fringe: number; effective: number; lines: number; skipped: number; gaps: number; minCore: number; minEffective: number }
+  | { measured: false; reason: string; covered?: true };
+
+/** One faulted machine's alert ring, side by side. */
+export interface AlertRingRow {
+  nodeId: number;
+  quantum: number;
+  /** The strongest raw fault-accent coverage read on any line (the drawn alpha where a pixel is fully covered), or null with nothing read. */
+  alpha: number | null;
+  /** The alpha the pinned clock draws the ring at, which coverage is read against. */
+  drawnAlpha: number;
+  sides: Record<SideName, AlertSideResult>;
+}
+
+/**
+ * Measure a faulted machine's alert ring: on each side, a sample line at every device px along the
+ * box edge, clear of the port nubs and belt plugs, read across the ring band (`alertRingBandPx`, 2 to
+ * 4 world px outside the box at zoom 1) by fault-accent coverage scaled by `alpha`.
+ */
+export function measureAlertRing(
+  image: DecodedImage,
+  facts: CaptureFacts,
+  node: CaptureNode,
+  opts: { alpha?: number; masks?: readonly MaskRect[] } = {},
+): AlertRingRow {
+  const q = deviceScale(facts);
+  const alpha = opts.alpha ?? ALERT_PEAK_ALPHA;
+  const masks = opts.masks ?? captureMasks(facts);
+  const margin = sampleMargin(facts);
+  const accent = rgbOf(LOCKED_SKIN.palette.accents.fault);
+  const ringPx = alertRingBandPx(LOCKED_SKIN);
+  const plugs = plugMasks(facts);
+  const box = cellsBox(node.cells);
+  const read = SIDES.map((side) => {
+    const band = ringBand(facts, node, box, side, { outerIn: -ringPx.outer, innerIn: -ringPx.inner, alongIn: 0, marginOut: margin, marginIn: margin, every: true }, plugs);
+    return { side, band, ...ringBandPixels(image, band, masks) };
+  });
+  const peaks = read.flatMap((r) => r.lines.map((l) => Math.max(...l.pixels.map((p) => accentCoverage(p, ACCENT_FLOOR, accent).cov))));
+  const maxPeak = peaks.length === 0 ? null : Math.max(...peaks);
+  const faint = maxPeak !== null && maxPeak < ALERT_ALPHA_MIN_SHARE * alpha;
+  const sides = {} as Record<SideName, AlertSideResult>;
+  for (const { side, band, lines, skips } of read) {
+    if (band.covered !== undefined) {
+      sides[side] = { measured: false, covered: true, reason: band.covered };
+      continue;
+    }
+    if (band.lines.length === 0) {
+      sides[side] = { measured: false, reason: band.noLines ?? 'no sample line' };
+      continue;
+    }
+    if (faint) {
+      sides[side] = { measured: false, reason: `the ring reads at most alpha ${round3(maxPeak as number)}, under ${ALERT_ALPHA_MIN_SHARE} of the ${round3(alpha)} the pinned clock draws it at` };
+      continue;
+    }
+    const inked: { core: number; fringe: number; effective: number }[] = [];
+    let gaps = 0;
+    for (const l of lines) {
+      const r = readAccentLine(l.pixels, accent, alpha);
+      if (!r.ok) skips.set(r.reason, (skips.get(r.reason) ?? 0) + 1);
+      else if (!r.inked) gaps++;
+      else inked.push(r);
+    }
+    const readable = inked.length + gaps;
+    if (readable === 0) {
+      sides[side] = { measured: false, reason: `all ${band.lines.length} sample lines skipped: ${skipText(skips)}` };
+      continue;
+    }
+    const of = (f: (r: (typeof inked)[number]) => number) => (inked.length === 0 ? 0 : median(inked.map(f)));
+    sides[side] = {
+      measured: true,
+      core: of((r) => r.core),
+      fringe: of((r) => r.fringe),
+      effective: round3(of((r) => r.effective)),
+      lines: readable,
+      skipped: band.lines.length - readable,
+      gaps,
+      minCore: inked.length === 0 ? 0 : Math.min(...inked.map((r) => r.core)),
+      minEffective: inked.length === 0 ? 0 : round3(Math.min(...inked.map((r) => r.effective))),
+    };
+  }
+  return { nodeId: node.id, quantum: q, alpha: maxPeak === null ? null : round3(maxPeak), drawnAlpha: alpha, sides };
+}
+
+/** The rows' side values, in `SIDES` order, as `top 4, right 3` for an explain line. */
+function sideList(values: readonly { side: SideName; v: number }[]): string {
+  return values.map(({ side, v }) => `${side} ${round3(v)}`).join(', ');
+}
+
+/**
+ * Hold measured sides equal at the table width: with antialiasing as shipped each core inside
+ * `[lo, hi]` and all four the same; with it on each effective width inside the range widened by
+ * `AA_ON_TOLERANCE` and spread by no more than it. `add` gets one call per offending side.
+ */
+function gradeRingSides(
+  measured: readonly { side: SideName; core: number; effective: number }[],
+  want: { lo: number; hi: number; what: string },
+  antialiased: boolean,
+  add: (side: SideName, text: string) => void,
+): void {
+  if (measured.length === 0) return;
+  const range = want.lo === want.hi ? `${want.lo}` : `${want.lo} to ${want.hi}`;
+  if (!antialiased) {
+    for (const s of measured) if (s.core < want.lo || s.core > want.hi) add(s.side, `core ${s.core}, off ${want.what} (${range})`);
+    if (measured.length > 1) {
+      for (const { side, v } of oddSides(measured.map((s) => ({ side: s.side, v: s.core })))) {
+        add(side, `core ${v} against the other sides (${sideList(measured.map((s) => ({ side: s.side, v: s.core })))})`);
+      }
+    }
+    return;
+  }
+  for (const s of measured) {
+    if (s.effective < want.lo - AA_ON_TOLERANCE - 1e-9 || s.effective > want.hi + AA_ON_TOLERANCE + 1e-9) add(s.side, `effective width ${round3(s.effective)}, off ${want.what} (${range})`);
+  }
+  const eff = measured.map((s) => s.effective);
+  const spreadPx = Math.max(...eff) - Math.min(...eff);
+  if (spreadPx > AA_ON_TOLERANCE + 1e-9) {
+    const mid = median(eff);
+    for (const s of measured) {
+      if (Math.abs(s.effective - mid) > AA_ON_TOLERANCE / 2) add(s.side, `effective widths spread ${round3(spreadPx)} px, over ${AA_ON_TOLERANCE} (${sideList(measured.map((x) => ({ side: x.side, v: x.effective })))})`);
+    }
+  }
+}
+
+/**
+ * Grade the overlay-rings property. At zoom 1 and the two boot zooms (`ringSidesPromisedAt`) the
+ * hover ring and the selection outline are held side by side: every side that isn't covered must be
+ * measured, read the table width (the hover ring's merged run: the chassis outline's `W` plus 1 up
+ * to plus the ring's `W(1, q)`; the selection: `W(2, q)`), match the other sides, and carry no fringe.
+ * At every rings zoom the rotate handle's ring must have no gap and be at least one device px on
+ * every ray (a radial core with antialiasing as shipped, an effective width with it on). Keys:
+ * `hover:<id>:<side>`, `selection:<id>:<side>`, `rotate:<id>`.
+ */
+export function gradeOverlayRings(rows: readonly OverlayRingRow[], cell: CaptureCell, antialiased: boolean): Grade {
+  const off = offenderList();
+  const sidesHeld = ringSidesPromisedAt(cell.zoom);
+  for (const row of rows) {
+    if (row.subject === 'rotate') {
+      const key = `rotate:${row.nodeId}`;
+      const who = `machine ${row.nodeId}'s rotate handle ring`;
+      const r = row.ring;
+      if (!r.measured) {
+        off.add(key, true, `${who}: not measured (${r.reason})`);
+        continue;
+      }
+      if (r.gaps > 0) off.add(key, false, `${who}: a gap in the ring on ${r.gaps} of ${r.rays} rays`);
+      if (!antialiased && r.minCore < 1) off.add(key, false, `${who}: radial core ${r.minCore} device px on some ray, under 1`);
+      if (antialiased && r.minEffective < 1) off.add(key, false, `${who}: effective width ${r.minEffective} device px on some ray, under 1`);
+      continue;
+    }
+    if (!sidesHeld) continue;
+    const prefix = `${row.subject}:${row.nodeId}`;
+    const who = row.subject === 'hover' ? `machine ${row.nodeId}'s hover ring with its chassis` : `machine ${row.nodeId}'s selection outline`;
+    const measured: { side: SideName; core: number; fringe: number; effective: number }[] = [];
+    let covered = 0;
+    for (const side of SIDES) {
+      const s = row.sides[side];
+      if (!s.measured && 'covered' in s) covered++;
+      else if (!s.measured) off.add(`${prefix}:${side}`, true, `${who} ${side}: not measured (${s.reason})`);
+      else measured.push({ side, core: s.core, fringe: s.fringe, effective: s.effective });
+    }
+    if (covered === SIDES.length) {
+      off.add(`${prefix}:covered`, true, `${who}: every side is covered by a port nub or a belt plug, so nothing was read`);
+      continue;
+    }
+    const chassisW = chassisOutlineW(row.quantum);
+    const want =
+      row.subject === 'hover'
+        ? { lo: chassisW + 1, hi: chassisW + W(HOVER_STROKE, row.quantum), what: `the chassis outline's ${chassisW} plus 1 to plus the hover ring's ${W(HOVER_STROKE, row.quantum)}` }
+        : { lo: W(SELECTION_STROKE, row.quantum), hi: W(SELECTION_STROKE, row.quantum), what: 'the table width' };
+    gradeRingSides(measured, want, antialiased, (side, text) => off.add(`${prefix}:${side}`, false, `${who} ${side}: ${text} at quantum ${round3(row.quantum)}`));
+    for (const s of measured) {
+      if (s.fringe !== 0) off.add(`${prefix}:${s.side}`, false, `${who} ${s.side}: grey fringe at zoom ${zoomId(cell.zoom)} (fringe ${sideList(measured.map((x) => ({ side: x.side, v: x.fringe })))})`);
+    }
+  }
+  const offenders = off.list();
+  return gradeOf(`overlay rings at ${cellLabel(cell)} (live antialias ${antialiased}): ${rows.length} rings, ${offenders.length} offenders`, offenders);
+}
+
+/**
+ * Grade the alert-ring property. At every rings zoom each side that isn't covered must be measured,
+ * have no gap along it, and be at least one device px on every line (a core with antialiasing as
+ * shipped, an effective width with it on). At zoom 1 and the two boot zooms its sides must also read
+ * the table width `W(2u, q)` and match each other. Keys: `<id>:alert-<side>`.
+ */
+export function gradeAlertRing(rows: readonly AlertRingRow[], cell: CaptureCell, antialiased: boolean): Grade {
+  const off = offenderList();
+  const sidesHeld = ringSidesPromisedAt(cell.zoom);
+  for (const row of rows) {
+    const who = `machine ${row.nodeId}'s alert ring`;
+    const measured: { side: SideName; core: number; effective: number }[] = [];
+    for (const side of SIDES) {
+      const key = `${row.nodeId}:alert-${side}`;
+      const s = row.sides[side];
+      if (!s.measured) {
+        if (s.covered !== true) off.add(key, true, `${who} ${side}: not measured (${s.reason})`);
+        continue;
+      }
+      if (s.gaps > 0) off.add(key, false, `${who} ${side}: a gap, no ring on ${s.gaps} of ${s.lines} lines along the side`);
+      if (!antialiased && s.minCore < 1) off.add(key, false, `${who} ${side}: core ${s.minCore} device px on some line, under 1`);
+      if (antialiased && s.minEffective < 1) off.add(key, false, `${who} ${side}: effective width ${s.minEffective} device px on some line, under 1`);
+      if (s.gaps < s.lines) measured.push({ side, core: s.core, effective: s.effective });
+    }
+    if (!sidesHeld) continue;
+    const w = W(LOCKED_SKIN.strokeDetail * U_TO_PX, row.quantum);
+    gradeRingSides(measured, { lo: w, hi: w, what: 'the table width' }, antialiased, (side, text) => off.add(`${row.nodeId}:alert-${side}`, false, `${who} ${side}: ${text} at quantum ${round3(row.quantum)}`));
+  }
+  const offenders = off.list();
+  return gradeOf(`alert rings at ${cellLabel(cell)} (live antialias ${antialiased}): ${rows.length} rings, ${offenders.length} offenders`, offenders);
+}
+
 // ---------------------------------------------------------------------------
 // One tile, every property; one cell, any property
 // ---------------------------------------------------------------------------
@@ -2542,8 +3224,13 @@ function ringsDrawn(facts: CaptureFacts): boolean {
   return machinesDrawnAsVectors(facts.camera.scale);
 }
 
-/** Every subject the scene holds for each property, whether or not this capture can read it. */
-export function subjectsOf(facts: CaptureFacts): Record<PropertyId, string[]> {
+/**
+ * Every subject the scene holds for each property, whether or not this capture can read it. The
+ * ring properties' subjects are the rings pass's targets (`rings`), named by what the capture set
+ * out to show rather than by what was drawn, so a ring the app failed to draw is still graded; a
+ * capture with no targets (the board and items passes) has none.
+ */
+export function subjectsOf(facts: CaptureFacts, rings?: RingTargets): Record<PropertyId, string[]> {
   const nodes = [...facts.nodes].sort((a, b) => a.id - b.id);
   const belts = [...facts.belts].sort((a, b) => a.id - b.id);
   const straightTiles = (b: CaptureBelt) => b.tiles.map((t, n) => ('Straight' in t.kind ? n : -1)).filter((n) => n >= 0);
@@ -2559,19 +3246,28 @@ export function subjectsOf(facts: CaptureFacts): Record<PropertyId, string[]> {
       const masks = dotMasks(facts);
       return facts.itemDots.flatMap((d, i) => (dotMaskHit(facts, d, masks) === undefined ? [`dot-${i}`] : []));
     })(),
+    'overlay-rings':
+      rings === undefined
+        ? []
+        : [
+            ...(rings.hover !== undefined ? [`hover:${rings.hover}`] : []),
+            ...(rings.select !== undefined ? [`selection:${rings.select}`, `rotate:${rings.select}`] : []),
+          ],
+    'alert-ring': rings?.fault !== undefined && ringsDrawn(facts) ? [`${rings.fault}:alert`] : [],
   };
 }
 
 /**
  * Measure every property in one capture. Each subject is measured only when its whole sampling
  * area lies on the canvas and off every chrome panel; one that isn't is left for another tile, and
- * the grade counts a subject no tile measured as an offender.
+ * the grade counts a subject no tile measured as an offender. `rings` names the rings pass's
+ * targets; without it the ring properties have no subjects.
  */
-export function measureTileProperties(image: DecodedImage, facts: CaptureFacts): TileRecord {
+export function measureTileProperties(image: DecodedImage, facts: CaptureFacts, rings?: RingTargets): TileRecord {
   const masks = captureMasks(facts);
   const withPlugs = [...masks, ...plugMasks(facts)];
   const withCaps = [...masks, ...plugMasks(facts, undefined, false)];
-  const subjects = subjectsOf(facts);
+  const subjects = subjectsOf(facts, rings);
   const outlines = measureTile(image, facts);
   const clear = (box: DeviceBox) => deviceBoxClear(facts, image, box);
   const want = (property: PropertyId) => new Set(subjects[property]);
@@ -2583,7 +3279,7 @@ export function measureTileProperties(image: DecodedImage, facts: CaptureFacts):
     .flatMap((n) => measureGlyphStrokes(image, facts, n, masks));
 
   const ringSubjects = want('fault-ring');
-  const rings = ringsDrawn(facts)
+  const faultRings = ringsDrawn(facts)
     ? bareFaultPorts(facts)
         .filter(({ node, port }) => {
           if (!ringSubjects.has(`${node.id}:fault-${port.index}`)) return false;
@@ -2625,11 +3321,56 @@ export function measureTileProperties(image: DecodedImage, facts: CaptureFacts):
       : [],
   );
 
+  // The ring targets, each measured only where its whole reading area is on the canvas and off every
+  // chrome panel: a side band's box with the sample margin around it, or the rotate ring's rays. The
+  // floating overlays are left out of this test: the delete control rides beside the selection in
+  // every tile, so no tile would hold the selection clear of it. A sample line that crosses it is
+  // still skipped by the masks.
+  const margin = sampleMargin(facts);
+  const panelClear = (box: DeviceBox) => deviceBoxClear({ ...facts, overlays: [] }, image, box);
+  const boxClear = (b: WorldBox, outWorld: number) => {
+    const a = worldToDevice(facts, b.x0 - outWorld, b.y0 - outWorld);
+    const z = worldToDevice(facts, b.x1 + outWorld, b.y1 + outWorld);
+    return panelClear({ x0: a.x - margin - 1, y0: a.y - margin - 1, x1: z.x + margin + 1, y1: z.y + margin + 1 });
+  };
+  const overlayRows: OverlayRingRow[] = [];
+  const nodeOf = (id: number | undefined) => (id === undefined ? undefined : facts.nodes.find((n) => n.id === id && n.cells.length > 0));
+  const hoverNode = nodeOf(rings?.hover);
+  if (rings?.hover !== undefined && subjects['overlay-rings'].includes(`hover:${rings.hover}`) && (hoverNode === undefined || boxClear(cellsBox(hoverNode.cells), 0))) {
+    overlayRows.push(...measureOverlayRings(image, facts, { hover: rings.hover }, masks));
+  }
+  const selectNode = nodeOf(rings?.select);
+  if (rings?.select !== undefined) {
+    const picked = selectNode === undefined ? [] : measureOverlayRings(image, facts, { select: rings.select }, masks);
+    if (selectNode === undefined || boxClear(cellsBox(selectNode.cells), 0)) overlayRows.push(...picked.filter((r) => r.subject === 'selection'));
+    if (selectNode !== undefined) {
+      const g = rotateGeometry(facts, cellsBox(selectNode.cells));
+      const r = g.reach + 1;
+      if (panelClear({ x0: g.centre.x - r, y0: g.centre.y - r, x1: g.centre.x + r, y1: g.centre.y + r })) overlayRows.push(...picked.filter((x) => x.subject === 'rotate'));
+    }
+  }
+  const faultNode = nodeOf(rings?.fault);
+  const alertRows: AlertRingRow[] =
+    faultNode !== undefined && subjects['alert-ring'].length > 0 && boxClear(cellsBox(faultNode.cells), alertRingBandPx(LOCKED_SKIN).outer)
+      ? [measureAlertRing(image, facts, faultNode, { alpha: rings?.faultAlpha, masks })]
+      : [];
+
   return {
     scene: sceneMachines(facts),
     gl: facts.gl,
     subjects,
-    measurements: { 'outline-sides': outlines, 'glyph-strokes': glyphs, 'fault-ring': rings, 'belt-dash': dashes, 'rail-vs-outline': rails, 'cap-in-cell': caps, 'belt-band': bands, 'dot-in-cell': dots },
+    measurements: {
+      'outline-sides': outlines,
+      'glyph-strokes': glyphs,
+      'fault-ring': faultRings,
+      'belt-dash': dashes,
+      'rail-vs-outline': rails,
+      'cap-in-cell': caps,
+      'belt-band': bands,
+      'dot-in-cell': dots,
+      'overlay-rings': overlayRows,
+      'alert-ring': alertRows,
+    },
   };
 }
 
@@ -2643,10 +3384,12 @@ const NO_SUBJECT: Record<PropertyId, string> = {
   'cap-in-cell': 'no belt end cap or collar',
   'belt-band': 'no straight belt tile',
   'dot-in-cell': 'no item dot clear of machines, labels, cables, alert rings and belt end plugs',
+  'overlay-rings': 'no hovered or selected machine',
+  'alert-ring': 'no faulted machine drawn with its alert ring',
 };
 
 /** A measured row of any property but `outline-sides`. */
-type GradedRow = GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow | DotRow;
+type GradedRow = GlyphLegRow | FaultRingRow | BeltDashRow | RailRow | CapRow | BeltBandRow | DotRow | OverlayRingRow | AlertRingRow;
 
 /** The subject a measured row belongs to. */
 function rowSubject(property: Exclude<PropertyId, 'outline-sides'>, row: GradedRow): string {
@@ -2665,6 +3408,10 @@ function rowSubject(property: Exclude<PropertyId, 'outline-sides'>, row: GradedR
       return `${(row as BeltBandRow).beltId}:band-${(row as BeltBandRow).tile}`;
     case 'dot-in-cell':
       return `dot-${(row as DotRow).dot}`;
+    case 'overlay-rings':
+      return `${(row as OverlayRingRow).subject}:${(row as OverlayRingRow).nodeId}`;
+    case 'alert-ring':
+      return `${(row as AlertRingRow).nodeId}:alert`;
   }
 }
 
@@ -2744,7 +3491,11 @@ export function gradeCell(property: PropertyId, cell: CaptureCell, tiles: readon
               ? gradeCapInCell(picked as CapRow[], cell)
               : property === 'dot-in-cell'
                 ? gradeDotInCell(picked as DotRow[], cell)
-                : gradeBeltBand(picked as BeltBandRow[], cell);
+                : property === 'overlay-rings'
+                  ? gradeOverlayRings(picked as OverlayRingRow[], cell, live)
+                  : property === 'alert-ring'
+                    ? gradeAlertRing(picked as AlertRingRow[], cell, live)
+                    : gradeBeltBand(picked as BeltBandRow[], cell);
   if (neverClear.length === 0) return graded;
   return { offenders: [...graded.offenders, ...neverClear], explain: `${graded.explain}\n  ${neverClear.map((o) => o.text).join('\n  ')}` };
 }

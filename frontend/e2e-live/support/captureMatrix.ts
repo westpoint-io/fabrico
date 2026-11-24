@@ -43,11 +43,38 @@ export interface CaptureCell extends CaptureBoot {
  *   off the board, and no column along a run reads the board colour (STRK-04).
  * - `dot-in-cell`: an item dot is no wider than its cell, nor than the size table's marker bound,
  *   `ceil(MARKER_MAX_ACROSS x q) + 1` device px (STRK-03).
+ * - `overlay-rings`: the hover ring and the selection outline read four equal sides at the table
+ *   width with no fringe at zoom 1 and the boot zooms, and the rotate handle's ring is continuous
+ *   and at least one device pixel wide on every ray at every rings zoom (STRK-02).
+ * - `alert-ring`: a faulted machine's alert ring reads four equal sides at the table width at zoom 1
+ *   and the boot zooms, and is continuous and at least one device pixel wide at every rings zoom
+ *   (STRK-02).
  */
-export type PropertyId = 'outline-sides' | 'glyph-strokes' | 'fault-ring' | 'belt-dash' | 'rail-vs-outline' | 'cap-in-cell' | 'belt-band' | 'dot-in-cell';
+export type PropertyId =
+  | 'outline-sides'
+  | 'glyph-strokes'
+  | 'fault-ring'
+  | 'belt-dash'
+  | 'rail-vs-outline'
+  | 'cap-in-cell'
+  | 'belt-band'
+  | 'dot-in-cell'
+  | 'overlay-rings'
+  | 'alert-ring';
 
 /** Every property, in the order the grading project generates its tests. */
-export const PROPERTY_IDS: readonly PropertyId[] = ['outline-sides', 'glyph-strokes', 'fault-ring', 'belt-dash', 'rail-vs-outline', 'cap-in-cell', 'belt-band', 'dot-in-cell'];
+export const PROPERTY_IDS: readonly PropertyId[] = [
+  'outline-sides',
+  'glyph-strokes',
+  'fault-ring',
+  'belt-dash',
+  'rail-vs-outline',
+  'cap-in-cell',
+  'belt-band',
+  'dot-in-cell',
+  'overlay-rings',
+  'alert-ring',
+];
 
 /**
  * The zooms the size table's marker bound is graded at: below zoom 1, where markers grow to keep
@@ -64,14 +91,16 @@ export const MARKER_BOUND_ZOOMS: readonly number[] = [0.25, 0.5, 0.75];
  *   belts. Captured at `MARKER_BOUND_ZOOMS` only, and graded for `dot-in-cell` only.
  * - `rings`: the board held on a tick where a machine reads FAULTED, with one machine selected
  *   through a click and the real pointer resting on another, so the hover ring, the selection
- *   outline, the rotate handle and the alert ring are all on screen. Captured at `RINGS_ZOOMS`.
- *   No property reads it before the ring properties are added.
+ *   outline, the rotate handle and the alert ring are all on screen. Captured at `RINGS_ZOOMS`,
+ *   and graded for `overlay-rings` and `alert-ring` only.
  */
 export type CapturePass = 'board' | 'items' | 'rings';
 
 /** The pass a property's cells are graded from. */
 export function capturePassFor(property: PropertyId): CapturePass {
-  return property === 'dot-in-cell' ? 'items' : 'board';
+  if (property === 'dot-in-cell') return 'items';
+  if (property === 'overlay-rings' || property === 'alert-ring') return 'rings';
+  return 'board';
 }
 
 /**
@@ -293,7 +322,8 @@ export interface CaptureEntry {
   /**
    * Per property, every subject the scene holds for it, whether or not this tile could read it:
    * machine ids (`outline-sides`), Factory glyph node ids, `<node>:fault-<port>`,
-   * `<belt>:tile-<n>`, `<belt>:rail`, `<belt>:collar-<n>`, `dot-<index in itemDots>`. The grade takes the union over a cell's
+   * `<belt>:tile-<n>`, `<belt>:rail`, `<belt>:collar-<n>`, `dot-<index in itemDots>`, `hover:<id>`,
+   * `selection:<id>`, `rotate:<id>`, `<id>:alert`. The grade takes the union over a cell's
    * tiles, so a subject no tile measured is an offender, and a cell with no subject at all fails.
    */
   subjects: Record<PropertyId, string[]>;
@@ -327,6 +357,8 @@ export function outlineSidesPromisedAt(zoom: CaptureZoom): boolean {
  *   exists there).
  * - `belt-dash`, `cap-in-cell` and `belt-band`: every zoom (belts draw at every zoom).
  * - `dot-in-cell`: zooms 0.25, 0.5 and 0.75 (`MARKER_BOUND_ZOOMS`), where dots grow.
+ * - `overlay-rings` and `alert-ring`: `RINGS_ZOOMS`, 0.5 to 4. Which rule applies at which of those
+ *   zooms is the grader's (`ringSidesPromisedAt`).
  */
 export function propertyGradedAt(property: PropertyId, zoom: CaptureZoom): boolean {
   switch (property) {
@@ -342,7 +374,19 @@ export function propertyGradedAt(property: PropertyId, zoom: CaptureZoom): boole
       return true;
     case 'dot-in-cell':
       return typeof zoom === 'number' && MARKER_BOUND_ZOOMS.includes(zoom);
+    case 'overlay-rings':
+    case 'alert-ring':
+      return RINGS_ZOOMS.includes(zoom);
   }
+}
+
+/**
+ * True where the ring properties hold a ring's four sides equal at the table width: zoom 1 and the
+ * two boot zooms, the zooms STRK-01 names for outlines. At the other rings zooms only continuity
+ * and the one-device-pixel floor are graded.
+ */
+export function ringSidesPromisedAt(zoom: CaptureZoom): boolean {
+  return zoom === 1 || isBootZoom(zoom);
 }
 
 /**

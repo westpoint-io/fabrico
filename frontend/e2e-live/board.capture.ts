@@ -619,7 +619,9 @@ for (const boot of CAPTURE_BOOTS) {
             Math.round(VIEWPORT.height * boot.dpr),
           ]);
           writeFileSync(join(CAPTURE_ROOT, png.replace(/\.png$/, '.facts.json')), `${JSON.stringify(facts)}\n`);
-          const measured = measureTileProperties(image, facts);
+          // The ring targets are what this pass set out to show, so a ring the app failed to draw is
+          // still a subject and is graded as missing.
+          const measured = measureTileProperties(image, facts, { hover: targets.hover.id, select: targets.select.id, fault: targets.fault.id, faultAlpha: peak.alpha });
           expect(measured.scene.length, `${label}: the scene has machines`).toBeGreaterThan(0);
           entries.push({
             cell: { ...boot, zoom },
