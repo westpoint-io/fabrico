@@ -23,15 +23,9 @@ import { expect, type Page, type WebSocketRoute } from '@playwright/test';
 //   Place=0, Delete=1, Rotate=2, DrawBelt=3, Dock=4, Undo=5, Redo=6.
 
 // Grid geometry is owned by the ONE shared values source (23-04, GATE-01) and
-// re-exported here under the mock suite's historical names so every existing
-// spec call site keeps working unchanged. `cellCentrePt` is the mock suite's
-// 2-arg point form, re-exported as `cellCentre`.
-export {
-  CELL,
-  cellCentrePt as cellCentre,
-  nubAnchor,
-  rotateHandle,
-} from '../../shared/geometry';
+// re-exported here for the mock specs that place by cell. `cellCentrePt` is the
+// 2-arg point form the screen-point helpers below build on.
+export { CELL, nubAnchor } from '../../shared/geometry';
 
 import { cellCentrePt } from '../../shared/geometry';
 
@@ -96,26 +90,6 @@ export async function cameraOf(page: Page): Promise<CameraSnapshot> {
   });
 }
 
-/**
- * Read window.__fabrico.alertRingsActive() - are the CONNECT-02 stranded-dock
- * alert rings actually PAINTED right now? (67-REVIEW WR-05.)
- *
- * The scene model cannot answer this: a build whose `showAlertRings` regressed
- * while `setStrandedRings` still fired leaves `beltDockCount()` reading 0 and the
- * ring pressable over a canvas that drew nothing. This is a read of the SAME
- * `alertBornMs` the paint, the pulse/settle clock and the gesture layer's hit
- * test are all driven from, so it cannot report a ring the user cannot see.
- */
-export async function alertRingsPainted(page: Page): Promise<boolean> {
-  return page.evaluate(() => {
-    const hook = (window as { __fabrico?: { alertRingsActive?(): boolean } }).__fabrico;
-    if (!hook || typeof hook.alertRingsActive !== 'function') {
-      throw new Error('window.__fabrico.alertRingsActive() not installed');
-    }
-    return hook.alertRingsActive();
-  });
-}
-
 /** Apply a camera snapshot to a world point: screen = world*scale + pan (per axis). */
 function applyCamera(cam: CameraSnapshot, wx: number, wy: number): { x: number; y: number } {
   return { x: wx * cam.scale + cam.x, y: wy * cam.scale + cam.y };
@@ -149,7 +123,7 @@ export async function screenPoint(
 }
 
 /** The dev render socket the browser transport opens (devWebSocket.ts). */
-export const WS_URL = 'ws://127.0.0.1:8787/render';
+const WS_URL = 'ws://127.0.0.1:8787/render';
 
 /** GridCommand wire discriminants (src/protocol/decode.ts encodeGridCommand). */
 export const CMD = {
@@ -175,7 +149,7 @@ export const CMD = {
 } as const;
 
 /** Append-only postcard writer mirroring src/protocol/decode.ts PostcardWriter. */
-export class PostcardWriter {
+class PostcardWriter {
   private readonly bytes: number[] = [];
 
   u8(v: number): this {
@@ -589,7 +563,7 @@ export interface GestureHeader {
  * not read (empty, no version byte, cut short, or a varint over ten bytes) comes back whole
  * with a `null` header.
  */
-export function splitGestureHeader(frame: Buffer): { header: GestureHeader | null; body: Buffer } {
+function splitGestureHeader(frame: Buffer): { header: GestureHeader | null; body: Buffer } {
   if (frame.length === 0 || frame[0] !== GESTURE_FRAME_VERSION) return { header: null, body: frame };
   let at = 1;
   const field = (): number | null => {
@@ -944,7 +918,7 @@ export async function waitForChrome(page: Page): Promise<void> {
 }
 
 /** The toolbar's tick text, `tick {formatTick(tick)}` (`Toolbar.tsx`), the element
- *  `toolbar-stability.spec.ts`'s `tickText` reads. */
+ *  `waitForBoard` polls. */
 const TOOLBAR_TICK = 'header [title="Current sim tick"]';
 
 /** The compact suffixes `formatTick` can write past its threshold (`en-US` compact notation). */

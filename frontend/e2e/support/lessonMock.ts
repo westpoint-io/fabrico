@@ -275,7 +275,7 @@ export const SOURCE_TIMER: MachineConfig = { kind: 'Source', trigger: { kind: 'T
 export const SINK_DEBUG: MachineConfig = { kind: 'Sink', target: { kind: 'Debug' } };
 
 /** The handler a new Factory holds, as `crates/fabrico-core/src/edit.rs` gives it. */
-export const DEFAULT_FACTORY_SOURCE = 'export default function (input, ctx) { ctx.emit(0, input); }';
+const DEFAULT_FACTORY_SOURCE = 'export default function (input, ctx) { ctx.emit(0, input); }';
 
 export function factoryConfig(source: string = DEFAULT_FACTORY_SOURCE): MachineConfig {
   return { kind: 'Factory', source };
@@ -287,7 +287,7 @@ export function factoryConfig(source: string = DEFAULT_FACTORY_SOURCE): MachineC
  * value of a `return`. It only parses and never runs the code. Null when it parses, otherwise the
  * parser's message.
  */
-export function factoryParseError(source: string): string | null {
+function factoryParseError(source: string): string | null {
   const body = source.replace(/^\s*export\s+default\s+/, '');
   try {
     // A parse check on the Node side: the function it builds is never called.
@@ -372,9 +372,9 @@ export function sourceAt(cell: readonly [number, number]): InjectNode {
   return { id: SOURCE_ID, kind: 0, cell_x: cell[0], cell_y: cell[1], ports: [{ index: 0, cell_x: cell[0], cell_y: cell[1], side: 1, role: 1 }] };
 }
 
-export const FACTORY_ID = 4;
+const FACTORY_ID = 4;
 /** The `machine_kind` byte for a Factory. */
-export const FACTORY_KIND = 2;
+const FACTORY_KIND = 2;
 
 /**
  * A 3 by 3 Factory with its top left at `cell`, its ports as the host gives a new one: the In at local
@@ -382,7 +382,7 @@ export const FACTORY_KIND = 2;
  * `outs: 2` the second Out sits at (2, 2) east, index 3, the slot `+ Add output` takes on a 3-long side
  * (`protocol/addOutput.ts`), and the box stays 3 by 3.
  */
-export function factoryAt(cell: readonly [number, number], outs: 1 | 2 = 1, id: number = FACTORY_ID): InjectNode {
+function factoryAt(cell: readonly [number, number], outs: 1 | 2 = 1, id: number = FACTORY_ID): InjectNode {
   const [x, y] = cell;
   const ports = [
     { index: 0, cell_x: x, cell_y: y + 1, side: 3, role: 0 },
@@ -416,7 +416,7 @@ export function cellOfRing(ring: HintRect, cam: { x: number; y: number; scale: n
  * The belt a straight draw from `from`'s Out port to `to`'s In port leaves, docked at both ends: its
  * tiles run from the Out doorstep to the In doorstep, Tail first, along the one row the two share.
  */
-export function beltBetween(id: number, from: InjectNode, to: InjectNode, itemSlots: number[] = []): InjectBelt {
+function beltBetween(id: number, from: InjectNode, to: InjectNode, itemSlots: number[] = []): InjectBelt {
   const out = from.ports?.find((p) => p.role === 1);
   const into = to.ports?.find((p) => p.role === 0);
   if (out === undefined || into === undefined) throw new Error('beltBetween needs an Out port on the first machine and an In port on the second');
@@ -450,7 +450,7 @@ function covers(n: InjectNode, x: number, y: number): boolean {
  * Tail dock names the output by its place among `from`'s Outs, as the host writes it and `dockPort`
  * reads it, and the Head dock names the In by its index.
  */
-export function beltFromPort(id: number, from: InjectNode, outIndex: number, to: InjectNode, inIndex: number, itemSlots: number[] = []): InjectBelt {
+function beltFromPort(id: number, from: InjectNode, outIndex: number, to: InjectNode, inIndex: number, itemSlots: number[] = []): InjectBelt {
   const outs = (from.ports ?? []).filter((p) => p.role === 1);
   const ordinal = outs.findIndex((p) => p.index === outIndex);
   const into = to.ports?.find((p) => p.index === inIndex && p.role === 0);
@@ -472,23 +472,6 @@ export function beltFromPort(id: number, from: InjectNode, outIndex: number, to:
       { end: 'Head', node: to.id, port: into.index },
     ],
   };
-}
-
-/**
- * The belt a drag leaves when it runs along the row from `from`'s Out doorstep onto `to`'s In doorstep
- * and then turns one cell down: Tail docked at `from`, Head free. The app refuses the join into `to`
- * ("That space is taken"), because the line's own tile holds the cell the join needs.
- */
-export function beltOverDoorstep(id: number, from: InjectNode, to: InjectNode): InjectBelt {
-  const straight = beltBetween(id, from, to);
-  const [lx, ly] = straight.tiles[straight.tiles.length - 1]!;
-  const turned: [number, number] = [lx, ly + 1];
-  if (covers(to, ...turned)) throw new Error(`beltOverDoorstep's turned tile (${turned[0]},${turned[1]}) lands on the machine`);
-  // The doorstep tile turns south, so the host ships it as a Corner from the row's direction.
-  const [fx] = straight.tiles[0]!;
-  const kinds: InjectTileKind[] = [];
-  kinds[straight.tiles.length - 1] = { Corner: { from: lx >= fx ? 1 : 3, to: 2 } };
-  return { id, tiles: [...straight.tiles, turned], kinds, docks: (straight.docks ?? []).filter((d) => d.end === 'Tail') };
 }
 
 /**
@@ -649,7 +632,7 @@ async function stopAt(page: Page, stageId: string, visit: Visit | undefined): Pr
 }
 
 /** Press a floor ring with the tool armed and wait for the Place it sends. */
-export async function placeThrough(page: Page, h: Harness, ring: HintRect): Promise<void> {
+async function placeThrough(page: Page, h: Harness, ring: HintRect): Promise<void> {
   const before = sentCount(h, CMD.Place);
   await pressRing(page, ring);
   await expect.poll(() => sentCount(h, CMD.Place), { message: 'the floor press sent a Place' }).toBe(before + 1);
@@ -677,7 +660,7 @@ export async function dragThroughRings(page: Page, h: Harness, startAt?: { x: nu
  * `nextStage`. With a visit, Escape then puts the tool down or clears the selection so the card shows
  * `firstStage` too, and its ring is pressed to come back.
  */
-export async function armThrough(page: Page, firstStage: string, nextStage: string, visit?: Visit): Promise<void> {
+async function armThrough(page: Page, firstStage: string, nextStage: string, visit?: Visit): Promise<void> {
   if (visit !== undefined && (await readProbe(page)).stageId !== firstStage) {
     await ringAt(page, nextStage);
     await visit(nextStage);
@@ -737,7 +720,7 @@ export interface LineBoard {
 }
 
 /** The handle of the unbound second Source `buildLine` can put down. Higher than the Source's, so the lesson binds the Source. */
-export const EXTRA_SOURCE_ID = 11;
+const EXTRA_SOURCE_ID = 11;
 
 export async function selectedBelt(page: Page): Promise<number | null> {
   return page.evaluate(() => (window as unknown as { __fabrico: { selectedBelt(): number | null } }).__fabrico.selectedBelt());
@@ -790,7 +773,7 @@ export async function buildLine(
  * Belt tool armed. Returns the machines, every node on the board (the second Source too, with
  * `extraSource`) and the tick of the last packet.
  */
-export async function lineToBeltDraw(
+async function lineToBeltDraw(
   page: Page,
   h: Harness,
   host: ReturnType<typeof configByNode>,
@@ -912,14 +895,14 @@ export async function undoBoth(page: Page, h: Harness, host: ReturnType<typeof c
 
 // Lesson 4, A Factory with two outputs.
 
-export const SINK2_ID = 5;
-export const BELT_IN_ID = 6;
+const SINK2_ID = 5;
+const BELT_IN_ID = 6;
 export const BELT_OUT_ID = 7;
-export const BELT_OUT2_ID = 8;
+const BELT_OUT2_ID = 8;
 /** The Sink fixture's In port index (`sinkAt`: the Fault is index 0). */
-export const SINK_IN = 1;
+const SINK_IN = 1;
 /** The Factory fixture's port indices (`factoryAt`). */
-export const FACTORY_IN = 0;
+const FACTORY_IN = 0;
 export const FACTORY_OUT = 1;
 export const FACTORY_OUT2 = 3;
 
@@ -961,7 +944,7 @@ export function portOf(node: InjectNode, index: number): InjectPort {
 }
 
 /** Where a press on a port's doorstep cell lands, at its centre. */
-export async function doorstepCentre(page: Page, port: { cell_x: number; cell_y: number; side: number }): Promise<{ x: number; y: number }> {
+async function doorstepCentre(page: Page, port: { cell_x: number; cell_y: number; side: number }): Promise<{ x: number; y: number }> {
   const cam = await cameraOf(page);
   const size = CELL * cam.scale;
   const [x, y] = doorstepCell(port);
@@ -1053,7 +1036,7 @@ export async function factoryWithTwoOutputs(
  * front of the Factory's other output does; the card says any free spot works. With `firstEast` it goes
  * that many columns east of the ring's cell, on its row or on `firstOnRow`.
  */
-export async function twoSinks(
+async function twoSinks(
   page: Page,
   h: Harness,
   host: ConfigHost,
@@ -1222,17 +1205,17 @@ export async function typeAndApply(page: Page, h: Harness, visit?: Visit): Promi
 
 // Lesson 5, Answer a web request.
 
-export const ROUTE_ID = 2;
-export const HANDLER_ID = 3;
+const ROUTE_ID = 2;
+const HANDLER_ID = 3;
 /** The forward wire, Route Out to Handler In, and the return wire, Handler Out to Route In. */
-export const WIRE_FORWARD_ID = 4;
-export const WIRE_RETURN_ID = 5;
+const WIRE_FORWARD_ID = 4;
+const WIRE_RETURN_ID = 5;
 /** The Route's port indices, as `decode.ts` lists the ENDPOINT row: In first, then Out. */
-export const ROUTE_IN = 0;
+const ROUTE_IN = 0;
 export const ROUTE_OUT = 1;
 /** The Handler's port indices, as `decode.ts` lists the HANDLER row. */
 export const HANDLER_IN = 0;
-export const HANDLER_OUT = 1;
+const HANDLER_OUT = 1;
 export const HANDLER_FAULT = 2;
 /** The `medium` byte for an electrical port (Mechanical=0, Electrical=1, `wire.ts` InjectPort). */
 const ELECTRICAL = 1;
@@ -1242,7 +1225,7 @@ const MECHANICAL = 0;
  * The REPLY pulse direction byte. Transcribed from `WIRE_DIR_REPLY` in `src/render/sceneState.ts`
  * (0 = forward, 1 = reply), which that module doesn't export. The scene counts a wire's replies off it.
  */
-export const WIRE_DIR_REPLY = 1;
+const WIRE_DIR_REPLY = 1;
 
 /** A Route on one cell: the electrical In facing west at index 0 and the electrical Out facing east at index 1. */
 export function routeAt(cell: readonly [number, number], id: number = ROUTE_ID): InjectNode {
@@ -1281,7 +1264,7 @@ export function handlerAt(cell: readonly [number, number], id: number = HANDLER_
 }
 
 /** One wire from a port of `from` to a port of `to`, by raw port index, with no path and the pulses given. */
-export function wireBetween(
+function wireBetween(
   id: number,
   from: InjectNode,
   fromPort: number,
@@ -1295,7 +1278,7 @@ export function wireBetween(
 }
 
 /** One reply pulse entering at `tick`. */
-export function replyPulse(tick: number): { entry_tick: number; hop_ticks: number; direction: number } {
+function replyPulse(tick: number): { entry_tick: number; hop_ticks: number; direction: number } {
   return { entry_tick: tick, hop_ticks: 2, direction: WIRE_DIR_REPLY };
 }
 
@@ -1435,7 +1418,7 @@ export const REQUEST_STAGE = {
 
 /** The URL the mock host answers `webhook_url` with by default: the host's loopback endpoint, the default path. */
 export const REQUEST_URL = 'http://127.0.0.1:54321/endpoint/route-1';
-export const REQUEST_PATH = '/route-1';
+const REQUEST_PATH = '/route-1';
 
 /**
  * Boot on a host that answers the Route's config and its POST URL, start lesson 5, run `afterStart`
