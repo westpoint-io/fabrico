@@ -55,12 +55,10 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 //                              flips it.
 //
 // READ THIS BEFORE FILING THE vector-pilot BASELINE AS A BUG: at scale 1.77 the
-// geometry lands on FRACTIONAL device pixels by design. With antialias off the
-// rasteriser snaps each edge to a whole pixel, so "crisp" in this contract means NO
-// SOFT EDGE - it does NOT mean the edge sits at the mathematically ideal position.
-// The rounding contract is ANGLE/SwiftShader's, not ours. The baseline holds
-// whatever that snapping produces; an edge one pixel off the ideal is the expected
-// result, not a defect.
+// geometry lands on FRACTIONAL device pixels by design. With antialiasing on, an
+// edge between pixel centres blends into the pixels it partly covers, so a soft
+// one-pixel edge at 1.77 is the expected result, not a defect. The blend is
+// ANGLE/SwiftShader's 4-sample resolve, not ours, and the baseline holds it.
 //
 // DPR is pinned to 1 (deviceScaleFactor 1) so the backing-store size never varies with
 // the host display density (the fixture also pins the Pixi resolution to 1). The
@@ -71,8 +69,9 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 // TOLERANCE (empirical, RESEARCH A2/Q2 - do NOT assume 0 holds on the WebGL path):
 // THREE surfaces hold maxDiffPixels:0 via EXACT - operator, belt corner AND vector
 // pilot, and since plan 61-07 ALL THREE are live WebGL canvases. There is no longer a
-// baked pixel-matrix surface on this fixture at all. They hold 0 because antialias is
-// off, the Pixi resolution is pinned to 1 and the GL backend is pinned (VEC-05:
+// baked pixel-matrix surface on this fixture at all. They hold 0 because the 4-sample
+// antialiasing resolve is deterministic, the Pixi resolution is pinned to 1 and the GL
+// backend is pinned (VEC-05:
 // --use-gl=angle --use-angle=swiftshader) - which is what the previous wording was
 // already at pains to say: being canvas-FREE was never what earned a surface
 // maxDiffPixels:0 here, so the belt corner's move onto a canvas cost it nothing. A
@@ -93,15 +92,15 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 /**
  * The byte-exact surfaces (operator, belt corner, vector pilot and, since plan 66-05,
  * wire occlusion) hold maxDiffPixels:0 at the pinned `threshold: 0`. All FOUR are WebGL
- * canvases, and all four hold 0 for the same three reasons: AA is off, the resolution is
- * pinned and the GL backend is pinned. The occlusion surface qualifies because both of
+ * canvases, and all four hold 0 for the same three reasons: the antialiasing resolve is
+ * deterministic, the resolution is pinned and the GL backend is pinned. The occlusion surface qualifies because both of
  * its wires are IDLE in the frozen frame - there is no comet motion on it at all.
  */
 const EXACT: { maxDiffPixels: number } = { maxDiffPixels: 0 };
 
 // The WebGL comet surface tolerance. EMPIRICAL RESULT (Task 2, 43-03-SUMMARY.md): two
 // fresh `--update-snapshots` runs produced BYTE-IDENTICAL PNGs for all three surfaces,
-// INCLUDING this software-GL (SwiftShader, antialias-off, resolution-pinned) comet
+// INCLUDING this software-GL (SwiftShader, resolution-pinned) comet
 // canvas. So maxDiffPixels:0 holds here too - no maxDiffPixelRatio fallback was needed
 // (the fallback was pre-licensed by 43-CONTEXT.md but the WebGL path proved stable at
 // 0). Keep the wider type so a future platform-flake can adopt maxDiffPixelRatio for
@@ -251,16 +250,16 @@ for (const surface of SURFACES) {
   });
 }
 
-// VEC-03: antialias is ASSERTED, never assumed. It is the single condition under
-// which maxDiffPixels:0 survives the move to vector geometry, so a silent flip to
-// AA-on would soften every edge above and turn the whole gate into noise.
+// VEC-03: antialias is ASSERTED, never assumed. Every fixture canvas ships antialiased
+// like the board, and the baselines above were blessed that way, so a silent flip to
+// antialiasing off would harden every edge above and redden the gate without saying why.
 //
 // The fixture derives `data-antialias` from the LIVE WebGL context's own
-// getContextAttributes(), on every canvas it created - NOT from the source line
-// pixiApp.ts:114. That is a strictly stronger claim: it reports what the GL driver
-// actually built, so a driver that silently ignored `antialias: false` is caught,
+// getContextAttributes(), on every canvas it created - NOT from the option each
+// Application was handed. That is a strictly stronger claim: it reports what the GL
+// driver actually built, so a driver that silently ignored `antialias: true` is caught,
 // which reading the passed-in option can never do. A canvas with no readable
-// context reports "1" and reddens this test rather than passing over a missing
+// context reports "0" and reddens this test rather than passing over a missing
 // context. This assertion lives OUTSIDE the SURFACES loop and touches no
 // screenshot.
 //
@@ -269,7 +268,9 @@ for (const surface of SURFACES) {
 // this one included. Playwright still strips types without checking them, and tsc cannot
 // judge a selector string or a readout value, so the Playwright run is the gate for what
 // this test reads; tsc is the gate for its types.
-test('pixel guard: antialias is OFF on every live canvas (VEC-03)', async ({ browser }) => {
+test('pixel guard: every live pixel-guard canvas reports antialiasing on (VEC-03)', async ({
+  browser,
+}) => {
   const ctx = await browser.newContext({ deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   try {
@@ -278,8 +279,8 @@ test('pixel guard: antialias is OFF on every live canvas (VEC-03)', async ({ bro
     await readout.waitFor({ state: 'attached' });
     expect(
       await readout.getAttribute('data-antialias'),
-      'every live pixel-guard canvas reports antialias off',
-    ).toBe('0');
+      'every live pixel-guard canvas reports antialiasing on',
+    ).toBe('1');
   } finally {
     await ctx.close();
   }

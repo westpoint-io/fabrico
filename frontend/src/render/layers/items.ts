@@ -440,9 +440,9 @@ export type DotTexturePainter = (
  * group holding it can ever be invalidated. It also deletes the two-bindings-in-step
  * hazard `itemTextureRebind.test.ts` case 4 records, because neither binding moves.
  *
- * `antialias: false` is held OFF, matching the three shipped sites. The maintainer judged
- * antialias-on and rejected it (2026-07-31); STATE is explicit that byte-exactness
- * surviving the flip is NOT sufficient grounds to relax it.
+ * `antialias: true`, as on the board canvas. Pixi gives the texture a 4-sample
+ * colour buffer and resolves it at the end of each paint. Resizing the texture
+ * reallocates that buffer in place, so the one-texture-for-life rule above still holds.
  *
  * The `GraphicsContext` is destroyed with its holder (`destroy({ context: true })`):
  * `Graphics.destroy()` frees only an OWNED context, and this one was supplied
@@ -650,7 +650,7 @@ export function createItemLayer(
     width: dots.matrix,
     height: dots.matrix,
     resolution: bucket,
-    antialias: false,
+    antialias: true,
   });
   paint(dotTex, skin, dots, bucket);
   layer.texture = dotTex;

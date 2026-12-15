@@ -9,7 +9,7 @@
 //   (a) #surface-operator     ART-01 / RENDER-01 machine-footprint - the VECTOR
 //       machine, drawn through the primitives that actually ship: `drawChassis`
 //       (layers/machineChassis.ts) plus `getAssetContext('router')`, on a
-//       fixed-size antialias-off Pixi Application. Drawn TWICE: once at the
+//       fixed-size antialiased Pixi Application. Drawn TWICE: once at the
 //       Router's base 2x3 and once at a GROWN 2x4.
 //
 //       WHY IT MOVED OFF THE BAKE (plan 58-06; 58-RESEARCH F5 named the trap).
@@ -36,7 +36,7 @@
 //       corner, drawn through the primitives that actually ship: the shipped
 //       painter's `corner` tread context over its `cornerRails` context over its
 //       `cornerBand` lane fill, on a
-//       fixed-size antialias-off Pixi Application. BOTH chiralities x three
+//       fixed-size antialiased Pixi Application. BOTH chiralities x three
 //       sampled march buckets (2 rows x 3 columns, 2px substrate gutters, 100x66).
 //
 //       WHY IT MOVED OFF THE BAKE (plan 61-07; `61-CONTEXT.md` H4 ruled it). It was
@@ -54,7 +54,7 @@
 //       whole-sprite rotation reaches only 4 of the 8 (from,to) corners, so the
 //       x-mirror is a genuinely different drawing and must be gated as one.
 //   (c) #surface-wire-comet   RENDER-03 wire-pulse   - the real wire layer mounted on a
-//       fixed-size antialias-off Pixi Application over a synthetic one-wire scene with
+//       fixed-size antialiased Pixi Application over a synthetic one-wire scene with
 //       a REPLY pulse, frozen mid-sweep by a FIXED render clock (two draws: latch at
 //       T0 -> frac 0, then T0 + HALF_SWEEP -> frac 0.5). No wall clock: the fixed
 //       effectiveClock is passed straight to the layer draw (the render-clock lever),
@@ -79,9 +79,9 @@
 //       committed pixel.
 //   (d) #surface-vector-pilot VEC-03 vector-crispness - the pilot calibration asset
 //       (render/assets/pilot.svg) drawn three times from ONE shared GraphicsContext
-//       at scale 1, 2 and 1.77 on a fixed-size antialias-off Pixi Application. The
-//       1.77 placement is VEC-01's named 177% case: with AA off the rasteriser snaps
-//       each edge to a whole device pixel, so edges stay HARD at a fractional zoom.
+//       at scale 1, 2 and 1.77 on a fixed-size antialiased Pixi Application. The
+//       1.77 placement is VEC-01's named 177% case: it lands edges between device
+//       pixels, so the baseline records how the antialiased edge blends there.
 //       Also the live demonstration of VEC-04's shared-context rule (three Graphics,
 //       one tessellation).
 //   (e) #surface-belt-rail   BELT-05 rail-continuity - the REAL belt layer over THREE
@@ -384,11 +384,9 @@ const PILOT_CANVAS_H = 72;
 
 /**
  * [scale, x, y] per drawing. scale 1.77 is VEC-01's named 177% case: it lands the
- * geometry on FRACTIONAL device pixels on purpose. With antialias off the
- * rasteriser snaps each edge to a whole pixel, so "crisp" here means NO SOFT
- * EDGE - never "edge at the ideal position". The committed baseline holds
- * whatever that snapping produces; a reviewer expecting sub-pixel accuracy will
- * misread it as a defect.
+ * geometry on FRACTIONAL device pixels on purpose. With antialiasing on, an edge
+ * between pixel centres blends into the pixels it partly covers. The committed
+ * baseline holds that blend, so a soft one-pixel edge there is expected.
  */
 const PILOT_PLACEMENTS = [
   [1, 8, 8],
@@ -1075,20 +1073,20 @@ const markReady = (): void => {
  * Read the LIVE antialias state off one canvas's own WebGL context attributes
  * (VEC-03). Re-requesting the same context type returns the ALREADY-CREATED
  * context, so `getContextAttributes()` reports what the GL driver actually
- * built - a strictly stronger claim than reading the `antialias: false` option
- * Pixi was handed, which would still read "off" on a driver that ignored it.
+ * built - a strictly stronger claim than reading the `antialias: true` option
+ * Pixi was handed, which would still read "on" on a driver that ignored it.
  *
- * Returns FALSE (i.e. "not proven off") when no context or no attributes can be
+ * Returns FALSE (i.e. "not proven on") when no context or no attributes can be
  * read, so a missing context reddens the gate instead of passing over nothing.
  */
-function antialiasOff(canvas: HTMLCanvasElement): boolean {
+function antialiasOn(canvas: HTMLCanvasElement): boolean {
   const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as
     | WebGLRenderingContext
     | null;
   if (gl === null) return false;
   const attrs = gl.getContextAttributes();
   if (attrs === null) return false;
-  return attrs.antialias === false;
+  return attrs.antialias === true;
 }
 
 // Boot the three canvas surfaces + gate readiness on the full paint.
@@ -1102,9 +1100,9 @@ async function boot(): Promise<void> {
     height: COMET_CANVAS_H,
     // The same darkest-ramp substrate the real canvas uses (bootPixi background).
     background: LOCKED_SKIN.palette.ramp[0],
-    // antialias OFF (matches bootPixi / SKIN-05): SwiftShader software GL with no AA
-    // is what makes the WebGL screenshot byte-stable.
-    antialias: false,
+    // Antialiased, as the board canvas ships. SwiftShader's 4-sample resolve is
+    // deterministic, so the WebGL screenshot stays byte-stable at maxDiffPixels 0.
+    antialias: true,
     autoDensity: false,
     // Pin resolution to 1 so the backing store is exactly COMET_CANVAS_W x _H
     // regardless of the host DPR (the spec also pins deviceScaleFactor 1).
@@ -1151,7 +1149,7 @@ async function boot(): Promise<void> {
     // mirrors `bootPixi` deliberately and says so. The same darkest-ramp substrate the
     // real canvas paints behind the floor.
     background: LOCKED_SKIN.palette.ramp[0],
-    antialias: false,
+    antialias: true,
     autoDensity: false,
     resolution: 1,
     autoStart: false,
@@ -1201,7 +1199,7 @@ async function boot(): Promise<void> {
     // Copied VERBATIM from the occlusion block, which copied them from the comet block,
     // which mirrors `bootPixi`.
     background: LOCKED_SKIN.palette.ramp[0],
-    antialias: false,
+    antialias: true,
     autoDensity: false,
     resolution: 1,
     autoStart: false,
@@ -1230,10 +1228,10 @@ async function boot(): Promise<void> {
     height: PILOT_CANVAS_H,
     // The same darkest-ramp substrate the real canvas uses (bootPixi background).
     background: LOCKED_SKIN.palette.ramp[0],
-    // antialias OFF (matches bootPixi / SKIN-05, and VEC-03 asserts it below from
-    // the LIVE context): software GL with no AA is what makes maxDiffPixels:0
-    // survive the move to vector geometry.
-    antialias: false,
+    // Antialiased, as the board canvas ships, and VEC-03 asserts it below from the
+    // LIVE context. SwiftShader's 4-sample resolve is deterministic, which is what
+    // keeps maxDiffPixels 0 on the vector geometry.
+    antialias: true,
     autoDensity: false,
     // Pin resolution to 1 so the backing store is exactly PILOT_CANVAS_W x _H
     // regardless of the host DPR (the spec also pins deviceScaleFactor 1).
@@ -1267,12 +1265,11 @@ async function boot(): Promise<void> {
     // The same darkest-ramp substrate the real canvas uses (bootPixi background) -
     // byte-identical to the gutter colour the retired bake sheet filled by hand.
     background: LOCKED_SKIN.palette.ramp[0],
-    // antialias OFF (matches bootPixi / SKIN-05). This is what carries `maxDiffPixels: 0`
-    // across the move from a nearest-sampled bake to a live canvas: with AA off the
-    // rasteriser snaps every edge to a whole device pixel, exactly as it already does
-    // for the operator and vector-pilot canvas surfaces, which hold 0 today. Being
-    // canvas-based is not what would cost this surface its exactness.
-    antialias: false,
+    // Antialiased, as the board canvas ships, so the corner's curved rails are
+    // photographed the way a player sees them. SwiftShader's 4-sample resolve is
+    // deterministic, so the baseline holds at `maxDiffPixels: 0` like the operator and
+    // vector-pilot surfaces.
+    antialias: true,
     autoDensity: false,
     // Pin resolution to 1 so the backing store is exactly CORNER_CANVAS_W x _H
     // regardless of the host DPR (the spec also pins deviceScaleFactor 1).
@@ -1320,9 +1317,9 @@ async function boot(): Promise<void> {
     height: OPERATOR_CANVAS_H,
     // The same darkest-ramp substrate the real canvas uses (bootPixi background).
     background: LOCKED_SKIN.palette.ramp[0],
-    // antialias OFF (matches bootPixi / SKIN-05, and VEC-03 asserts it below from
-    // the LIVE context). The maintainers' stated visual judgement, 2026-07-31.
-    antialias: false,
+    // Antialiased, as the board canvas ships, and VEC-03 asserts it below from the
+    // LIVE context.
+    antialias: true,
     autoDensity: false,
     // Pin resolution to 1 so the backing store is exactly OPERATOR_CANVAS_W x _H
     // regardless of the host DPR (the spec also pins deviceScaleFactor 1).
@@ -1376,11 +1373,11 @@ async function boot(): Promise<void> {
     width: Math.ceil(RAIL_TILES * CELL),
     height: CELL,
     background: LOCKED_SKIN.palette.ramp[0],
-    // antialias OFF - and this surface depends on it more than any other. The defect
-    // being gated IS a non-antialiased rasteriser dropping a sub-device-pixel band; with
-    // AA on the control would soften rather than vanish and the gate would silently
-    // measure a different phenomenon from the one the app ships.
-    antialias: false,
+    // Antialiased, as the board canvas ships. With antialiasing on a rail thinner than a
+    // device pixel no longer drops out; it reads as a partly covered row. So the gate
+    // measures each column's EFFECTIVE width from coverage, and the defect is a column
+    // under one device pixel, the same floor the capture set uses.
+    antialias: true,
     autoDensity: false,
     resolution: 1,
     autoStart: false,
@@ -1500,11 +1497,12 @@ async function boot(): Promise<void> {
   await cableApp.init({
     width: cableW,
     height: cableH,
-    // Copied from the wire surfaces, which mirror `bootPixi`. Antialias OFF is the
-    // condition under which the walk saw the cable vanish: with AA on a half-pixel strip
-    // would dim rather than drop, and the gate would measure a different phenomenon.
+    // Copied from the wire surfaces, which mirror `bootPixi`. Antialiased, as the board
+    // canvas ships: the half-pixel strip the walk saw vanish now dims instead, so the
+    // gate reads each position's effective width from coverage and the defect is a
+    // position under one device pixel.
     background: LOCKED_SKIN.palette.ramp[0],
-    antialias: false,
+    antialias: true,
     autoDensity: false,
     resolution: 1,
     autoStart: false,
@@ -1585,7 +1583,7 @@ async function boot(): Promise<void> {
     height: KINDS_CANVAS_H,
     // Copied from the go-around block, which mirrors `bootPixi`.
     background: LOCKED_SKIN.palette.ramp[0],
-    antialias: false,
+    antialias: true,
     autoDensity: false,
     resolution: 1,
     autoStart: false,
@@ -1641,43 +1639,44 @@ async function boot(): Promise<void> {
   }
 
   // VEC-03: publish the live antialias state of EVERY canvas this fixture created,
-  // read from the running contexts (see antialiasOff above). "0" only when all of
-  // them report AA off; "1" otherwise, including when a context could not be read
-  // at all - so the gate reddens rather than passing over a missing context.
+  // read from the running contexts (see antialiasOn above). "1" only when all of
+  // them report antialiasing on; "0" otherwise, including when a context could not be
+  // read at all - so the gate reddens rather than passing over a missing context.
+  // Every canvas ships antialiased like the board; each comment says why it is listed.
   // Written before markReady() so the spec can never observe the ready marker
   // without the attribute beside it.
-  const allAntialiasOff = [
+  const allAntialiasOn = [
     app.canvas,
     pilotApp.canvas,
     operatorApp.canvas,
     // The belt-corner canvas joins the assertion in plan 61-07, when the surface
     // stopped being a nearest-sampled <img> and became a live drawing. Its committed
-    // baseline is byte-exact at `maxDiffPixels: 0`, so an AA-on driver would not
-    // soften it quietly - it would redden the gate without saying why. This says why.
+    // baseline is byte-exact at `maxDiffPixels: 0`, so a driver that dropped
+    // antialiasing would redden it without saying why. This says why.
     cornerApp.canvas,
     // The occlusion canvas joins the assertion (plan 66-05). Its baseline is byte-exact
-    // at `maxDiffPixels: 0` like the operator, corner and pilot ones, so an AA-on driver
-    // would redden it without saying why. This says why.
+    // at `maxDiffPixels: 0` like the operator, corner and pilot ones, so a driver that
+    // dropped antialiasing would redden it without saying why. This says why.
     occlusionApp.canvas,
-    // The rail-continuity canvas joins the assertion (plan 61-09). This surface needs
-    // AA off more than any other: the defect it gates IS the non-antialiased drop of a
-    // sub-device-pixel band, and on an AA-on driver the control would soften instead of
-    // vanishing and the gate would silently measure a different phenomenon.
+    // The rail-continuity canvas joins the assertion (plan 61-09). Its gate reads each
+    // column's effective width from antialiased coverage; on a driver without
+    // antialiasing a thin band would drop out whole instead, a different reading from
+    // the one the app ships.
     railApp.canvas,
-    // The cable min-zoom canvas joins the assertion (plan 75-10). The defect it gates IS
-    // the non-antialiased drop of a sub-device-pixel strip, so on an AA-on driver it would
-    // measure dimming instead of vanishing and pass over the walk's failure.
+    // The cable min-zoom canvas joins the assertion (plan 75-10). Its gate reads each
+    // position's effective width from antialiased coverage, the form the walk's
+    // vanishing cable takes in the app as it ships.
     cableApp.canvas,
     // The go-around canvas joins the assertion (plan 92-06). It was left out when plan 72-16
     // added it, though its baseline is byte-exact at `maxDiffPixels: 0` like the occlusion
-    // one, so an AA-on driver would have reddened it without saying why. This says why.
+    // one, so a driver that dropped antialiasing would redden it without saying why.
     goaroundApp.canvas,
     // The machine-kinds canvas joins the assertion (plan 92-06). Its thirteen baselines are
-    // byte-exact at `maxDiffPixels: 0`, so an AA-on driver would redden all of them at once
-    // without saying why. This says why.
+    // byte-exact at `maxDiffPixels: 0`, so a driver that dropped antialiasing would redden
+    // all of them at once without saying why. This says why.
     kindsApp.canvas,
-  ].every(antialiasOff);
-  readout.setAttribute('data-antialias', allAntialiasOff ? '0' : '1');
+  ].every(antialiasOn);
+  readout.setAttribute('data-antialias', allAntialiasOn ? '1' : '0');
 
   markReady();
 }

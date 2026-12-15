@@ -213,10 +213,8 @@ function dotRenderTexture(resolution: number): RenderTexture {
     width: DOT_SIZE,
     height: DOT_SIZE,
     resolution,
-    // Held OFF, matching the three shipped sites. The maintainer judged antialias-on and rejected it
-    // (2026-07-31); STATE is explicit that byte-exactness surviving is NOT sufficient
-    // grounds to relax it.
-    antialias: false,
+    // On, matching the shipped dot texture in items.ts.
+    antialias: true,
   });
 }
 

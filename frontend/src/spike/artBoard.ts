@@ -412,20 +412,20 @@ const markReady = (): void => {
  *
  * Re-requesting the same context type returns the ALREADY-CREATED context, so
  * getContextAttributes() reports what the GL driver actually built - strictly
- * stronger than reading back the `antialias: false` option Pixi was handed, which
- * would still read "off" on a driver that ignored it.
+ * stronger than reading back the `antialias: true` option Pixi was handed, which
+ * would still read "on" on a driver that ignored it.
  *
- * Returns FALSE ("not proven off") when no context or no attributes can be read, so
+ * Returns FALSE ("not proven on") when no context or no attributes can be read, so
  * a missing context REDDENS the gate instead of passing over nothing.
  */
-export function antialiasOff(canvas: HTMLCanvasElement): boolean {
+export function antialiasOn(canvas: HTMLCanvasElement): boolean {
   const gl = (canvas.getContext('webgl2') ?? canvas.getContext('webgl')) as
     | WebGLRenderingContext
     | null;
   if (gl === null) return false;
   const attrs = gl.getContextAttributes();
   if (attrs === null) return false;
-  return attrs.antialias === false;
+  return attrs.antialias === true;
 }
 
 /* ------------------------------------------------------------------ *
@@ -465,10 +465,10 @@ async function boot(): Promise<void> {
     // The same darkest-ramp substrate the real canvas uses. Note this does NOT reach
     // the extracted pixels - that is what clearColor is for (see extractCell).
     background: SUBSTRATE,
-    // AA off (matches bootPixi / SKIN-05) and ASSERTED below from the live context,
-    // never assumed. With AA off the rasteriser snaps each edge to a whole device
-    // pixel, which is what "crisp at a fractional zoom" means in this milestone.
-    antialias: false,
+    // Antialiased, as the board canvas ships, and ASSERTED below from the live
+    // context, never assumed. Curve and diagonal edges blend between two palette
+    // colours, which is what the palette tests in art-board.spec.ts accept.
+    antialias: true,
     autoDensity: false,
     resolution: 1,
     // No ticker: the board draws nothing on a clock. It builds once and stops.
@@ -510,7 +510,7 @@ async function boot(): Promise<void> {
   // Written BEFORE the app is destroyed (the context must still be live to be read)
   // and before markReady(), so a spec can never observe the ready marker without the
   // attribute beside it.
-  readout.setAttribute('data-antialias', antialiasOff(app.canvas as HTMLCanvasElement) ? '0' : '1');
+  readout.setAttribute('data-antialias', antialiasOn(app.canvas as HTMLCanvasElement) ? '1' : '0');
 
   boardTeardown = true;
   app.destroy(true, { children: true });

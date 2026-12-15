@@ -13,7 +13,7 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 // baseline green.
 //
 // WHAT IT READS. `/pixel-guard.html` surface (g), `#surface-machine-kinds`: ONE Pixi
-// Application (the page's ninth) on the page's shipped contract (antialias off,
+// Application (the page's ninth) on the page's shipped contract (antialiasing on,
 // resolution 1, no ticker, one explicit render), mounting the real
 // `createMachineLayer(LOCKED_SKIN, () => 1)` over one node per slot built from
 // `catalogEntry(kind)`. Each slot is the footprint plus one empty cell on every side, and
@@ -45,8 +45,8 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 // every other one stayed green.
 //
 // TOLERANCE: `maxDiffPixels: 0` under the configs' pinned `threshold: 0`, the same EXACT
-// options as `pixel-guard.spec.ts`, for the same three reasons (antialias off, resolution
-// pinned, GL backend pinned). Every machine on the canvas is still in the drawn frame.
+// options as `pixel-guard.spec.ts`, for the same three reasons (a deterministic
+// antialiasing resolve, resolution pinned, GL backend pinned). Every machine on the canvas is still in the drawn frame.
 
 const EXACT: { maxDiffPixels: number } = { maxDiffPixels: 0 };
 
