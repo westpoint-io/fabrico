@@ -6,8 +6,8 @@
 // verdict from a live mark-craft run. Its header promises "nothing can drift from the files it
 // describes". It drifted anyway. The thaw added six `--fab-label-*` skin tokens, the
 // committed sheet kept the old token block, and nothing noticed for weeks, because the only gate
-// on the sheet (`e2e/mark-sheet.spec.ts`, "not stale") re-hashes the inlined DRAWINGS and never
-// the baked tokens (re-verification 2026-10-11, phase-79.md and phase-80.md F1).
+// on the sheet then, a browser check, re-hashed the inlined DRAWINGS and never the baked tokens
+// (re-verification 2026-10-11, phase-79.md and phase-80.md F1).
 //
 // THE SHAPE IS THE ONE `lockup.test.ts` AND `headerCut.test.ts` ALREADY USE: build in memory,
 // compare byte for byte to the committed file. Not a pinned digest, which would only make this

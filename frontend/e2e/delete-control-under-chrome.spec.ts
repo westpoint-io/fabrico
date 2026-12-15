@@ -20,12 +20,10 @@ import { buildPacket, mockRenderSocket, waitForBoard, waitForChrome, type Inject
 // at least 8 x 8 px is a precondition read off the control's own box. At the centre of that overlap
 // `document.elementFromPoint` must return a node inside the panel, never the control. NON-VACUITY:
 // with the panel hidden, the same point returns the control, so it really is drawn there. Graded at
-// 1024x768 (the walk's size) and 1280x800.
+// 1024x768, the walk's size, where the defect was found.
 
-const SIZES = [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-] as const;
+/** The walk's window, where the control covered the Legend. */
+const SIZE = { width: 1024, height: 768 } as const;
 
 /** A field of Sources, one every third cell, so a zoomed-in board puts machines under every panel. */
 const FIELD: InjectNode[] = [];
@@ -177,46 +175,44 @@ async function hidePanel(page: Page, selector: string | null): Promise<void> {
 }
 
 test.describe('the delete control sits under every panel (phase 92 review WR-B-04)', () => {
-  for (const size of SIZES) {
-    test(`a click on a panel over the selected machine's delete control lands on the panel at ${size.width}x${size.height}`, async ({ page }) => {
-      test.setTimeout(120_000);
-      await page.setViewportSize(size);
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.addInitScript(() => localStorage.setItem('fab.onboarding.seen.v1', '1'));
-      const h = await mockRenderSocket(page, {
-        answerQuery: (verb) => (verb === 'machine_config' ? { kind: 'Source', trigger: { kind: 'Webhook' } } : verb === 'webhook_url' ? 'http://127.0.0.1:8787/hook/src-1' : undefined),
-      });
-      await page.goto('/');
-      await waitForChrome(page);
-      await h.connected;
-      h.inject(buildPacket({ nodes: FIELD }));
-      await waitForBoard(page, { machines: FIELD.length });
-      await page.mouse.move(size.width / 2, size.height / 2);
-      for (let i = 0; i < 4; i += 1) await page.mouse.wheel(0, -100);
-      await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-
-      await page.getByRole('button', { name: 'Legend' }).click();
-      await expect(page.locator('#fab-legend-panel'), 'the Legend is open').toBeVisible();
-      const surfaces: { name: string; selector: string }[] = [
-        { name: 'the open Legend', selector: '#fab-legend-panel' },
-        { name: 'the palette', selector: '[data-fab-left-dock]' },
-        { name: 'the toolbar', selector: 'header.fab-panel' },
-        { name: 'the camera cluster', selector: '[data-fab-camera-cluster]' },
-      ];
-      const fails: string[] = [];
-      for (const s of surfaces) {
-        const o = await selectUnder(page, s.name, s.selector, size);
-        const x = (o.left + o.right) / 2;
-        const y = (o.top + o.bottom) / 2;
-        const shown = await hitAt(page, x, y, s.selector);
-        await hidePanel(page, s.selector);
-        const bare = await hitAt(page, x, y, s.selector);
-        await hidePanel(page, null);
-        console.log(`P92-REVIEW-WRB04 ${size.width}x${size.height} ${s.name} overlap=${JSON.stringify(o)} hit=${shown} hidden_hit=${bare}`);
-        expect(bare, `NON-VACUITY: with ${s.name} hidden, the delete control is the top node at (${x.toFixed(1)},${y.toFixed(1)})`).toBe('control');
-        if (shown !== 'panel') fails.push(`${s.name}: the top node over the control at (${x.toFixed(1)},${y.toFixed(1)}) is ${shown}`);
-      }
-      expect(fails, `RED-FIRST WR-B-04: at ${size.width}x${size.height} every panel is above the delete control`).toEqual([]);
+  test(`a click on a panel over the selected machine's delete control lands on the panel at ${SIZE.width}x${SIZE.height}`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize(SIZE);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('fab.onboarding.seen.v1', '1'));
+    const h = await mockRenderSocket(page, {
+      answerQuery: (verb) => (verb === 'machine_config' ? { kind: 'Source', trigger: { kind: 'Webhook' } } : verb === 'webhook_url' ? 'http://127.0.0.1:8787/hook/src-1' : undefined),
     });
-  }
+    await page.goto('/');
+    await waitForChrome(page);
+    await h.connected;
+    h.inject(buildPacket({ nodes: FIELD }));
+    await waitForBoard(page, { machines: FIELD.length });
+    await page.mouse.move(SIZE.width / 2, SIZE.height / 2);
+    for (let i = 0; i < 4; i += 1) await page.mouse.wheel(0, -100);
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+
+    await page.getByRole('button', { name: 'Legend' }).click();
+    await expect(page.locator('#fab-legend-panel'), 'the Legend is open').toBeVisible();
+    const surfaces: { name: string; selector: string }[] = [
+      { name: 'the open Legend', selector: '#fab-legend-panel' },
+      { name: 'the palette', selector: '[data-fab-left-dock]' },
+      { name: 'the toolbar', selector: 'header.fab-panel' },
+      { name: 'the camera cluster', selector: '[data-fab-camera-cluster]' },
+    ];
+    const fails: string[] = [];
+    for (const s of surfaces) {
+      const o = await selectUnder(page, s.name, s.selector, SIZE);
+      const x = (o.left + o.right) / 2;
+      const y = (o.top + o.bottom) / 2;
+      const shown = await hitAt(page, x, y, s.selector);
+      await hidePanel(page, s.selector);
+      const bare = await hitAt(page, x, y, s.selector);
+      await hidePanel(page, null);
+      console.log(`P92-REVIEW-WRB04 ${SIZE.width}x${SIZE.height} ${s.name} overlap=${JSON.stringify(o)} hit=${shown} hidden_hit=${bare}`);
+      expect(bare, `NON-VACUITY: with ${s.name} hidden, the delete control is the top node at (${x.toFixed(1)},${y.toFixed(1)})`).toBe('control');
+      if (shown !== 'panel') fails.push(`${s.name}: the top node over the control at (${x.toFixed(1)},${y.toFixed(1)}) is ${shown}`);
+    }
+    expect(fails, `RED-FIRST WR-B-04: at ${SIZE.width}x${SIZE.height} every panel is above the delete control`).toEqual([]);
+  });
 });

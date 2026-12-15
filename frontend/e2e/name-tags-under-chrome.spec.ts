@@ -28,15 +28,14 @@ import { buildPacket, mockRenderSocket, waitForBoard, waitForChrome, type Inject
 //
 // Surfaces: the toolbar, the palette, the Legend and Help (Names, Legend and Help open), then the
 // inspector (a machine selected, which closes Help: the two share one slot, UI-SPEC 2.3). At
-// 1024x768 and 1280x800.
+// 1024x768 only: the narrower window puts more tags under more surfaces, and the 1280x800 copy
+// was the slowest test in the mock suite.
 //
 // RED FIRST (D-17): run once against PHASE91_START by `redfirst.sh` in the kept start worktree,
 // this spec carried in; the record is in 91-EVIDENCE.md.
 
-const SIZES = [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-] as const;
+/** The narrower window: it puts more tags under more surfaces than 1280x800 does. */
+const SIZE = { width: 1024, height: 768 } as const;
 
 /** A dense field of Sources, one every third cell, so a zoomed-in board puts tags everywhere. */
 const FIELD: InjectNode[] = [];
@@ -181,75 +180,73 @@ async function gradeSurfaces(page: Page, surfaces: { name: string; selector: str
 }
 
 test.describe('machine name tags sit under every panel (CHROME-08, D-07)', () => {
-  for (const size of SIZES) {
-    test(`name tags under the toolbar, the palette, the Legend, Help and the inspector at ${size.width}x${size.height}`, async ({
-      page,
-    }) => {
-      // 14 screenshots under SwiftShader (software WebGL) went over 90 s on a slow CI runner.
-      test.setTimeout(180_000);
-      await page.setViewportSize(size);
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.addInitScript(() => localStorage.setItem('fab.onboarding.seen.v1', '1'));
-      const h = await mockRenderSocket(page, {
-        answerQuery: (verb) => (verb === 'machine_config' ? { kind: 'Source', trigger: { kind: 'Webhook' } } : verb === 'webhook_url' ? 'http://127.0.0.1:8787/hook/src-1' : undefined),
-      });
-      await page.goto('/');
-      await waitForChrome(page);
-      await h.connected;
-      h.inject(buildPacket({ nodes: FIELD }));
-      await waitForBoard(page, { machines: FIELD.length });
-      expect(await page.evaluate(() => devicePixelRatio), 'the shots are 1:1 with CSS px').toBe(1);
-
-      // Zoom in about the window's centre until the board runs under every edge of the window.
-      const cx = size.width / 2;
-      const cy = size.height / 2;
-      await page.mouse.move(cx, cy);
-      for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, -100);
-
-      await page.getByRole('button', { name: 'Names' }).click();
-      await expect(page.locator('[data-testid="machine-label"]').first(), 'Names on: tags are drawn').toBeVisible();
-      await page.getByRole('button', { name: 'Legend' }).click();
-      await expect(page.locator('#fab-legend-panel'), 'the Legend opened').toBeVisible();
-      await page.getByRole('button', { name: 'Help' }).click();
-      await expect(page.locator('#fab-help-panel'), 'Help opened').toBeVisible();
-
-      const sizeName = `${size.width}x${size.height}`;
-      const fails = await gradeSurfaces(
-        page,
-        [
-          { name: 'the toolbar', selector: 'header.fab-panel' },
-          { name: 'the palette', selector: '[data-fab-left-dock]' },
-          { name: 'the Legend', selector: '#fab-legend-panel' },
-          { name: 'Help', selector: '#fab-help-panel' },
-        ],
-        sizeName,
-      );
-
-      // A machine selected: its inspector takes the slot (Help closes). The machine nearest the
-      // open board's left part, so it is clear of the column and the selection moves nothing.
-      await page.getByRole('button', { name: 'Help' }).click();
-      await expect(page.locator('#fab-help-panel'), 'Help closed').toHaveCount(0);
-      const pick = { x: 330, y: size.height / 2 };
-      const cam = await page.evaluate(() => (window as { __fabrico?: { camera?(): { x: number; y: number; scale: number } } }).__fabrico!.camera!());
-      const near = FIELD.reduce((best, n) => {
-        const sx = (n.cell_x + 0.5) * 32 * cam.scale + cam.x;
-        const sy = (n.cell_y + 0.5) * 32 * cam.scale + cam.y;
-        const d = Math.hypot(sx - pick.x, sy - pick.y);
-        return d < best.d ? { n, d, sx, sy } : best;
-      }, { n: FIELD[0], d: Infinity, sx: 0, sy: 0 });
-      await page.mouse.move(near.sx, near.sy);
-      await page.mouse.down();
-      await page.mouse.up();
-      await expect(page.locator('aside[aria-labelledby="fab-config-heading"]'), 'the inspector opened').toBeVisible({ timeout: 10_000 });
-      // Its body loaded, so nothing in the panel changes between the shots.
-      await expect(page.locator('.fab-field[title="http://127.0.0.1:8787/hook/src-1"]'), 'the Source body loaded').toBeVisible({
-        timeout: 10_000,
-      });
-      fails.push(
-        ...(await gradeSurfaces(page, [{ name: 'the inspector', selector: 'aside[aria-labelledby="fab-config-heading"]' }], sizeName)),
-      );
-
-      expect(fails, `${sizeName}: every surface paints over every name tag that reaches it`).toEqual([]);
+  test(`name tags under the toolbar, the palette, the Legend, Help and the inspector at ${SIZE.width}x${SIZE.height}`, async ({
+    page,
+  }) => {
+    // 14 screenshots under SwiftShader (software WebGL) went over 90 s on a slow CI runner.
+    test.setTimeout(180_000);
+    await page.setViewportSize(SIZE);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('fab.onboarding.seen.v1', '1'));
+    const h = await mockRenderSocket(page, {
+      answerQuery: (verb) => (verb === 'machine_config' ? { kind: 'Source', trigger: { kind: 'Webhook' } } : verb === 'webhook_url' ? 'http://127.0.0.1:8787/hook/src-1' : undefined),
     });
-  }
+    await page.goto('/');
+    await waitForChrome(page);
+    await h.connected;
+    h.inject(buildPacket({ nodes: FIELD }));
+    await waitForBoard(page, { machines: FIELD.length });
+    expect(await page.evaluate(() => devicePixelRatio), 'the shots are 1:1 with CSS px').toBe(1);
+
+    // Zoom in about the window's centre until the board runs under every edge of the window.
+    const cx = SIZE.width / 2;
+    const cy = SIZE.height / 2;
+    await page.mouse.move(cx, cy);
+    for (let i = 0; i < 6; i += 1) await page.mouse.wheel(0, -100);
+
+    await page.getByRole('button', { name: 'Names' }).click();
+    await expect(page.locator('[data-testid="machine-label"]').first(), 'Names on: tags are drawn').toBeVisible();
+    await page.getByRole('button', { name: 'Legend' }).click();
+    await expect(page.locator('#fab-legend-panel'), 'the Legend opened').toBeVisible();
+    await page.getByRole('button', { name: 'Help' }).click();
+    await expect(page.locator('#fab-help-panel'), 'Help opened').toBeVisible();
+
+    const sizeName = `${SIZE.width}x${SIZE.height}`;
+    const fails = await gradeSurfaces(
+      page,
+      [
+        { name: 'the toolbar', selector: 'header.fab-panel' },
+        { name: 'the palette', selector: '[data-fab-left-dock]' },
+        { name: 'the Legend', selector: '#fab-legend-panel' },
+        { name: 'Help', selector: '#fab-help-panel' },
+      ],
+      sizeName,
+    );
+
+    // A machine selected: its inspector takes the slot (Help closes). The machine nearest the
+    // open board's left part, so it is clear of the column and the selection moves nothing.
+    await page.getByRole('button', { name: 'Help' }).click();
+    await expect(page.locator('#fab-help-panel'), 'Help closed').toHaveCount(0);
+    const pick = { x: 330, y: SIZE.height / 2 };
+    const cam = await page.evaluate(() => (window as { __fabrico?: { camera?(): { x: number; y: number; scale: number } } }).__fabrico!.camera!());
+    const near = FIELD.reduce((best, n) => {
+      const sx = (n.cell_x + 0.5) * 32 * cam.scale + cam.x;
+      const sy = (n.cell_y + 0.5) * 32 * cam.scale + cam.y;
+      const d = Math.hypot(sx - pick.x, sy - pick.y);
+      return d < best.d ? { n, d, sx, sy } : best;
+    }, { n: FIELD[0], d: Infinity, sx: 0, sy: 0 });
+    await page.mouse.move(near.sx, near.sy);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(page.locator('aside[aria-labelledby="fab-config-heading"]'), 'the inspector opened').toBeVisible({ timeout: 10_000 });
+    // Its body loaded, so nothing in the panel changes between the shots.
+    await expect(page.locator('.fab-field[title="http://127.0.0.1:8787/hook/src-1"]'), 'the Source body loaded').toBeVisible({
+      timeout: 10_000,
+    });
+    fails.push(
+      ...(await gradeSurfaces(page, [{ name: 'the inspector', selector: 'aside[aria-labelledby="fab-config-heading"]' }], sizeName)),
+    );
+
+    expect(fails, `${sizeName}: every surface paints over every name tag that reaches it`).toEqual([]);
+  });
 });

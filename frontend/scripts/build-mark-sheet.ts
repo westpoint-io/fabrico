@@ -213,11 +213,9 @@ const ONE_DRAWING_CAPTION = 'one drawing - this IS the 96px cut';
  *
  * The device did not depend on that column and is intact: Candidate B's `b-the-turn-16.svg`
  * measures R4 OVERLAP, which is a non-PASS verdict, and it carries the destructive left rule
- * in all eight render sections. `e2e/mark-sheet.spec.ts`'s `failing` case derives the failing
- * set FROM THE PAGE and asserts it non-empty first, so it measures this rather than trusting
- * it. What this comment used to do instead was NAME a guarantee, which is how it came to name
- * one it no longer provided; the guarantee is now ASSERTED at build time by the throw beneath
- * `VERDICTS`, so a sheet on which everything passes cannot be written at all.
+ * in all eight render sections. This comment used to NAME a guarantee, which is how it came
+ * to name one it no longer provided; the guarantee is now ASSERTED at build time by the throw
+ * beneath `VERDICTS`, so a sheet on which everything passes cannot be written at all.
  */
 const COLUMNS: readonly Column[] = [
   {
@@ -836,7 +834,8 @@ const CRAFT_RULES = [
  * deterministic, so the gate now measures the drawing; and it is strictly more useful than
  * a date, because it names WHICH drawings the page was built from rather than when the
  * process happened to run. A drawing edited after the sheet was generated moves this stamp,
- * and `mark-sheet.spec.ts`'s per-tile digest walk names the file that moved.
+ * and `markSheet.test.ts`, which rebuilds the sheet and compares it byte for byte with the
+ * committed file, fails until the sheet is regenerated.
  */
 function inputStamp(): string {
   const hash = createHash('sha256');

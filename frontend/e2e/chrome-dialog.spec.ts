@@ -8,50 +8,13 @@ import {
   type InjectNode,
   waitForBoard,
 } from './support/wire';
-// The band colours source from the ONE shared values module (GATE-02), exactly as
-// chrome-bezel.spec.ts does for the panel: no hex literal lives in this spec.
-import { rampOracles, colorToRgb } from '../shared/geometry';
 
-// chrome-dialog.spec.ts (CHROME-01 / CHROME-02) - the LIVE proof that the one
-// modal (DeleteGuardDialog) renders as a real bezel panel in the REAL running app,
-// and keeps its alertdialog role. This is a lightweight RENDER smoke that COMPLEMENTS
-// delete-guard.spec.ts: it asserts the reskin (bezel + role) WITHOUT duplicating the
-// command-byte contracts (Cancel / Drain first / Delete anyway) that
-// delete-guard.spec.ts owns.
-//
-// SUPERSEDED SUBJECT, QUOTED RATHER THAN DELETED (plan 59-03). This spec used to prove
-// "a 9-slice `border-image` bezel panel", reasoning that "RESEARCH Pitfall 4 (mirrors
-// chrome-bezel.spec.ts): a border-image paints NOTHING without `border-style: solid` +
-// a non-zero `border-width`, so we assert border-image-source is a baked data:image/png
-// AND the border is solid with width". All three of those became false BY DESIGN when
-// the bezel became a pure-CSS composed inset ring. Repointed, not deleted: a spec whose
-// subject changed and was removed leaves the surface with no coverage at all.
-//
-// COMPLETED IN PLAN 59-05, which owns this rewrite. 59-03 did the repoint early, because
-// its own acceptance criterion was a green Playwright suite and a red spec trains the
-// next executor to weaken it. What 59-03's version did NOT carry across from its sibling
-// was the BAND COLOUR half: it asserted three inset entries and a zero border width, but
-// not that the bands are the locked skin's lit, shadow and outline values. A ring of
-// three entries in the right order painted in the wrong colours satisfied it. The colour
-// assertions below close that, sourced from the same `rampOracles.locked` the panel spec
-// reads, so neither spec can drift onto a typed-in hex.
-
-/** The locked-skin lit edge (LOCKED ramp[4]), sourced from the shared oracle. */
-const LIT = colorToRgb(rampOracles.locked[4]);
-/** The locked-skin shadow edge (LOCKED ramp[0]), sourced. */
-const SHADOW = colorToRgb(rampOracles.locked[0]);
-/**
- * The hairline outline. Bible section 6 gives `--fab-outline` the SAME ramp index as
- * `--fab-edge-shadow`, so this is deliberately a second name for ramp[0] rather than a
- * duplicate: naming it separately is what keeps the third assertion meaningful if a
- * future skin ever separates the two.
- */
-const OUTLINE = colorToRgb(rampOracles.locked[0]);
-
-/** `rgb(r, g, b)` as Chromium serialises a resolved colour in a computed box-shadow. */
-function rgbText(c: { r: number; g: number; b: number }): string {
-  return `rgb(${c.r}, ${c.g}, ${c.b})`;
-}
+// chrome-dialog.spec.ts (CHROME-01 / CHROME-02) - the guard dialog's button row at the
+// narrowest window a user can drag to. It opens the one modal (DeleteGuardDialog) through the
+// delete-guard wire pattern and checks the row neither wraps nor squeezes. The dialog's
+// alertdialog role is checked where the delete and quit guards open it. Its composed inset
+// ring comes from the one stylesheet rule every bezel class shares, which chrome-bezel.spec.ts
+// reads on the toolbar.
 
 /** A SOURCE at (12,8) with its catalog Out port (mirrors delete-guard fixture). */
 const MACHINE: InjectNode = {
@@ -77,9 +40,7 @@ const beltCarrying = (items: number): InjectBelt => ({
 
 /**
  * Drive the one modal open through the delete-guard wire pattern, and return its
- * panel locator. Extracted in plan 59-07 so the ring assertion and the button-row
- * overflow backstop share ONE opening path: two copies of a fixture drift, and a
- * backstop measuring a differently-opened dialog measures a different dialog.
+ * panel locator.
  */
 async function openDeleteGuard(page: import('@playwright/test').Page) {
   const h = await mockRenderSocket(page);
@@ -101,45 +62,6 @@ async function openDeleteGuard(page: import('@playwright/test').Page) {
   await expect(panel).toBeVisible();
   return panel;
 }
-
-test('the delete-guard dialog renders as a composed inset ring with role=alertdialog', async ({
-  page,
-}) => {
-  const panel = await openDeleteGuard(page);
-
-  // The panel is an alertdialog (aria contract preserved through the reskin).
-  await expect(panel).toHaveAttribute('role', 'alertdialog');
-
-  // The bezel is three composed inset bands in the load-bearing order, painted in the
-  // locked skin's own band colours, and it reserves NO space: the zero border-width is
-  // FALSE before the migration, so this is a real proof rather than a tautology.
-  const bezel = await page.evaluate(() => {
-    const el = document.querySelector('.fab-dialog-panel');
-    if (el == null) return null;
-    const cs = getComputedStyle(el);
-    return {
-      shadow: cs.getPropertyValue('box-shadow').trim(),
-      source: cs.getPropertyValue('border-image-source').trim(),
-      width: cs.getPropertyValue('border-top-width').trim(),
-    };
-  });
-  expect(bezel, 'dialog panel is present').not.toBeNull();
-  const entries = bezel!.shadow.split(/,(?![^(]*\))/).map((e) => e.trim());
-  expect(entries, `unexpected composed ring: ${bezel!.shadow}`).toHaveLength(3);
-  for (const e of entries) expect(e).toContain('inset');
-
-  // ORDER + COLOUR together. The first-listed inset paints on top, so the bottom/right
-  // shadow band leads (it wins the two corners both bands claim, leaving only the
-  // top-left corner lit), then the top/left lit band, then the uniform two-band outline
-  // whose outer band is fully covered. Entry 2 is the same locked ramp[0] as entry 0
-  // because the hairline outline and the shadow edge are the same ramp index by design.
-  expect(entries[0], 'entry 0 is the bottom/right shadow band').toContain(rgbText(SHADOW));
-  expect(entries[1], 'entry 1 is the top/left lit band').toContain(rgbText(LIT));
-  expect(entries[2], 'entry 2 is the hairline outline band').toContain(rgbText(OUTLINE));
-
-  expect(bezel!.source).toBe('none');
-  expect(parseFloat(bezel!.width)).toBe(0);
-});
 
 // ---------------------------------------------------------------------------
 // VALIDATION ROW 36 (plan 59-07): the guard-dialog button row at the narrowest

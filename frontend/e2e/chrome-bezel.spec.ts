@@ -20,8 +20,9 @@ import { rampOracles, colorToRgb } from '../shared/geometry';
 // coverage at all, so it is repointed rather than removed - it now asserts the three
 // inset entries in their load-bearing order, a border-width that computes to exactly
 // 0px (the ring reserves NO space), and band colours read off the same shared oracle.
-// We also pin the Toolbar <header> and Palette <aside> screen positions so this stays a
-// reskin, not a relayout (a11y/delete-guard couple to the same chrome geometry).
+// A step of that test pins the Toolbar <header> to the top edge and the Palette <aside> to
+// the left edge, so this stays a reskin, not a relayout. The second test reads the ring's
+// lit edge along the top from screenshot pixels.
 
 /** Read a computed style value of the first `.fab-panel` (the Toolbar header). */
 async function panelStyle(
@@ -56,6 +57,7 @@ function eqColour(
 test('chrome panels render as a composed inset ring, and it reserves NO space', async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   await page.goto('/');
   // Chrome mounts only once the app is `ready`; the palette entry is the signal
   // (same readiness gate a11y.spec.ts uses; chrome-skin-swap.spec.ts used it too and
@@ -84,29 +86,24 @@ test('chrome panels render as a composed inset ring, and it reserves NO space', 
   // migration (the border reserved 6 / 9.6 / 8 / 6 CSS px depending on DPR), which is
   // what makes it a real proof of the fix rather than a tautology.
   expect(parseFloat(await panelStyle(page, 'border-top-width'))).toBe(0);
-});
 
-test('the reskin keeps the Toolbar and Palette positions (reskin, not relayout)', async ({
-  page,
-}) => {
-  await page.goto('/');
-  await page.getByRole('button', { name: /Source/ }).waitFor();
+  await test.step('the reskin keeps the Toolbar and Palette positions (reskin, not relayout)', async () => {
+    const header = page.locator('header.fab-panel');
+    const aside = page.locator('aside.fab-panel');
+    await expect(header).toBeVisible();
+    await expect(aside).toBeVisible();
 
-  const header = page.locator('header.fab-panel');
-  const aside = page.locator('aside.fab-panel');
-  await expect(header).toBeVisible();
-  await expect(aside).toBeVisible();
+    const headerBox = await header.boundingBox();
+    const asideBox = await aside.boundingBox();
+    expect(headerBox, 'toolbar header has a layout box').not.toBeNull();
+    expect(asideBox, 'palette aside has a layout box').not.toBeNull();
 
-  const headerBox = await header.boundingBox();
-  const asideBox = await aside.boundingBox();
-  expect(headerBox, 'toolbar header has a layout box').not.toBeNull();
-  expect(asideBox, 'palette aside has a layout box').not.toBeNull();
-
-  // The Toolbar is pinned to the top edge (top:24 = --fab-space-lg) and the Palette
-  // to the left edge - both offsets unchanged by the reskin. Assert the anchored
-  // edges rather than full geometry (content size may breathe with the pixel font).
-  expect(headerBox!.y).toBeLessThan(64);
-  expect(asideBox!.x).toBeLessThan(64);
+    // The Toolbar is pinned to the top edge (top:24 = --fab-space-lg) and the Palette
+    // to the left edge - both offsets unchanged by the reskin. Assert the anchored
+    // edges rather than full geometry (content size may breathe with the pixel font).
+    expect(headerBox!.y).toBeLessThan(64);
+    expect(asideBox!.x).toBeLessThan(64);
+  });
 });
 
 // WR-02: the check above proves a ring is DECLARED. This test proves the ring EDGE
