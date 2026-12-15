@@ -35,7 +35,7 @@ import {
 // The character budgets in phrase.ts (141 for an instruction, 94 for a note) assume 47 characters a
 // line at Martian Mono's 8 px advance. Word breaks lose a few characters a line, so a 141-character
 // sentence of long words can set 4 lines, and only the browser knows where a line breaks. This spec
-// boots the mock host at 1280x720 and 1024x768, starts lesson 1 so a running card is on screen with its
+// boots the mock host at 1024x768, starts lesson 1 so a running card is on screen with its
 // real font, width and padding, and then sets each text into the card's own paragraph. It builds the
 // paragraph's children the way `Words` in StepCard.tsx does (StepCard.test.tsx pins that markup), reads
 // the paragraph's height over its computed line height, and puts the card's own words back.
@@ -50,14 +50,16 @@ import {
 // The request line itself is measured on lesson 5's real send-request card, as React renders it from the
 // URL the mock host answers, because its box, its clamp and its break points are the card's own. Three
 // URLs (the default, a 5-digit port with a 60-character path, and a 1024-byte path, the longest a Route
-// takes) each set with `curl` under a Linux user agent and `curl.exe` under a Windows one, at both window
-// sizes. The line must set 3 lines or fewer with the instruction above it at 3 or fewer and the line
-// under it at 2 or fewer, and its textContent must stay the whole line however it is cut.
+// takes) each set with `curl` under a Linux user agent and `curl.exe` under a Windows one, since the two
+// commands differ in length. The line must set 3 lines or fewer with the instruction above it at 3 or
+// fewer and the line under it at 2 or fewer, and its textContent must stay the whole line however it is
+// cut.
 
-const SIZES = [
-  { width: 1280, height: 720 },
-  { width: 1024, height: 768 },
-] as const;
+/**
+ * The window each check runs at. The card is 524 px wide at 1280x720 and at 1024x768 and every text set
+ * the same lines at both, so one size is measured.
+ */
+const SIZES = [{ width: 1024, height: 768 }] as const;
 
 const INSTRUCTION_LINES = 3;
 const NOTE_LINES = 2;

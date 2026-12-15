@@ -25,7 +25,9 @@ import {
 // The band at the top keeps its own sentence and rules. The card's note slot says what to do in this
 // step: the lesson's coaching line if the stage has one for the tag, otherwise the band's own sentence.
 // These cases read the card note against the band's text in the page, so no Playwright file imports
-// `RefusalMessage.tsx` (its SVG asset breaks the Playwright loader).
+// `RefusalMessage.tsx` (its SVG asset breaks the Playwright loader). The cases cover a stage with no
+// lesson line, a client refusal, the coaching line and a repeat that leaves the note as it was, the
+// same tag after a stage change, and the note outlasting the band.
 
 const NOTE = `${CARD} [data-fab-step-note]`;
 const BAND = '#fab-refusal';
@@ -163,6 +165,7 @@ test.describe('the step card says why a gesture was refused', () => {
   });
 
   test("at the Sink's floor stage a collision shows the lesson's coaching line", async ({ page }) => {
+    test.setTimeout(60_000);
     const r = refusingHost();
     const h = await boot(page, r.opts);
     await startLesson(page, h);
@@ -176,43 +179,36 @@ test.describe('the step card says why a gesture was refused', () => {
     const band = (await page.locator(BAND).textContent())?.trim() ?? '';
     expect(band, 'the band and the card say different things').not.toBe(COACH_LINE);
     expect((await readProbe(page)).stageId, 'the step stayed where it was').toBe('sink-floor');
-  });
 
-  test('a second collision in the same stage leaves the note text node as it was', async ({ page }) => {
-    const r = refusingHost();
-    const h = await boot(page, r.opts);
-    await startLesson(page, h);
-    const source = await toSinkFloor(page, h);
-    r.refuse(true);
-    await pressOnSource(page, source);
-    await expectCoachLine(page, 'the first collision put the line on the card');
+    // The card's live region is atomic, so any change under the note would read the whole step out again.
+    await test.step('a second collision in the same stage leaves the note text node as it was', async () => {
+      // Hold the text node and count every change under the note from here on.
+      await page.evaluate((sel) => {
+        const el = document.querySelector(sel);
+        const p = el?.querySelector('p');
+        if (!el || !p) throw new Error('no note to watch');
+        const w = window as unknown as { __noteNode: Node | null; __noteChanges: number };
+        w.__noteNode = p.firstChild;
+        w.__noteChanges = 0;
+        new MutationObserver((records) => {
+          w.__noteChanges += records.length;
+        }).observe(el, { characterData: true, childList: true, subtree: true, attributes: true });
+      }, NOTE);
+      const sent = h.sent.length;
 
-    // Hold the text node and count every change under the note from here on.
-    await page.evaluate((sel) => {
-      const el = document.querySelector(sel);
-      const p = el?.querySelector('p');
-      if (!el || !p) throw new Error('no note to watch');
-      const w = window as unknown as { __noteNode: Node | null; __noteChanges: number };
-      w.__noteNode = p.firstChild;
-      w.__noteChanges = 0;
-      new MutationObserver((records) => {
-        w.__noteChanges += records.length;
-      }).observe(el, { characterData: true, childList: true, subtree: true, attributes: true });
-    }, NOTE);
-    const sent = h.sent.length;
+      await pressOnSource(page, source);
+      await expect.poll(() => h.sent.length, { message: 'the second press went to the host and was refused' }).toBeGreaterThan(sent);
+      // Two frames, so a re-render from the second refusal would have landed.
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
-    await pressOnSource(page, source);
-    await expect.poll(() => h.sent.length, { message: 'the second press went to the host and was refused' }).toBeGreaterThan(sent);
-    // Two frames, so a re-render from the second refusal would have landed.
-    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-
-    const after = await page.evaluate((sel) => {
-      const w = window as unknown as { __noteNode: Node | null; __noteChanges: number };
-      const p = document.querySelector(sel)?.querySelector('p');
-      return { same: p?.firstChild === w.__noteNode && w.__noteNode !== null, changes: w.__noteChanges };
-    }, NOTE);
-    expect(after, 'the same text node, with no change under the note').toEqual({ same: true, changes: 0 });
-    expect((await readNote(page)).text).toBe(COACH_LINE);
+      const after = await page.evaluate((sel) => {
+        const w = window as unknown as { __noteNode: Node | null; __noteChanges: number };
+        const p = document.querySelector(sel)?.querySelector('p');
+        return { same: p?.firstChild === w.__noteNode && w.__noteNode !== null, changes: w.__noteChanges };
+      }, NOTE);
+      expect(after, 'the same text node, with no change under the note').toEqual({ same: true, changes: 0 });
+      expect((await readNote(page)).text).toBe(COACH_LINE);
+    });
   });
 
   test("the same tag after a stage change shows again while the band's same-tag hold still runs", async ({ page }) => {
