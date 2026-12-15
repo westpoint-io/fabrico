@@ -28,7 +28,7 @@ import {
   type CapturePass,
   type CaptureZoom,
 } from './support/captureMatrix';
-import { ZOOM_TOLERANCE, freeCanvasArea, panBy, tilePlan, zoomTo, type TileOffset } from './support/captureZoom';
+import { ZOOM_TOLERANCE, freeCanvasArea, hoverPoint, panBy, tilePlan, zoomTo, type TileOffset } from './support/captureZoom';
 import {
   cameraOf,
   captureClip,
@@ -588,11 +588,13 @@ for (const boot of CAPTURE_BOOTS) {
           }
           hold(`${label}: the pan`);
           expect(camera.scale, `${label}: a pan keeps the zoom's scale`).toBe(zoomCamera.scale);
-          // Rest the real pointer on the hovered machine's centre when this tile holds it, and off
-          // the board when it doesn't, so a tile never shows a hover ring on some other machine.
-          const hb = worldBox(targets.hover);
-          if (groups[tile].includes(targets.hover)) {
-            await pointerTravel(page, ((hb.x0 + hb.x1) / 2) * camera.scale + camera.x + atZoom.clientRect.left, ((hb.y0 + hb.y1) / 2) * camera.scale + camera.y + atZoom.clientRect.top);
+          // Rest the real pointer on the hovered machine, clear of every nub's hit radius, when this
+          // tile holds it, and off the board when it doesn't, so a tile never shows a hover ring on
+          // some other machine.
+          const holdsHover = groups[tile].includes(targets.hover);
+          if (holdsHover) {
+            const hp = hoverPoint(atZoom, targets.hover, camera.scale);
+            await pointerTravel(page, hp.x * camera.scale + camera.x + atZoom.clientRect.left, hp.y * camera.scale + camera.y + atZoom.clientRect.top);
           } else {
             await page.getByRole('button', { name: 'Step' }).hover();
           }
@@ -615,6 +617,10 @@ for (const boot of CAPTURE_BOOTS) {
           );
           expect(facts.tick, `${label}: the board is still held on the faulted tick`).toBe(faultTick);
           expect(facts.selectedNode, `${label}: machine ${targets.select.id} is still selected`).toBe(targets.select.id);
+          // The gesture layer asked the overlay to ring the hovered machine's cell, and no other,
+          // so a ring the grader reads there is the hover ring this tile set out to show.
+          if (holdsHover) expect(facts.hoveredCell, `${label}: the pointer hovers machine ${targets.hover.id}'s cell`).toEqual(hoverCell);
+          else expect(facts.hoveredCell, `${label}: with the pointer off the board, no cell is hovered`).toBeNull();
           expect(facts.nodes.find((n) => n.id === targets.fault.id)?.state, `${label}: machine ${targets.fault.id} still reads FAULTED`).toBe(2);
           const image = PNG.sync.read(buf);
           expect([image.width, image.height], `${label}: the capture is the viewport in device px`).toEqual([

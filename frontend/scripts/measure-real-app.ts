@@ -654,17 +654,21 @@ async function main(): Promise<void> {
             clientRect = at.clientRect;
           }
           if (camera.scale !== zoomCamera.scale) throw new Error(`${label}: a pan changed the scale`);
-          // Rest the real pointer on the hovered machine when this tile holds it, and on the Step
-          // control when it doesn't, so a tile never shows a hover ring on some other machine.
-          if (groups[tile].includes(hover)) pointerTo(centreOnPage(hover, camera, clientRect), view.dpr);
-          else pointerTo(await p.evaluate<{ x: number; y: number }>(STEP_CENTRE), view.dpr);
+          // Rest the real pointer on the hovered machine, clear of every nub's hit radius (the point
+          // `board.capture.ts` rests it on), when this tile holds it, and on the Step control when
+          // it doesn't, so a tile never shows a hover ring on some other machine.
+          const holdsHover = groups[tile].includes(hover);
+          if (holdsHover) {
+            const hp = cz.hoverPoint(atFault, hover, camera.scale);
+            pointerTo({ x: hp.x * camera.scale + camera.x + clientRect.left, y: hp.y * camera.scale + camera.y + clientRect.top }, view.dpr);
+          } else pointerTo(await p.evaluate<{ x: number; y: number }>(STEP_CENTRE), view.dpr);
           const { record: r, facts } = await captureTile(label, `z-${zid}-rings-t${tile}.png`, faultTick, camera, targets);
           if (facts.selectedNode !== selectId) throw new Error(`${label}: machine ${selectId} is no longer selected (${String(facts.selectedNode)})`);
           if (facts.nodes.find((n) => n.id === faultId)?.state !== STATE_FAULTED) throw new Error(`${label}: machine ${faultId} no longer reads FAULTED`);
-          // Logged, not refused: at zoom 0.5 a port nub's hit radius (12 CSS px, 24 world px there)
-          // covers a one-cell machine's centre, so the nub ring wins and no hover ring is drawn, in
-          // the capture set too. The facts file beside each capture keeps the cell.
-          if (groups[tile].includes(hover)) console.log(`WALK_HOVER ${label} pointer on machine ${hoverId}, hover ring on ${JSON.stringify(facts.hoveredCell ?? null)}`);
+          // The app asked for the hover ring on the hovered machine's cell, and on no cell when the
+          // pointer is off the board, as the capture set requires.
+          const wantHover = holdsHover ? { cx: hover.cells[0][0], cy: hover.cells[0][1] } : null;
+          if (JSON.stringify(facts.hoveredCell ?? null) !== JSON.stringify(wantHover)) throw new Error(`${label}: the hover ring is on ${JSON.stringify(facts.hoveredCell ?? null)}, not ${JSON.stringify(wantHover)}`);
           records.push(r);
           if (first === null) first = facts;
         }

@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
-import { CELL } from '../../shared/geometry';
+import { CELL, nubAnchor } from '../../shared/geometry';
 import { MAX_ZOOM, MIN_ZOOM } from '../../src/render/camera';
-import type { CaptureFacts } from './captureFacts';
+import { nubHitRadiusWorld } from '../../src/protocol/ports';
+import type { CaptureFacts, CaptureNode } from './captureFacts';
 import { cameraOf, readScene, resetZoomToActualSize, waitForCameraSettle, type CameraSnapshot } from './oracle';
 
 // captureZoom.ts - exact zooms and pans for the board capture set, through the app's own wheel
@@ -246,4 +247,33 @@ export function tilePlan(facts: CaptureFacts, viewport: { width: number; height:
     for (const x of xs) out.push({ dx: Math.round(free.x0 - x), dy: Math.round(free.y0 - y) });
   }
   return out;
+}
+
+/**
+ * Where to rest the pointer on the hovered machine at camera `scale`, in world px: the point of
+ * its cells, 4 world px in from the edge, farthest from every port nub on the board. The gesture
+ * layer rings a hovered machine only when no nub is within `nubHitRadiusWorld(scale)` of the
+ * pointer (a nub in reach shows the nub ring instead), and that radius is 12 / scale, 24 world px
+ * at zoom 0.5: from the centre of a one-cell machine every nub on its sides is in reach there.
+ * Throws when no point of the cell is clear, since no hover ring could then be captured.
+ */
+export function hoverPoint(facts: CaptureFacts, hover: CaptureNode, scale: number): { x: number; y: number } {
+  const nubs = facts.nodes.filter((n) => !n.isLabel).flatMap((n) => n.ports.map((p) => nubAnchor(p.cell_x, p.cell_y, p.side)));
+  const reach = nubHitRadiusWorld(scale);
+  const xs = hover.cells.map(([x]) => x);
+  const ys = hover.cells.map(([, y]) => y);
+  const box = { x0: Math.min(...xs) * CELL, y0: Math.min(...ys) * CELL, x1: (Math.max(...xs) + 1) * CELL, y1: (Math.max(...ys) + 1) * CELL };
+  const steps = 16;
+  let best = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2, clear: -Infinity };
+  for (let i = 0; i <= steps; i++) {
+    for (let j = 0; j <= steps; j++) {
+      const x = box.x0 + 4 + ((box.x1 - box.x0 - 8) * i) / steps;
+      const y = box.y0 + 4 + ((box.y1 - box.y0 - 8) * j) / steps;
+      const clear = Math.min(...nubs.map((n) => Math.hypot(n.x - x, n.y - y)));
+      if (clear > best.clear) best = { x, y, clear };
+    }
+  }
+  // One world px of room past the radius, so a rounding in the pointer's path can't tip it back in.
+  if (best.clear <= reach + 1) throw new Error(`rings pass: no point on machine ${hover.id} is clear of the nub hit radius ${reach} world px at scale ${scale} (the best is ${best.clear.toFixed(2)} from a nub)`);
+  return { x: best.x, y: best.y };
 }
