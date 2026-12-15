@@ -301,26 +301,26 @@ test('the embedded latin subset covers the load-bearing HUD glyphs', async ({ pa
   expect(coverage.digits, 'digits + comma map in Martian Mono').toBe(true);
 });
 
-// VEC-03: the SHIPPED app's renderer runs with antialias OFF. The pixel-guard
-// fixture asserts the same thing about its own canvases, but the fixture builds its
-// own Applications - only this test reaches the canvas a user actually looks at, so
-// a regression that flipped bootPixi alone would escape the fixture entirely.
+// VEC-03: the app's board renderer runs with antialiasing ON and a multisampled
+// framebuffer. The pixel-guard fixture checks its own canvases, but the fixture builds
+// its own Applications; only this test reaches the canvas a user actually looks at, so
+// a regression that turned antialiasing off in bootPixi alone would escape the fixture.
 //
-// Read from the LIVE context's getContextAttributes(), never from the source line
-// pixiApp.ts:114: that reports what the GL driver actually created, so a driver
-// silently ignoring `antialias: false` is caught, which reading the passed-in option
-// cannot do. A missing canvas or an unreadable context FAILS here; it never skips
-// and never reports a pass over a context that was never obtained.
+// It boots `/` with no URL flag, the way a user opens the app. This suite runs on the
+// dev server, where only the off flag can turn antialiasing off; a built bundle ignores
+// the URL and always boots antialiased (scripts/check-test-aa-switch-absent.sh proves no
+// bundle carries the flag).
 //
-// This is a REGRESSION GUARD over an already-correct invariant, not new behaviour -
-// bootPixi has passed `antialias: false` since SKIN-05 - so it is expected to be
-// green from the moment it lands. That is not a vacuous test: it is the net under
-// the milestone's single load-bearing rendering condition.
+// Read from the LIVE context's getContextAttributes() and SAMPLES, never from the
+// option passed to app.init: those report what the GL driver actually created, so a
+// driver silently ignoring `antialias: true` is caught, which reading the passed-in
+// option cannot do. A missing canvas or an unreadable context FAILS here; it never
+// skips and never reports a pass over a context that was never obtained.
 //
 // GATE NOTE: `npx tsc --noEmit` typechecks ZERO e2e specs (tsconfig.json includes
 // only `src`/`shared`, and Playwright strips types via babel). The Playwright run is
 // the ONLY gate for this edit - do not cite tsc for it.
-test('the shipped renderer runs with antialias OFF (VEC-03)', async ({ page }) => {
+test('the app renderer runs with antialiasing on and a multisampled framebuffer (VEC-03)', async ({ page }) => {
   const h = await mockRenderSocket(page);
   await page.goto('/');
   await waitForChrome(page);
@@ -330,19 +330,26 @@ test('the shipped renderer runs with antialias OFF (VEC-03)', async ({ page }) =
   await page.locator('canvas').first().waitFor();
 
   const live = await page.evaluate(() => {
+    const none = { canvas: false, context: false, antialias: null as boolean | null, samples: null as number | null };
     const c = document.querySelector('canvas');
-    if (c == null) return { canvas: false, context: false, antialias: null as boolean | null };
+    if (c == null) return none;
     // Re-requesting the context type returns the ALREADY-CREATED context, so this
     // reads the resolved attributes of the context Pixi is rendering through.
     const gl = (c.getContext('webgl2') ?? c.getContext('webgl')) as WebGLRenderingContext | null;
-    if (gl == null) return { canvas: true, context: false, antialias: null as boolean | null };
+    if (gl == null) return { ...none, canvas: true };
     const attrs = gl.getContextAttributes();
-    return { canvas: true, context: true, antialias: attrs == null ? null : attrs.antialias };
+    return {
+      canvas: true,
+      context: true,
+      antialias: attrs == null ? null : attrs.antialias,
+      samples: gl.getParameter(gl.SAMPLES) as number,
+    };
   });
 
-  expect(live.canvas, 'the shipped app mounted a canvas').toBe(true);
-  expect(live.context, 'a WebGL context was readable off the shipped canvas').toBe(true);
-  expect(live.antialias, 'live WebGL antialias state on the shipped canvas').toBe(false);
+  expect(live.canvas, 'the app mounted a canvas').toBe(true);
+  expect(live.context, 'a WebGL context was readable off the board canvas').toBe(true);
+  expect(live.antialias, 'live WebGL antialias state on the board canvas').toBe(true);
+  expect(live.samples, 'the board framebuffer is multisampled').toBeGreaterThan(0);
 });
 
 // SKIN-03 (plan 58-05): the page background is GENERATED from the locked ramp, and

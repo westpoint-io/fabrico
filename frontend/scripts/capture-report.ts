@@ -215,7 +215,7 @@ function readManifests(): { dir: string; manifest: Manifest }[] {
     out.push({ dir: dir.name, manifest: manifest as unknown as Manifest });
   }
   if (out.length === 0) fail(`no manifest.json under ${path.relative(FRONTEND, CAPTURE_ROOT)}: the capture tests wrote none`);
-  const aaOrder = (aa: string): number => (aa === 'shipped' ? 0 : aa === 'on' ? 1 : 2);
+  const aaOrder = (aa: string): number => (aa === 'shipped' ? 0 : aa === 'off' ? 1 : 2);
   return out.sort((a, b) => a.manifest.boot.dpr - b.manifest.boot.dpr || aaOrder(a.manifest.boot.aa) - aaOrder(b.manifest.boot.aa));
 }
 

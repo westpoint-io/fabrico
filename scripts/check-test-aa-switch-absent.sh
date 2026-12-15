@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #
-# The test antialiasing switch is ABSENT FROM THE BUILT BUNDLES.
+# The dev antialiasing off switch is ABSENT FROM THE BUILT BUNDLES.
 #
 # WHAT THE SWITCH IS. `frontend/src/render/testAntialias.ts` reads one URL flag at boot and,
-# in the Vite dev server only, creates the board's WebGL context with antialiasing on. The
-# capture set uses it to photograph the board with antialiasing on as well as off. Shipped
-# antialiasing is off, and a user must not be able to turn it on with a URL.
+# in the Vite dev server only, creates the board's WebGL context with antialiasing off. The
+# capture set and the real-app walk use it to photograph the board without antialiasing for
+# a before and after. Shipped antialiasing is on, and a user must not be able to turn it off
+# with a URL.
 #
 # WHY THE BUILT OUTPUT AND NOT THE TREE. The switch stays in source on purpose, so a grep of
 # tracked files would always find it. What has to hold is that `vite build` drops it: the
@@ -42,7 +43,7 @@ export LC_ALL=C
 
 # The flag's name. It appears here and in the switch's own source, test and spec; this
 # script only ever searches built output, so naming it here is harmless.
-FLAG="fab-test-antialias"
+FLAG="fab-test-no-antialias"
 CONTROL="devicePixelRatio"
 
 dirs_n=0
@@ -138,8 +139,8 @@ for dir in "$@"; do
 done
 
 if [ "$found" -ne 0 ]; then
-    echo "The test antialiasing flag's name is in a built bundle, so a shipped build may let a" >&2
-    echo "URL turn antialiasing on. Keep the name inline behind the import.meta.env.DEV early" >&2
+    echo "The dev antialiasing off flag's name is in a built bundle, so a shipped build may let a" >&2
+    echo "URL turn antialiasing off. Keep the name inline behind the import.meta.env.DEV early" >&2
     echo "return in frontend/src/render/testAntialias.ts, and don't export it or read it anywhere" >&2
     echo "else. Don't narrow this check's scan set to make it pass." >&2
 fi

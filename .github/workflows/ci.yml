@@ -736,8 +736,9 @@ jobs:
       - name: Open the offline examples file in Chromium, strict Firefox and WebKitGTK
         run: bash scripts/check-offline-browsers.sh
 
-      # The test antialiasing switch must not reach the docs embed. The bundle built above is
-      # a separate Vite build (library mode), so it gets its own absence check.
+      # The dev-only switch that turns antialiasing off must not reach the docs embed. The
+      # bundle built above is a separate Vite build (library mode), so it gets its own
+      # absence check.
       - name: The embed bundle carries no test antialiasing switch
         run: bash scripts/check-test-aa-switch-absent.sh frontend/dist-embed
 
@@ -1467,7 +1468,7 @@ jobs:
         working-directory: frontend
         run: npm run check:board
 
-      # The test antialiasing switch boots the board with antialiasing on in the Vite dev
+      # The test antialiasing switch boots the board with antialiasing off in the Vite dev
       # server only. `npm run check:board` above ran `npm run build`, so frontend/dist is the
       # app bundle the desktop binary embeds, and this checks the switch's flag name isn't in
       # it. The embed job runs the same check over frontend/dist-embed.
