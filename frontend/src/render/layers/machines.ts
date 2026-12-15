@@ -1240,13 +1240,21 @@ export function createMachineLayer(
         // `sprite.anchor.set(0.5)` means on a texture baked at native (w, h). The two
         // paths therefore land on the same device pixels for the same node.
         //
-        // Position and pivot are snapped to whole device pixels. A quarter turn maps whole
-        // device pixels to whole device pixels only when the root, the body position and the
-        // pivot all sit on them, which is what keeps a rotated chassis on the same grid as an
-        // unrotated one.
-        entry.body.position.set(snapToDevicePixel((ew * CELL) / 2, q), snapToDevicePixel((eh * CELL) / 2, q));
+        // Position and pivot come from the rounded box the chassis is drawn on
+        // (`round(w x CELL x q)` by `round(h x CELL x q)` device px): the pivot is that box's
+        // centre and the position is the centre of the same box turned. A quarter turn then
+        // maps the box onto itself, on the root's whole device pixels, at every quantum.
+        // Rounding the half box on its own instead puts the turned chassis a device pixel
+        // off its nubs wherever twice the rounded half isn't the rounded whole (about half
+        // of all quanta, Mark's full-screen boot at ratio 1.18 among them). The pivot and
+        // the position share their fractional part, whole or half a device px, which is
+        // what keeps whole device pixels whole under the turn.
+        const bw = Math.round(node.w * CELL * q);
+        const bh = Math.round(node.h * CELL * q);
+        const [bew, beh] = node.rot % 2 === 0 ? [bw, bh] : [bh, bw];
+        entry.body.position.set(bew / 2 / q, beh / 2 / q);
         entry.body.rotation = node.rot * (Math.PI / 2);
-        entry.body.pivot.set(snapToDevicePixel((node.w * CELL) / 2, q), snapToDevicePixel((node.h * CELL) / 2, q));
+        entry.body.pivot.set(bw / 2 / q, bh / 2 / q);
         entry.footW = node.w * CELL;
         entry.footH = node.h * CELL;
       }

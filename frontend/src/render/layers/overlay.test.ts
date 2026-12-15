@@ -1605,6 +1605,26 @@ describe('the overlay rings on whole device pixels', () => {
     }
   });
 
+  it('the selection on a turned 2x3 machine at quantum 3.41 starts at the cell corner, like an unturned one', () => {
+    // Mark's full-screen boot quantum. Here twice the rounded half of 3 cells is a device px
+    // more than the rounded whole, which a separately rounded pivot turned into a one-px shift.
+    const q = 1.181793212890625 * 2.8853387774251424;
+    for (const rot of [0, 1, 2, 3]) {
+      const node = { id: 7, cell_x: 5, cell_y: 3, w: 2, h: 3, rot, kind: 0 };
+      const api = createOverlay(sceneWith(node), () => q, () => q);
+      api.showSelection(node.id);
+      const [top, right, , left] = rectsOf(recAt(api, SELECTION_IDX));
+      const rx = Math.round(node.cell_x * CELL * q);
+      const ry = Math.round(node.cell_y * CELL * q);
+      const [bw, bh] = rot % 2 === 0 ? [Math.round(2 * CELL * q), Math.round(3 * CELL * q)] : [Math.round(3 * CELL * q), Math.round(2 * CELL * q)];
+      const o = selectionBand(q).outer;
+      expect(Math.round(left.x * q) - rx, `rot ${rot} left edge`).toBe(o);
+      expect(Math.round(top.y * q) - ry, `rot ${rot} top edge`).toBe(o);
+      expect(rx + bw - Math.round((right.x + right.w) * q), `rot ${rot} right edge`).toBe(o);
+      expect(ry + bh - Math.round((left.y + left.h) * q), `rot ${rot} bottom edge`).toBe(o);
+    }
+  });
+
   it('the rotate handle sits on a whole device pixel and its ring never thins under 1.5 device px', () => {
     const q = 0.5;
     const api = createOverlay(sceneWith(SOURCE), () => q, () => q);

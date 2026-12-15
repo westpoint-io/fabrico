@@ -482,6 +482,59 @@ describe('a rotated TEE lands on the SAME device pixels the sprite path did', ()
     const b = spritePathGlobal(makeNode({ w: 2, h: 3, rot: 1, cell_x: 3, cell_y: 5 }), 0, 0);
     expect(a).not.toEqual(b);
   });
+
+  /**
+   * The chassis's device box at quantum `q`, measured off the drawn rects: the union of the
+   * chassis rects in the body's frame, its corners sent through Pixi's own transform, times `q`.
+   */
+  function chassisDeviceBox(n: NodeView, q: number): { x0: number; y0: number; x1: number; y1: number } {
+    const layer = createMachineLayer(LOCKED_SKIN, () => q, countingBaker().make, () => q);
+    layer.draw(sceneOf(n), 0);
+    const { body, chassis } = vectorPartsOf(rootAt(layer));
+    const rects = chassisRectsOf(chassis!);
+    const u0 = Math.min(...rects.map(([x]) => x));
+    const v0 = Math.min(...rects.map(([, y]) => y));
+    const u1 = Math.max(...rects.map(([x, , w]) => x + w));
+    const v1 = Math.max(...rects.map(([, y, , h]) => y + h));
+    const pts = [
+      [u0, v0],
+      [u1, v0],
+      [u0, v1],
+      [u1, v1],
+    ].map(([u, v]) => body!.toGlobal(new Point(u, v)));
+    return {
+      x0: Math.min(...pts.map((p) => p.x)) * q,
+      y0: Math.min(...pts.map((p) => p.y)) * q,
+      x1: Math.max(...pts.map((p) => p.x)) * q,
+      y1: Math.max(...pts.map((p) => p.y)) * q,
+    };
+  }
+
+  // Mark's full-screen boot quantum (ratio 1.1818 times zoom 2.8853, about 3.41) and the boot one
+  // at that ratio. At both, half the box rounds differently from the whole box, so a turn about a
+  // separately rounded pivot moves the chassis a device pixel. Quantum 1 is the case the sprite
+  // test above covers, where the two agree.
+  for (const q of [1.181793212890625 * 2.8853387774251424, 1.181793212890625 * 1.3027247536945812]) {
+    for (const [w, h] of [
+      [1, 1],
+      [2, 3],
+    ]) {
+      it(`a ${w}x${h} chassis turned 1, 2 or 3 quarters sits on the same device pixels as unturned, at quantum ${q.toFixed(4)}`, () => {
+        const at = (rot: number) => chassisDeviceBox(makeNode({ w, h, rot, cell_x: 3, cell_y: 5 }), q);
+        const zero = at(0);
+        for (const rot of [1, 2, 3]) {
+          const box = at(rot);
+          for (const v of [box.x0, box.y0, box.x1, box.y1]) expect(Math.abs(v - Math.round(v)), `rot ${rot}: edge ${v} on a whole device px`).toBeLessThan(1e-6);
+          // The root's corner stays put, and the box is the unturned one with its sides swapped on an odd turn.
+          expect(Math.round(box.x0), `rot ${rot} x0`).toBe(Math.round(zero.x0));
+          expect(Math.round(box.y0), `rot ${rot} y0`).toBe(Math.round(zero.y0));
+          const [bw, bh] = rot % 2 === 1 ? [zero.y1 - zero.y0, zero.x1 - zero.x0] : [zero.x1 - zero.x0, zero.y1 - zero.y0];
+          expect(Math.round(box.x1 - box.x0), `rot ${rot} width`).toBe(Math.round(bw));
+          expect(Math.round(box.y1 - box.y0), `rot ${rot} height`).toBe(Math.round(bh));
+        }
+      });
+    }
+  }
 });
 
 /* ------------------------------------------------------------------ *

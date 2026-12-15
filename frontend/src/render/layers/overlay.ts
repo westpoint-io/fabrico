@@ -107,23 +107,23 @@ interface DeviceBox {
  *
  * The machine layer snaps the root to `round(cell x CELL x q)`, draws the chassis in the body's
  * unrotated frame over a `round(w x CELL x q)` by `round(h x CELL x q)` box, and turns the body
- * a quarter at a time about a snapped pivot to a snapped position. This repeats that arithmetic,
- * so an outline drawn around this box shares the chassis's device edges at every zoom and turn.
+ * a quarter at a time about that box's centre to the centre of the turned box. This repeats that
+ * arithmetic, so an outline drawn around this box shares the chassis's device edges at every zoom
+ * and turn.
  */
 function machineDeviceBox(
   n: { cell_x: number; cell_y: number; w: number; h: number; rot: number },
   q: number,
 ): DeviceBox {
-  const { ew, eh } = effectiveBox(n.w, n.h, n.rot);
   const rx = Math.round(n.cell_x * CELL * q);
   const ry = Math.round(n.cell_y * CELL * q);
   const bw = Math.round(n.w * CELL * q);
   const bh = Math.round(n.h * CELL * q);
-  const px = Math.round(((n.w * CELL) / 2) * q);
-  const py = Math.round(((n.h * CELL) / 2) * q);
-  const bx = Math.round(((ew * CELL) / 2) * q);
-  const by = Math.round(((eh * CELL) / 2) * q);
   const k = ((n.rot % 4) + 4) % 4;
+  const px = bw / 2;
+  const py = bh / 2;
+  const bx = k % 2 === 0 ? bw / 2 : bh / 2;
+  const by = k % 2 === 0 ? bh / 2 : bw / 2;
   // A quarter turn clockwise on a y-down screen sends (dx, dy) to (-dy, dx).
   const turn = (x: number, y: number): [number, number] => {
     const dx = x - px;
