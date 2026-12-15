@@ -14,8 +14,11 @@ import type { SceneMachine, TileMeasurements } from './boardMeasure';
 // project generates one test per (property, cell) from `gradingCells`, at collection time, and
 // reads what the capture project measured from that boot's manifest.
 
-/** `shipped` is the build's own antialiasing setting (off); `on` boots with the test-only flag. */
-export type AaSetting = 'shipped' | 'on';
+/**
+ * `shipped` is the build's own antialiasing setting, which is on; `off` boots with the dev-only
+ * flag that turns antialiasing off, so the capture set can still photograph the old look.
+ */
+export type AaSetting = 'shipped' | 'off';
 
 /** `boot` is whatever zoom the board's own fit lands on; a number is an exact camera scale. */
 export type CaptureZoom = 'boot' | number;
@@ -125,10 +128,10 @@ export const ZOOM_DEDUP = 0.01;
 /** The pixel ratios, without repeats, in ascending order. */
 const CAPTURE_DPRS: readonly number[] = [...new Set([1, FRACTIONAL_DPR, 2])].sort((a, b) => a - b);
 
-/** One boot per pixel ratio and antialiasing setting: ordered by ratio, `shipped` before `on`. */
+/** One boot per pixel ratio and antialiasing setting: ordered by ratio, `shipped` before `off`. */
 export const CAPTURE_BOOTS: readonly CaptureBoot[] = CAPTURE_DPRS.flatMap((dpr) => [
   { dpr, aa: 'shipped' as const },
-  { dpr, aa: 'on' as const },
+  { dpr, aa: 'off' as const },
 ]);
 
 /**
@@ -196,17 +199,24 @@ export const CAPTURE_WAIT_OVERSHOOT_MS = 12_000;
  * Each capture test's ceiling in ms, by boot id: the board and items passes' share plus the rings
  * pass's share, each the slowest wall time measured for it, doubled.
  *
+ * Every time below was measured when the build shipped with antialiasing off, so the boot then
+ * named `shipped` is today's `off` boot, and the boot then named `on` (antialiasing on through a
+ * test flag) does the same work as today's `shipped` boot. Each ceiling stays with the work it was
+ * measured for, so the slowest boot, ratio 2 with antialiasing on, keeps the longest ceiling.
+ * The numbers are listed in the order antialiasing off, then on, per ratio.
+ *
  * The board and items passes: the slowest runs on record are CI run 45022991094 on 1df4880 (a
  * runner 1.6 to 1.9 times slower than usual: 2.4, 2.9, 3.2 and 3.8 min for the ratio-1 and
- * ratio-1.1818 boots, 7.4 min for ratio 2 as shipped, and 8.7 min for ratio 2 with antialiasing on
- * before its old limit stopped it, with its last zoom, about 138 s on that runner, still to go, so
- * about 11.0 min) and a local run on one core under a 75% CPU quota (8.0 min for ratio 2 as shipped,
- * 10.0 with antialiasing on). The slowest of the two, doubled: 288, 348, 384, 456, 960 and 1320 s.
+ * ratio-1.1818 boots, 7.4 min for ratio 2 with antialiasing off, and 8.7 min for ratio 2 with
+ * antialiasing on before its old limit stopped it, with its last zoom, about 138 s on that runner,
+ * still to go, so about 11.0 min) and a local run on one core under a 75% CPU quota (8.0 min for
+ * ratio 2 with antialiasing off, 10.0 with it on). The slowest of the two, doubled: 288, 348, 384,
+ * 456, 960 and 1320 s.
  *
  * The rings pass (`CAPTURE_RINGS_DONE ... ringsMs=` in the log): a normal local run took 54.5, 60.5,
  * 53.7, 59.8, 66.2 and 69.6 s, and a local run on one core under a 75% CPU quota 95.9, 107.5, 107.0,
- * 137.9, 408.1 and 666.6 s, in boot order. The quota run is the slower for every boot; doubled that
- * adds 191.9, 215.1, 214.0, 275.8, 816.1 and 1333.1 s. Most of it is the Steps to a faulted tick,
+ * 137.9, 408.1 and 666.6 s, in the same order. The quota run is the slower for every boot; doubled
+ * that adds 191.9, 215.1, 214.0, 275.8, 816.1 and 1333.1 s. Most of it is the Steps to a faulted tick,
  * whose count is chance (31 to 279 of `FAULT_STEP_BOUND`'s 400 across the runs measured) at up to
  * 1.6 s a Step under the quota, so a run that needs more Steps takes longer.
  *
@@ -214,12 +224,12 @@ export const CAPTURE_WAIT_OVERSHOOT_MS = 12_000;
  * all. A normal local run of a whole boot, rings pass included, takes 1.6 to 2.8 minutes.
  */
 export const CAPTURE_BOOT_CEILING_MS: Readonly<Record<string, number>> = {
-  'dpr1-aa-shipped': 480_000,
-  'dpr1-aa-on': 564_000,
-  'dpr1.181793212890625-aa-shipped': 598_000,
-  'dpr1.181793212890625-aa-on': 732_000,
-  'dpr2-aa-shipped': 1_777_000,
-  'dpr2-aa-on': 2_654_000,
+  'dpr1-aa-shipped': 564_000,
+  'dpr1-aa-off': 480_000,
+  'dpr1.181793212890625-aa-shipped': 732_000,
+  'dpr1.181793212890625-aa-off': 598_000,
+  'dpr2-aa-shipped': 2_654_000,
+  'dpr2-aa-off': 1_777_000,
 };
 
 /** The ceiling for one boot's capture test. Throws for a boot with none, so a new boot can't run unlimited. */
@@ -258,7 +268,7 @@ export function captureLimitProblems(
   return problems;
 }
 
-/** A file-name-safe id for a boot, for example `dpr1-aa-shipped` or `dpr1.181793212890625-aa-on`. */
+/** A file-name-safe id for a boot, for example `dpr1-aa-shipped` or `dpr1.181793212890625-aa-off`. */
 export function bootId(boot: CaptureBoot): string {
   return `dpr${boot.dpr}-aa-${boot.aa}`;
 }

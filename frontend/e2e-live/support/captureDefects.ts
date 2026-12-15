@@ -70,13 +70,13 @@ export interface DeclaredDefect {
 
 /**
  * The rows, measured by `npm run e2e:capture` at the revisions that added them. Outline sides (plan
- * 107-06): 16 of the 18 cells fail; ratio 1 and ratio 2 at zoom 1 with antialiasing as shipped pass.
+ * 107-06): 16 of the 18 cells fail; ratio 1 and ratio 2 at zoom 1 with antialiasing off pass.
  * Glyph legs, fault rings, belt dash, rails and caps (plan 107-07): 14 of 18 glyph cells, 10 of 42
  * fault-ring cells, 2 of 48 belt-dash cells, 2 of 42 rail cells and 6 of 48 cap cells fail. Since
- * review 107 CR-01 the grey-fringe half of STRK-01 is graded with antialiasing as shipped too, and
- * the rule follows the live WebGL context's `antialias`: at ratio 1.1818 the shipped boot and
- * full-screen boot cells read a 1 px fringe on unantialiased strokes, so 15 of 18 glyph cells now
- * fail (the shipped boot-zoom glyph cell at 1.1818 is new) and two outline rows and one more glyph
+ * review 107 CR-01 the grey-fringe half of STRK-01 is graded with antialiasing off too, and
+ * the rule follows the live WebGL context's `antialias`: at ratio 1.1818 the boot and full-screen
+ * boot cells with antialiasing off read a 1 px fringe on unantialiased strokes, so 15 of 18 glyph cells now
+ * fail (the boot-zoom glyph cell at 1.1818 with antialiasing off is new) and two outline rows and one more glyph
  * row name more offenders. That came to 51 rows.
  *
  * Since machine outlines draw as four rects on whole device pixels and the camera translate is
@@ -90,19 +90,19 @@ export interface DeclaredDefect {
  * Since glyph legs draw as filled rects on whole device pixels at the size table's width, rebuilt
  * per quantum, and the glyph grader holds each leg to that width, every glyph cell at ratios 1 and
  * 2 and at ratio 1.1818 zoom 1 passes and its row is gone. Four glyph rows stay, at ratio 1.1818
- * boot and full-screen boot, antialiasing as shipped and on, where every leg reads the table's
+ * boot and full-screen boot, antialiasing off and on, where every leg reads the table's
  * width and only a Chromium-only fringe fails.
  *
  * Since the fault ring draws at least 1.5 device px wide on a centre snapped to a whole device pixel,
  * no fault ring has a gap and every one is at least one device pixel wide with antialiasing on, so
  * the rows at zoom 0.75 and 1 with antialiasing on and the ratio-2 row are gone. Five stay: three at
  * zoom 0.5 where the hole closes on the rays at 45 degrees (the nub's radii, not the stroke; one of
- * them, ratio 1 as shipped, passed before only because its ring drew 0.625 device px wide, under
- * the floor), and two at ratio 1.1818 as shipped where one ring reads pixels only the page's
+ * them, ratio 1 with antialiasing off, passed before only because its ring drew 0.625 device px wide, under
+ * the floor), and two at ratio 1.1818 with antialiasing off where one ring reads pixels only the page's
  * compositing blends. 21 rows in all.
  *
  * Since a belt's lane is filled with `ramp[1]`, every belt-band cell at ratios 1 and 2 passes, and
- * ratio 1.1818 as shipped at zoom 1. The other 15 ratio-1.1818 cells are declared: each failing tile
+ * ratio 1.1818 with antialiasing off at zoom 1. The other 15 ratio-1.1818 cells are declared: each failing tile
  * reads blends of the band and the rail ink on the lane row beside a rail, from the page's
  * compositing, with no board-coloured column and no unmeasured tile. The status strip under the
  * toolbar is chrome for the tile picker now, so the two ratio-1.1818 full-screen boot outline rows
@@ -138,17 +138,17 @@ export interface DeclaredDefect {
  * rotate ring takes the 1.5 device px curved-stroke floor on a snapped centre, every ring cell at
  * ratios 1 and 2 passes and 23 ring rows are gone. Seven stay, all at ratio 1.1818: six where the
  * selection's bottom side reads a 1 px grey fringe at zoom 1, boot and full-screen boot, antialiasing
- * as shipped and on, and the alert ring at zoom 0.5 with antialiasing on, where its one-pixel line
+ * off and on, and the alert ring at zoom 0.5 with antialiasing on, where its one-pixel line
  * reads just under one pixel. With antialiasing off the renderer can't draw those blends, so they come
  * from the page's compositing at this ratio, like the 1.1818 outline, glyph, fault-ring and belt-band
  * rows above. 34 rows in all.
  *
  * Every ratio-1.1818 row was then read on the real WebKitGTK app, a self-contained build run on a
  * private X display sized 1891 by 1182 device px with GDK_DPI_SCALE 1.1818, through
- * `scripts/measure-real-app.ts`. With antialiasing as shipped each of those cells passes there: no
+ * `scripts/measure-real-app.ts`. With antialiasing off, as the app then shipped, each of those cells passes there: no
  * fringe, no blended band pixel, and every core at the size table's width. Each row's `why` ends with
- * that reading. The real app has no antialiasing switch, so the rows with antialiasing on carry the
- * shipped reading of the same cell and wait for antialiasing to ship before they can be read there.
+ * that reading. That build had antialiasing off and no way to turn it on, so the rows with
+ * antialiasing on carry its reading of the same cell with antialiasing off.
  * The three fault-ring rows that fail on the hole alone are the nub radii, not the stroke: the real
  * app shows the same hole at ratio 1 and zoom 0.5, and they stay open until the nub radii change.
  *
@@ -157,14 +157,24 @@ export interface DeclaredDefect {
  * ratio 1.1818, antialiasing on, zoom 0.5, where the selection's right side reads just under one
  * pixel, like the alert ring in the same cell, and is declared. Putting a turned machine's chassis
  * back on its own root (CR-03) moved machine 5, the one turned machine with a fault port: its
- * fault ring now passes the ratio-1.1818 shipped cell at zoom 0.5, whose row is gone, and joins the
- * other six in the hole row with antialiasing on. 34 rows in all.
+ * fault ring now passes the ratio-1.1818 cell with antialiasing off at zoom 0.5, whose row is gone,
+ * and joins the other six in the hole row with antialiasing on. 34 rows in all.
+ *
+ * Until here the build shipped with antialiasing off: the boot then named `shipped` drew without
+ * it, and a dev-only flag booted the other with it on. Now the build ships antialiased, so the
+ * `shipped` boot draws with antialiasing on and the `off` boot uses a dev-only flag to draw the old
+ * look. Every row moved with its meaning: the 16 rows read with antialiasing off are `off` rows, and
+ * the 18 read with it on are `shipped` rows. A measured run with the rows moved passed with every
+ * one of them failing on exactly its offenders, so no offender, kind or width changed; the rename
+ * changes no pixel. The real app was read only before antialiasing shipped, so each `shipped` row
+ * still carries that reading with antialiasing off, and its antialiased reading is still to come.
+ * 34 rows in all.
  */
 export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   {
     property: 'outline-sides',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 'boot',
     fixes: 'STRK-01',
     kinds: ['fringe'],
@@ -180,12 +190,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '29:bottom',
       '30:top', '30:bottom',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, boot zoom (scale 1.3028): every machine reads the same core on all four sides, 5 device px, the width the size table gives at this quantum. 16 sides on 10 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 3 right, machine 3 left, machine 4 bottom, machine 5 bottom, machine 6 bottom, machine 9 right, machine 9 left, machine 10 top, machine 10 right, machine 10 bottom, machine 10 left, machine 29 bottom, machine 30 top, machine 30 bottom. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every machine read the same 5 device px core on all four sides with no fringe (52 sides, at the boot scale the app picks, 1.2978, and again at 1.3028).',
+    why: 'ratio 1.1818, antialiasing off, boot zoom (scale 1.3028): every machine reads the same core on all four sides, 5 device px, the width the size table gives at this quantum. 16 sides on 10 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 3 right, machine 3 left, machine 4 bottom, machine 5 bottom, machine 6 bottom, machine 9 right, machine 9 left, machine 10 top, machine 10 right, machine 10 bottom, machine 10 left, machine 29 bottom, machine 30 top, machine 30 bottom. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every machine read the same 5 device px core on all four sides with no fringe (52 sides, at the boot scale the app picks, 1.2978, and again at 1.3028).',
   },
   {
     property: 'outline-sides',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-01',
     kinds: ['fringe'],
@@ -198,12 +208,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '29:top', '29:bottom',
       '30:top', '30:bottom',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, full-screen boot zoom (scale 2.8853): every machine reads the same core on all four sides, 10 device px, the width the size table gives at this quantum. 13 sides on 7 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 5 bottom, machine 9 right, machine 9 left, machine 10 top, machine 10 right, machine 10 bottom, machine 10 left, machine 29 top, machine 29 bottom, machine 30 top, machine 30 bottom. Machines 3 and 7 read no fringe since the tile that measures them is clear of the status strip. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every machine read the same 10 device px core on all four sides with no fringe (168 sides).',
+    why: 'ratio 1.1818, antialiasing off, full-screen boot zoom (scale 2.8853): every machine reads the same core on all four sides, 10 device px, the width the size table gives at this quantum. 13 sides on 7 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 5 bottom, machine 9 right, machine 9 left, machine 10 top, machine 10 right, machine 10 bottom, machine 10 left, machine 29 top, machine 29 bottom, machine 30 top, machine 30 bottom. Machines 3 and 7 read no fringe since the tile that measures them is clear of the status strip. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every machine read the same 10 device px core on all four sides with no fringe (168 sides).',
   },
   {
     property: 'outline-sides',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 'boot',
     fixes: 'STRK-01',
     kinds: ['fringe'],
@@ -219,12 +229,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '29:bottom',
       '30:bottom',
     ],
-    why: 'ratio 1.1818, antialiasing on, boot zoom (scale 1.3028): every machine reads the same core on all four sides, 5 device px, the width the size table gives at this quantum. 11 sides on 10 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 3 right, machine 4 bottom, machine 5 bottom, machine 6 bottom, machine 9 right, machine 10 right, machine 10 bottom, machine 29 bottom, machine 30 bottom. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every machine read the same 5 device px core on all four sides with no fringe (52 sides, at the boot scale the app picks, 1.2978, and again at 1.3028) at this zoom.',
+    why: 'ratio 1.1818, antialiasing on, boot zoom (scale 1.3028): every machine reads the same core on all four sides, 5 device px, the width the size table gives at this quantum. 11 sides on 10 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 3 right, machine 4 bottom, machine 5 bottom, machine 6 bottom, machine 9 right, machine 10 right, machine 10 bottom, machine 29 bottom, machine 30 bottom. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every machine read the same 5 device px core on all four sides with no fringe (52 sides, at the boot scale the app picks, 1.2978, and again at 1.3028) at this zoom.',
   },
   {
     property: 'outline-sides',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-01',
     kinds: ['fringe'],
@@ -237,7 +247,32 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '29:bottom',
       '30:bottom',
     ],
-    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom (scale 2.8853): every machine reads the same core on all four sides, 10 device px, the width the size table gives at this quantum. 8 sides on 7 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 5 bottom, machine 9 right, machine 10 right, machine 10 bottom, machine 29 bottom, machine 30 bottom. Machines 3 and 7 read no fringe since the tile that measures them is clear of the status strip. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every machine read the same 10 device px core on all four sides with no fringe (168 sides) at this zoom.',
+    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom (scale 2.8853): every machine reads the same core on all four sides, 10 device px, the width the size table gives at this quantum. 8 sides on 7 machines carry a 1 px grey fringe: machine 1 bottom, machine 2 bottom, machine 5 bottom, machine 9 right, machine 10 right, machine 10 bottom, machine 29 bottom, machine 30 bottom. Machines 3 and 7 read no fringe since the tile that measures them is clear of the status strip. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every machine read the same 10 device px core on all four sides with no fringe (168 sides) at this zoom.',
+  },
+  {
+    property: 'glyph-strokes',
+    dpr: FRACTIONAL_DPR,
+    aa: 'off',
+    zoom: 'boot',
+    fixes: 'STRK-01',
+    kinds: ['fringe'],
+    offenders: [
+      '1:leg-6', '1:leg-13',
+      '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
+    ],
+    why: 'ratio 1.1818, antialiasing off, boot zoom (scale 1.3028): every leg of both Factory glyphs reads the same core, 3 device px, the width the size table gives a 2u stroke at this quantum. 10 legs carry a 1 px grey fringe: machine 1 legs 6 and 13; machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every leg of both Factory glyphs read the same 3 device px core with no fringe (28 legs, at the boot scale the app picks, 1.2978, and at 1.3028).',
+  },
+  {
+    property: 'glyph-strokes',
+    dpr: FRACTIONAL_DPR,
+    aa: 'off',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-01',
+    kinds: ['fringe'],
+    offenders: [
+      '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
+    ],
+    why: 'ratio 1.1818, antialiasing off, full-screen boot zoom (scale 2.8853): every leg of both Factory glyphs reads the same core, 7 device px, the width the size table gives a 2u stroke at this quantum. 8 legs carry a 1 px grey fringe: machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every leg of both Factory glyphs read the same 7 device px core with no fringe (98 legs).',
   },
   {
     property: 'glyph-strokes',
@@ -250,7 +285,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '1:leg-6', '1:leg-13',
       '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, boot zoom (scale 1.3028): every leg of both Factory glyphs reads the same core, 3 device px, the width the size table gives a 2u stroke at this quantum. 10 legs carry a 1 px grey fringe: machine 1 legs 6 and 13; machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every leg of both Factory glyphs read the same 3 device px core with no fringe (28 legs, at the boot scale the app picks, 1.2978, and at 1.3028).',
+    why: 'ratio 1.1818, antialiasing on, boot zoom (scale 1.3028): every leg of both Factory glyphs reads the same core, 3 device px, the width the size table gives a 2u stroke at this quantum. 10 legs carry a 1 px grey fringe: machine 1 legs 6 and 13; machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every leg of both Factory glyphs read the same 3 device px core with no fringe (28 legs, at the boot scale the app picks, 1.2978, and at 1.3028) at this zoom.',
   },
   {
     property: 'glyph-strokes',
@@ -262,32 +297,19 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     offenders: [
       '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, full-screen boot zoom (scale 2.8853): every leg of both Factory glyphs reads the same core, 7 device px, the width the size table gives a 2u stroke at this quantum. 8 legs carry a 1 px grey fringe: machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every leg of both Factory glyphs read the same 7 device px core with no fringe (98 legs).',
+    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom (scale 2.8853): every leg of both Factory glyphs reads the same core, 7 device px, the width the size table gives a 2u stroke at this quantum. 8 legs carry a 1 px grey fringe: machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every leg of both Factory glyphs read the same 7 device px core with no fringe (98 legs) at this zoom.',
   },
   {
-    property: 'glyph-strokes',
-    dpr: FRACTIONAL_DPR,
-    aa: 'on',
-    zoom: 'boot',
-    fixes: 'STRK-01',
-    kinds: ['fringe'],
+    property: 'fault-ring',
+    dpr: 1,
+    aa: 'off',
+    zoom: 0.5,
+    fixes: 'STRK-02',
+    kinds: ['hole'],
     offenders: [
-      '1:leg-6', '1:leg-13',
-      '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
+      '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
-    why: 'ratio 1.1818, antialiasing on, boot zoom (scale 1.3028): every leg of both Factory glyphs reads the same core, 3 device px, the width the size table gives a 2u stroke at this quantum. 10 legs carry a 1 px grey fringe: machine 1 legs 6 and 13; machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every leg of both Factory glyphs read the same 3 device px core with no fringe (28 legs, at the boot scale the app picks, 1.2978, and at 1.3028) at this zoom.',
-  },
-  {
-    property: 'glyph-strokes',
-    dpr: FRACTIONAL_DPR,
-    aa: 'on',
-    zoom: FULLSCREEN_BOOT_ZOOM,
-    fixes: 'STRK-01',
-    kinds: ['fringe'],
-    offenders: [
-      '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
-    ],
-    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom (scale 2.8853): every leg of both Factory glyphs reads the same core, 7 device px, the width the size table gives a 2u stroke at this quantum. 8 legs carry a 1 px grey fringe: machine 30 legs 0, 2, 4, 6, 7, 9, 11 and 13. The fringe shows in Chromium only at this ratio, where the 1891 px backing store is shown as a 1600.11 CSS px canvas the page composites, and with antialiasing off no edge the renderer draws can make a grey pixel. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), every leg of both Factory glyphs read the same 7 device px core with no fringe (98 legs) at this zoom.',
+    why: 'ratio 1, antialiasing off, zoom 0.5: 7 bare fault rings keep the hole on every ray but the two at 45 degrees (the hole is filled on 2 of 17 rays, 2 of 14 on machine 30), with no gap and a radial core of 1 device px on every ray. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The real WebKitGTK app with antialiasing off at ratio 1 shows the same: all 7 rings keep a 1 device px core with no gap and fill the hole on 2 of 17 rays (2 of 14 on machine 30). It stays open until the nub radii change, which the nub-size work after antialiasing takes on.',
   },
   {
     property: 'fault-ring',
@@ -299,48 +321,36 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     offenders: [
       '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
-    why: 'ratio 1, antialiasing as shipped, zoom 0.5: 7 bare fault rings keep the hole on every ray but the two at 45 degrees (the hole is filled on 2 of 17 rays, 2 of 14 on machine 30), with no gap and a radial core of 1 device px on every ray. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The real WebKitGTK app at ratio 1 shows the same: all 7 rings keep a 1 device px core with no gap and fill the hole on 2 of 17 rays (2 of 14 on machine 30). It stays open until the nub radii change, which the nub-size work after antialiasing takes on.',
-  },
-  {
-    property: 'fault-ring',
-    dpr: 1,
-    aa: 'on',
-    zoom: 0.5,
-    fixes: 'STRK-02',
-    kinds: ['hole'],
-    offenders: [
-      '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
-    ],
-    why: 'ratio 1, antialiasing on, zoom 0.5: 7 bare fault rings fail on the hole alone, with no gap and an effective width of 1.502 device px on every ray: the hole is filled on 10 of 17 rays (8 of 14 on machine 30), where the antialiased ring and core blend over the one-pixel hole. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The real WebKitGTK app ships with antialiasing off, and as shipped at ratio 1 and zoom 0.5 it shows the same hole filled on 2 of 17 rays (2 of 14 on machine 30) on all 7 rings. It stays open until the nub radii change, which the nub-size work after antialiasing takes on.',
+    why: 'ratio 1, antialiasing on, zoom 0.5: 7 bare fault rings fail on the hole alone, with no gap and an effective width of 1.502 device px on every ray: the hole is filled on 10 of 17 rays (8 of 14 on machine 30), where the antialiased ring and core blend over the one-pixel hole. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The real WebKitGTK app, read only before antialiasing shipped, at ratio 1 and zoom 0.5 with antialiasing off shows the same hole filled on 2 of 17 rays (2 of 14 on machine 30) on all 7 rings. It stays open until the nub radii change, which the nub-size work after antialiasing takes on.',
   },
   {
     property: 'fault-ring',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 0.75,
     fixes: 'STRK-02',
     kinds: ['floor'],
     offenders: [
       '30:fault-2',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.75: machine 30 port 2 reads a radial core of 0 device px on some ray in the first tile, with no gap, the hole kept and an effective width of 1.034 device px; every other ring reads a core of 1. The ring reads pixels blended between the ring ink and the floor although the WebGL context is unantialiased, which only the page compositing the 1600.11 CSS px canvas at this ratio can produce; every ring at ratios 1 and 2 reads a core of at least 1 at the same zoom. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 10 rings at zoom 0.75 read a core of at least 1 device px on every ray, with no gap and the hole kept, machine 30 included.',
+    why: 'ratio 1.1818, antialiasing off, zoom 0.75: machine 30 port 2 reads a radial core of 0 device px on some ray in the first tile, with no gap, the hole kept and an effective width of 1.034 device px; every other ring reads a core of 1. The ring reads pixels blended between the ring ink and the floor although the WebGL context is unantialiased, which only the page compositing the 1600.11 CSS px canvas at this ratio can produce; every ring at ratios 1 and 2 reads a core of at least 1 at the same zoom. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 10 rings at zoom 0.75 read a core of at least 1 device px on every ray, with no gap and the hole kept, machine 30 included.',
   },
   {
     property: 'fault-ring',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 0.5,
     fixes: 'STRK-02',
     kinds: ['hole'],
     offenders: [
       '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
-    why: 'ratio 1.1818, antialiasing on, zoom 0.5: all 7 bare fault rings fail on the hole alone, filled on 2 of 17 rays each (the rays at 45 degrees; 1 of 17 on machine 5), with no gap. Machine 5 is the one turned machine with a fault port; it passed here, and failed the shipped cell, until review 108 CR-03 put a turned chassis back on its own root, and it now reads like the other six. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818) keeps the hole on every ray of all 7 rings at this zoom, each with a core of at least 1 device px and no gap. The closing on the rays at 45 degrees is the nub radii, so the row stays open until the nub radii change, which the nub-size work after antialiasing takes on.',
+    why: 'ratio 1.1818, antialiasing on, zoom 0.5: all 7 bare fault rings fail on the hole alone, filled on 2 of 17 rays each (the rays at 45 degrees; 1 of 17 on machine 5), with no gap. Machine 5 is the one turned machine with a fault port; it passed here, and failed the cell with antialiasing off, until review 108 CR-03 put a turned chassis back on its own root, and it now reads like the other six. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818) keeps the hole on every ray of all 7 rings at this zoom, each with a core of at least 1 device px and no gap. The closing on the rays at 45 degrees is the nub radii, so the row stays open until the nub radii change, which the nub-size work after antialiasing takes on.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 0.25,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -350,12 +360,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
       '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.25: 31 of 31 straight tiles read 2 to 16 lane px (of 6 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.25, 396 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing off, zoom 0.25: 31 of 31 straight tiles read 2 to 16 lane px (of 6 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.25, 396 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 0.5,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -365,12 +375,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
       '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.5: 31 of 31 straight tiles read 10 to 32 lane px (of 62 to 176 read per tile) off the band colour 0x2a2f3a, most often 0x3a3f4b, 0x393e4a, 0x343945, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.5, 3360 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing off, zoom 0.5: 31 of 31 straight tiles read 10 to 32 lane px (of 62 to 176 read per tile) off the band colour 0x2a2f3a, most often 0x3a3f4b, 0x393e4a, 0x343945, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.5, 3360 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 0.75,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -380,24 +390,24 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '27:band-0',
       '28:band-1',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.75: 25 of 31 straight tiles read 23 to 50 lane px (of 190 to 420 read per tile) off the band colour 0x2a2f3a, most often 0x3d434f, 0x3c414d, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.75, 15288 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing off, zoom 0.75: 25 of 31 straight tiles read 23 to 50 lane px (of 190 to 420 read per tile) off the band colour 0x2a2f3a, most often 0x3d434f, 0x3c414d, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.75, 15288 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 2,
     fixes: 'STRK-04',
     kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '20:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 2: 6 of 31 straight tiles read 75 to 76 lane px (of 1924 to 2888 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x333844, 0x363b47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 2, 133974 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing off, zoom 2: 6 of 31 straight tiles read 75 to 76 lane px (of 1924 to 2888 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x333844, 0x363b47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 2, 133974 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 4,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -406,12 +416,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '21:band-2', '22:band-0', '22:band-1', '22:band-2', '24:band-0', '24:band-1', '27:band-0', '27:band-1',
       '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 4: 20 of 31 straight tiles read 151 to 248 lane px (of 7228 to 11248 read per tile) off the band colour 0x2a2f3a, most often 0x393e4a, 0x333843, 0x323843, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 4, 653833 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing off, zoom 4: 20 of 31 straight tiles read 151 to 248 lane px (of 7228 to 11248 read per tile) off the band colour 0x2a2f3a, most often 0x393e4a, 0x333843, 0x323843, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 4, 653833 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 'boot',
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -421,12 +431,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3', '26:band-4', '27:band-0', '27:band-1',
       '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, boot zoom: 28 of 31 straight tiles read 57 to 82 lane px (of 632 to 1100 read per tile) off the band colour 0x2a2f3a, most often 0x373c48, 0x343945, 0x383e49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at boot zoom, 25202 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing off, boot zoom: 28 of 31 straight tiles read 57 to 82 lane px (of 632 to 1100 read per tile) off the band colour 0x2a2f3a, most often 0x373c48, 0x343945, 0x383e49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at boot zoom, 25202 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
+    aa: 'off',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -435,12 +445,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '22:band-2', '25:band-2', '25:band-3', '25:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1',
       '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing as shipped, full-screen boot zoom: 18 of 31 straight tiles read 1 to 110 lane px (of 4028 to 5940 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x353b46, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at full-screen boot zoom, 514884 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing off, full-screen boot zoom: 18 of 31 straight tiles read 1 to 110 lane px (of 4028 to 5940 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x353b46, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at full-screen boot zoom, 514884 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 0.25,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -450,12 +460,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
       '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing on, zoom 0.25: 31 of 31 straight tiles read 2 to 16 lane px (of 6 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.25, 396 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing on, zoom 0.25: 31 of 31 straight tiles read 2 to 16 lane px (of 6 to 24 read per tile) off the band colour 0x2a2f3a, most often 0x373d48, 0x373c48, 0x383d49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.25, 396 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 0.5,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -465,12 +475,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3',
       '26:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing on, zoom 0.5: 31 of 31 straight tiles read 9 to 31 lane px (of 62 to 176 read per tile) off the band colour 0x2a2f3a, most often 0x3a3f4b, 0x393e4a, 0x3a404c, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.5, 3360 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing on, zoom 0.5: 31 of 31 straight tiles read 9 to 31 lane px (of 62 to 176 read per tile) off the band colour 0x2a2f3a, most often 0x3a3f4b, 0x393e4a, 0x3a404c, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.5, 3360 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 0.75,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -480,24 +490,24 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '24:band-1', '25:band-2', '25:band-3', '25:band-4', '26:band-0', '26:band-1', '26:band-2', '27:band-0',
       '28:band-1',
     ],
-    why: 'ratio 1.1818, antialiasing on, zoom 0.75: 25 of 31 straight tiles read 23 to 50 lane px (of 190 to 420 read per tile) off the band colour 0x2a2f3a, most often 0x3d434f, 0x3c414d, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.75, 15288 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing on, zoom 0.75: 25 of 31 straight tiles read 23 to 50 lane px (of 190 to 420 read per tile) off the band colour 0x2a2f3a, most often 0x3d434f, 0x3c414d, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 0.75, 15288 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 2,
     fixes: 'STRK-04',
     kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '20:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing on, zoom 2: 6 of 31 straight tiles read 76 lane px (of 1924 to 2888 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x333844, 0x363b47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 2, 133974 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing on, zoom 2: 6 of 31 straight tiles read 76 lane px (of 1924 to 2888 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x333844, 0x363b47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 2, 133974 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 4,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -506,12 +516,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '21:band-2', '22:band-0', '22:band-1', '22:band-2', '24:band-0', '24:band-1', '27:band-0', '27:band-1',
       '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing on, zoom 4: 20 of 31 straight tiles read 151 to 246 lane px (of 7228 to 11248 read per tile) off the band colour 0x2a2f3a, most often 0x393e4a, 0x323843, 0x333843, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 4, 653833 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing on, zoom 4: 20 of 31 straight tiles read 151 to 246 lane px (of 7228 to 11248 read per tile) off the band colour 0x2a2f3a, most often 0x393e4a, 0x323843, 0x333843, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at zoom 4, 653833 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 'boot',
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -521,12 +531,12 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '25:band-4', '26:band-0', '26:band-1', '26:band-2', '26:band-3', '26:band-4', '27:band-0', '27:band-1',
       '27:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing on, boot zoom: 28 of 31 straight tiles read 49 to 77 lane px (of 632 to 1100 read per tile) off the band colour 0x2a2f3a, most often 0x373c48, 0x343945, 0x383e49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at boot zoom, 25202 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing on, boot zoom: 28 of 31 straight tiles read 49 to 77 lane px (of 632 to 1100 read per tile) off the band colour 0x2a2f3a, most often 0x373c48, 0x343945, 0x383e49, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at boot zoom, 25202 lane px with none off it and no board-coloured column.',
   },
   {
     property: 'belt-band',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-04',
     kinds: ['blend'],
@@ -535,7 +545,37 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
       '25:band-2', '25:band-3', '25:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3',
       '28:band-4',
     ],
-    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom: 17 of 31 straight tiles read 109 to 176 lane px (of 4028 to 5940 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x353b46, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at full-screen boot zoom, 514884 lane px with none off it and no board-coloured column.',
+    why: 'ratio 1.1818, antialiasing on, full-screen boot zoom: 17 of 31 straight tiles read 109 to 176 lane px (of 4028 to 5940 read per tile) off the band colour 0x2a2f3a, most often 0x343945, 0x353b46, 0x363c47, all between the band and the rail ink 0xb0bacb, on the lane row beside a rail. No tile shows a board-coloured column and none went unmeasured, and the same tiles at ratios 1 and 2 read only the band. The band and rails are filled rects on whole device pixels, so these blends come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 31 straight tiles read only the band colour at full-screen boot zoom, 514884 lane px with none off it and no board-coloured column.',
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'off',
+    zoom: 'boot',
+    fixes: 'STRK-02',
+    kinds: ['fringe'],
+    offenders: ['selection:5:bottom'],
+    why: "Ratio 1.1818, antialiasing off, boot zoom (quantum 1.540), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 3 device px core with no fringe on its right and bottom sides at boot zoom, the table's width.",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'off',
+    zoom: 1,
+    fixes: 'STRK-02',
+    kinds: ['fringe'],
+    offenders: ['selection:5:bottom'],
+    why: "Ratio 1.1818, antialiasing off, zoom 1 (quantum 1.182), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 2 device px core with no fringe on its right and bottom sides at zoom 1, the table's width.",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'off',
+    zoom: FULLSCREEN_BOOT_ZOOM,
+    fixes: 'STRK-02',
+    kinds: ['fringe'],
+    offenders: ['selection:5:bottom'],
+    why: "Ratio 1.1818, antialiasing off, full-screen boot zoom (quantum 3.410), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. On the real WebKitGTK app with antialiasing off at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 7 device px core with no fringe on its right and bottom sides at full-screen boot zoom, the table's width.",
   },
   {
     property: 'overlay-rings',
@@ -545,7 +585,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     fixes: 'STRK-02',
     kinds: ['fringe'],
     offenders: ['selection:5:bottom'],
-    why: "Ratio 1.1818, antialiasing as shipped, boot zoom (quantum 1.540), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 3 device px core with no fringe on its right and bottom sides at boot zoom, the table's width.",
+    why: "Ratio 1.1818, antialiasing on, boot zoom (quantum 1.540), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 3 device px core with no fringe on its right and bottom sides at boot zoom, the table's width.",
   },
   {
     property: 'overlay-rings',
@@ -555,7 +595,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     fixes: 'STRK-02',
     kinds: ['fringe'],
     offenders: ['selection:5:bottom'],
-    why: "Ratio 1.1818, antialiasing as shipped, zoom 1 (quantum 1.182), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 2 device px core with no fringe on its right and bottom sides at zoom 1, the table's width.",
+    why: "Ratio 1.1818, antialiasing on, zoom 1 (quantum 1.182), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 2 device px core with no fringe on its right and bottom sides at zoom 1, the table's width.",
   },
   {
     property: 'overlay-rings',
@@ -565,57 +605,27 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     fixes: 'STRK-02',
     kinds: ['fringe'],
     offenders: ['selection:5:bottom'],
-    why: "Ratio 1.1818, antialiasing as shipped, full-screen boot zoom (quantum 3.410), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 7 device px core with no fringe on its right and bottom sides at full-screen boot zoom, the table's width.",
-  },
-  {
-    property: 'overlay-rings',
-    dpr: FRACTIONAL_DPR,
-    aa: 'on',
-    zoom: 'boot',
-    fixes: 'STRK-02',
-    kinds: ['fringe'],
-    offenders: ['selection:5:bottom'],
-    why: "Ratio 1.1818, antialiasing on, boot zoom (quantum 1.540), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 3 device px core with no fringe on its right and bottom sides at boot zoom, the table's width.",
-  },
-  {
-    property: 'overlay-rings',
-    dpr: FRACTIONAL_DPR,
-    aa: 'on',
-    zoom: 1,
-    fixes: 'STRK-02',
-    kinds: ['fringe'],
-    offenders: ['selection:5:bottom'],
-    why: "Ratio 1.1818, antialiasing on, zoom 1 (quantum 1.182), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 2 device px core with no fringe on its right and bottom sides at zoom 1, the table's width.",
-  },
-  {
-    property: 'overlay-rings',
-    dpr: FRACTIONAL_DPR,
-    aa: 'on',
-    zoom: FULLSCREEN_BOOT_ZOOM,
-    fixes: 'STRK-02',
-    kinds: ['fringe'],
-    offenders: ['selection:5:bottom'],
-    why: "Ratio 1.1818, antialiasing on, full-screen boot zoom (quantum 3.410), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 7 device px core with no fringe on its right and bottom sides at full-screen boot zoom, the table's width.",
+    why: "Ratio 1.1818, antialiasing on, full-screen boot zoom (quantum 3.410), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 7 device px core with no fringe on its right and bottom sides at full-screen boot zoom, the table's width.",
   },
   {
     property: 'alert-ring',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 0.5,
     fixes: 'STRK-02',
     kinds: ['floor'],
     offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
-    why: "Ratio 1.1818, antialiasing on, zoom 0.5 (quantum 0.591), widths in device px. Machine 1's alert ring is W(2u, q) = 1 device px of four filled rects on whole device pixels, continuous on every side, and the same ring with antialiasing as shipped passes. Read through the pinned blink alpha it measures top 0.908, right 0.942, bottom 0.897 and left 0.944 effective on some line, under 1: the page's compositing at this ratio spreads the one-pixel line over two rows, as for the declared 1.1818 outline and glyph rows. The renderer is not bent to suit it. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 1's alert ring read a 1 device px core on all four sides at zoom 0.5, effective 0.995 through the blink alpha.",
+    why: "Ratio 1.1818, antialiasing on, zoom 0.5 (quantum 0.591), widths in device px. Machine 1's alert ring is W(2u, q) = 1 device px of four filled rects on whole device pixels, continuous on every side, and the same ring with antialiasing off passes. Read through the pinned blink alpha it measures top 0.908, right 0.942, bottom 0.897 and left 0.944 effective on some line, under 1: the page's compositing at this ratio spreads the one-pixel line over two rows, as for the declared 1.1818 outline and glyph rows. The renderer is not bent to suit it. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 1's alert ring read a 1 device px core on all four sides at zoom 0.5, effective 0.995 through the blink alpha.",
   },
   {
     property: 'overlay-rings',
     dpr: FRACTIONAL_DPR,
-    aa: 'on',
+    aa: 'shipped',
     zoom: 0.5,
     fixes: 'STRK-02',
     kinds: ['floor'],
     offenders: ['selection:5:right'],
-    why: "Ratio 1.1818, antialiasing on, zoom 0.5 (quantum 0.591), widths in device px. Machine 5's selection outline is W(2, q) = 1 device px of four filled rects on whole device pixels, and its right side reads 0.945 effective on some line, under 1, with no gap; the bottom side, the hover ring and the rotate ring pass, and the same cell with antialiasing as shipped passes. Like the alert ring's row for this cell, the page's compositing at this ratio spreads the one-pixel line over two columns. This cell went ungraded until review 108 CR-02, when the hover ring and the selection outline were first graded below zoom 1. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 1 device px core and effective width on its right and bottom sides at zoom 0.5.",
+    why: "Ratio 1.1818, antialiasing on, zoom 0.5 (quantum 0.591), widths in device px. Machine 5's selection outline is W(2, q) = 1 device px of four filled rects on whole device pixels, and its right side reads 0.945 effective on some line, under 1, with no gap; the bottom side, the hover ring and the rotate ring pass, and the same cell with antialiasing off passes. Like the alert ring's row for this cell, the page's compositing at this ratio spreads the one-pixel line over two columns. This cell went ungraded until review 108 CR-02, when the hover ring and the selection outline were first graded below zoom 1. The real app was read only before antialiasing shipped, so its antialiased reading of this cell is still to come. With antialiasing off, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 1 device px core and effective width on its right and bottom sides at zoom 0.5.",
   },
 ];
 

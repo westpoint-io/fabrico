@@ -45,8 +45,9 @@ import {
 // board.capture.ts - captures the demo board on the real host, one test per boot (pixel ratio and
 // antialiasing setting), and measures each capture.
 //
-// Each test opens its own browser context at the boot's pixel ratio (an `on` boot adds the dev-only
-// antialiasing flag from `src/render/testAntialias.ts` to the URL), brings the shared host back
+// Each test opens its own browser context at the boot's pixel ratio (an `off` boot adds the dev-only
+// flag from `src/render/testAntialias.ts` that turns antialiasing off; a `shipped` boot loads the
+// app as it ships, antialiased), brings the shared host back
 // to the demo board, reloads so the board's own fit runs, fits again through the Fit control once
 // the web fonts have settled, pauses through the toolbar and pins the
 // render clock so nothing moves between the model read and the capture. Then for each zoom it
@@ -319,7 +320,7 @@ for (const boot of CAPTURE_BOOTS) {
     const errors = watchPageErrors(page);
     let paused = false;
     try {
-      await page.goto(boot.aa === 'on' ? '/?fab-test-antialias' : '/');
+      await page.goto(boot.aa === 'off' ? '/?fab-test-no-antialias' : '/');
       await waitForAppReady(page);
       hold(`${id} boot: the first page load`);
       // The host is shared, so whatever ran before may have left another board. Load the demo,
@@ -423,9 +424,9 @@ for (const boot of CAPTURE_BOOTS) {
             `${label}: the canvas backing store is its client size times the boot's ratio, so the browser doesn't stretch the board`,
           ).toEqual([Math.round(facts.client.width * boot.dpr), Math.round(facts.client.height * boot.dpr)]);
           expect(facts.gl, `${label}: the live WebGL context's antialiasing matches the boot`).toEqual(
-            boot.aa === 'on' ? { antialias: true, samples: expect.any(Number) } : { antialias: false, samples: 0 },
+            boot.aa === 'shipped' ? { antialias: true, samples: expect.any(Number) } : { antialias: false, samples: 0 },
           );
-          if (boot.aa === 'on') expect(facts.gl.samples, `${label}: an antialiased context has samples`).toBeGreaterThan(0);
+          if (boot.aa === 'shipped') expect(facts.gl.samples, `${label}: an antialiased context has samples`).toBeGreaterThan(0);
           expect(facts.tick, `${label}: the board is still held on the tick it stopped on`).toBe(heldTick);
 
           const image = PNG.sync.read(buf);
@@ -613,8 +614,9 @@ for (const boot of CAPTURE_BOOTS) {
             `${label}: the canvas backing store is its client size times the boot's ratio, so the browser doesn't stretch the board`,
           ).toEqual([Math.round(facts.client.width * boot.dpr), Math.round(facts.client.height * boot.dpr)]);
           expect(facts.gl, `${label}: the live WebGL context's antialiasing matches the boot`).toEqual(
-            boot.aa === 'on' ? { antialias: true, samples: expect.any(Number) } : { antialias: false, samples: 0 },
+            boot.aa === 'shipped' ? { antialias: true, samples: expect.any(Number) } : { antialias: false, samples: 0 },
           );
+          if (boot.aa === 'shipped') expect(facts.gl.samples, `${label}: an antialiased context has samples`).toBeGreaterThan(0);
           expect(facts.tick, `${label}: the board is still held on the faulted tick`).toBe(faultTick);
           expect(facts.selectedNode, `${label}: machine ${targets.select.id} is still selected`).toBe(targets.select.id);
           // The gesture layer asked the overlay to ring the hovered machine's cell, and no other,

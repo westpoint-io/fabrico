@@ -442,10 +442,12 @@ async function main(): Promise<void> {
     const record = (pass: CaptureMatrix.CapturePass, zoom: CaptureMatrix.CaptureZoom, zoomCamera: Camera, first: CaptureFactsModule.CaptureFacts, records: Record_[], properties: readonly CaptureMatrix.PropertyId[], extra: object = {}) => {
       const zid = cm.zoomId(zoom);
       // The cell's label follows the live context, never an assumption about the build: a binary
-      // that booted with antialiasing on is labelled and graded as antialiased (`gradeCell` picks
-      // the rule from every tile's `gl.antialias` too). A context that reports neither is refused.
+      // whose context has antialiasing on is the `shipped` cell, and one with it off (a binary
+      // built before antialiasing shipped) is the `off` cell, so its declared rows are the off
+      // boot's (`gradeCell` picks the rule from every tile's `gl.antialias` too). A context that
+      // reports neither is refused.
       if (typeof first.gl.antialias !== 'boolean') throw new Error(`zoom=${zid}: the WebGL context reports antialias ${String(first.gl.antialias)}, so the walk can't say which rule grades it`);
-      const cell: CaptureMatrix.CaptureCell = { dpr: first.dpr, aa: first.gl.antialias ? 'on' : 'shipped', zoom };
+      const cell: CaptureMatrix.CaptureCell = { dpr: first.dpr, aa: first.gl.antialias ? 'shipped' : 'off', zoom };
       const verdicts: Record<string, Verdict> = {};
       for (const property of properties) {
         const g = bm.gradeCell(property, cell, records);

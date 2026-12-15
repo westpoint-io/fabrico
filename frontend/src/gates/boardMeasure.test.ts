@@ -170,9 +170,9 @@ function outline(img: DecodedImage, profile: number[], override: Partial<Record<
 }
 
 const SOLID3 = [IDLE_INK, IDLE_INK, IDLE_INK];
-const SHIPPED_AT_1: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 1 };
-const AA_ON_AT_1: CaptureCell = { dpr: 1, aa: 'on', zoom: 1 };
-const AA_ON_AT_2: CaptureCell = { dpr: 1, aa: 'on', zoom: 2 };
+const AA_OFF_AT_1: CaptureCell = { dpr: 1, aa: 'off', zoom: 1 };
+const AA_ON_AT_1: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 1 };
+const AA_ON_AT_2: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 2 };
 
 function measure(img: DecodedImage, f: CaptureFacts = facts()): MachineOutline[] {
   return measureCapture(img, f);
@@ -233,13 +233,13 @@ describe('coverage and one sample line', () => {
   });
 });
 
-describe('outline sides, antialiasing as shipped', () => {
+describe('outline sides, antialiasing off', () => {
   it('reads a 3 px outline as a core of 3 on all four sides, and the grade passes', () => {
     const img = blank();
     outline(img, SOLID3);
     const [m] = measure(img);
     expect(coresOf(m)).toEqual({ top: 3, right: 3, bottom: 3, left: 3 });
-    expect(gradeOutlineSides([m], SHIPPED_AT_1, false).offenders).toEqual([]);
+    expect(gradeOutlineSides([m], AA_OFF_AT_1, false).offenders).toEqual([]);
   });
 
   it('fails the same outline with its right side 2 px, naming the right side', () => {
@@ -247,7 +247,7 @@ describe('outline sides, antialiasing as shipped', () => {
     outline(img, SOLID3, { right: [FLOOR, IDLE_INK, IDLE_INK] });
     const [m] = measure(img);
     expect(coresOf(m)).toEqual({ top: 3, right: 2, bottom: 3, left: 3 });
-    const g = gradeOutlineSides([m], SHIPPED_AT_1, false);
+    const g = gradeOutlineSides([m], AA_OFF_AT_1, false);
     expect(g.offenders.map((o) => o.key)).toEqual(['1:right']);
     expect(g.offenders[0]).toMatchObject({ unmeasured: false });
     expect(g.offenders[0].text).toContain('right 2');
@@ -258,8 +258,8 @@ describe('outline sides, antialiasing as shipped', () => {
     outline(img, SOLID3);
     const [m] = measure(img);
     expect(m.quantum).toBe(1);
-    expect(gradeOutlineSides([m], SHIPPED_AT_1, false).offenders).toEqual([]);
-    const atBoot = gradeOutlineSides([{ ...m, quantum: 1.3027 }], SHIPPED_AT_1, false);
+    expect(gradeOutlineSides([m], AA_OFF_AT_1, false).offenders).toEqual([]);
+    const atBoot = gradeOutlineSides([{ ...m, quantum: 1.3027 }], AA_OFF_AT_1, false);
     expect(atBoot.offenders.map((o) => o.key)).toEqual(['1:top', '1:right', '1:bottom', '1:left']);
     expect(atBoot.offenders.every((o) => !o.unmeasured && o.text.includes('core 3 off the table width 4'))).toBe(true);
   });
@@ -267,7 +267,7 @@ describe('outline sides, antialiasing as shipped', () => {
   it('passes four equal 4 px sides with no fringe at quantum 1.3027', () => {
     const side = { measured: true as const, core: 4, fringe: 0, effective: 4, lines: 5, skipped: 0 };
     const m: MachineOutline = { nodeId: 1, kind: 2, quantum: 1.3027, sides: { top: side, right: side, bottom: side, left: side } };
-    expect(gradeOutlineSides([m], SHIPPED_AT_1, false).offenders).toEqual([]);
+    expect(gradeOutlineSides([m], AA_OFF_AT_1, false).offenders).toEqual([]);
   });
 
   it('finds the ink per line, so a working, faulted or backed-up machine measures the same as an idle one', () => {
@@ -277,11 +277,11 @@ describe('outline sides, antialiasing as shipped', () => {
       outline(img, [ink, ink, ink]);
       const [m] = measure(img, facts({ nodes: [{ ...NODE, state }] }));
       expect(coresOf(m), `state ${state}`).toEqual({ top: 3, right: 3, bottom: 3, left: 3 });
-      expect(gradeOutlineSides([m], SHIPPED_AT_1, false).offenders, `state ${state}`).toEqual([]);
+      expect(gradeOutlineSides([m], AA_OFF_AT_1, false).offenders, `state ${state}`).toEqual([]);
       // The defect twin in the same colour: one side a pixel thinner fails.
       const thin = blank();
       outline(thin, [ink, ink, ink], { bottom: [FLOOR, ink, ink] });
-      expect(gradeOutlineSides(measure(thin, facts({ nodes: [{ ...NODE, state }] })), SHIPPED_AT_1, false).offenders, `state ${state}`).toHaveLength(1);
+      expect(gradeOutlineSides(measure(thin, facts({ nodes: [{ ...NODE, state }] })), AA_OFF_AT_1, false).offenders, `state ${state}`).toHaveLength(1);
     }
   });
 });
@@ -353,17 +353,17 @@ describe('what the measurer refuses to read', () => {
     const [m] = measure(img, covered);
     expect(m.sides.right.measured).toBe(false);
     expect(m.sides.left.measured).toBe(true);
-    const g = gradeOutlineSides([m], SHIPPED_AT_1, false);
+    const g = gradeOutlineSides([m], AA_OFF_AT_1, false);
     expect(g.offenders.map((o) => [o.key, o.unmeasured])).toEqual([['1:right', true]]);
     expect(g.offenders[0].text).toMatch(/right: not measured .*a chrome panel/);
     // The clean twin: the same capture with no panel grades clean.
-    expect(gradeOutlineSides(measure(img), SHIPPED_AT_1, false).offenders).toEqual([]);
+    expect(gradeOutlineSides(measure(img), AA_OFF_AT_1, false).offenders).toEqual([]);
   });
 
   it('reads an image with no outline at the expected place as not measured on every side, never as a width of 0', () => {
     const [m] = measure(blank());
     expect(Object.values(m.sides).map((s) => s.measured)).toEqual([false, false, false, false]);
-    const g = gradeOutlineSides([m], SHIPPED_AT_1, false);
+    const g = gradeOutlineSides([m], AA_OFF_AT_1, false);
     expect(g.offenders).toHaveLength(4);
     expect(g.offenders.every((o) => o.unmeasured && o.text.includes('not measured'))).toBe(true);
     // An outline drawn somewhere else is no better: still nothing at the expected place.
@@ -373,7 +373,7 @@ describe('what the measurer refuses to read', () => {
   });
 
   it('grades a capture with no machine in it as an offender', () => {
-    expect(gradeOutlineSides([], SHIPPED_AT_1, false).offenders).toEqual([
+    expect(gradeOutlineSides([], AA_OFF_AT_1, false).offenders).toEqual([
       { key: 'capture:no-machine', unmeasured: true, kinds: ['unmeasured'], text: 'no machine was measured in this capture' },
     ]);
   });
@@ -466,19 +466,19 @@ describe('tiles: each machine is graded in the first tile that holds its whole o
     expect(outlines.map((o) => o.nodeId)).toEqual([1, 2]);
     expect(coresOf(outlines[0]).right).toBe(3);
     expect(neverClear).toEqual([{ nodeId: 3, kind: 7 }]);
-    const g = gradeOutlineSides(outlines, SHIPPED_AT_1, false, neverClear);
+    const g = gradeOutlineSides(outlines, AA_OFF_AT_1, false, neverClear);
     expect(g.offenders.map((o) => [o.key, o.unmeasured])).toEqual([['3:never-clear', true]]);
     expect(g.offenders[0].text).toContain('machine 3 (kind 7): never clear of chrome');
     // Swapping the tile order makes the thin outline the one graded.
     const swapped = outlinesForCell([tiles[1], tiles[0]]);
     expect(coresOf(swapped.outlines[0]).right).toBe(2);
-    expect(gradeOutlineSides(swapped.outlines, SHIPPED_AT_1, false, swapped.neverClear).offenders.map((o) => o.key)).toEqual(['1:right', '3:never-clear']);
+    expect(gradeOutlineSides(swapped.outlines, AA_OFF_AT_1, false, swapped.neverClear).offenders.map((o) => o.key)).toEqual(['1:right', '3:never-clear']);
   });
 
   it('grades a cell whose every machine was never clear as offenders, not as an empty pass', () => {
     const { outlines, neverClear } = outlinesForCell([{ scene: [{ nodeId: 4, kind: 2 }], outlines: [] }]);
     expect(outlines).toEqual([]);
-    expect(gradeOutlineSides(outlines, SHIPPED_AT_1, false, neverClear).offenders.map((o) => o.text)).toEqual([
+    expect(gradeOutlineSides(outlines, AA_OFF_AT_1, false, neverClear).offenders.map((o) => o.text)).toEqual([
       'machine 4 (kind 2): never clear of chrome (no tile held its whole outline on the canvas)',
     ]);
   });
@@ -496,27 +496,27 @@ describe('outline offenders: the side that differs, keyed by machine and side', 
   }
 
   it('names the side that differs from the other three, not the machine', () => {
-    const g = gradeOutlineSides([withCores(3, { top: 4, right: 3, bottom: 4, left: 4 })], SHIPPED_AT_1, false);
+    const g = gradeOutlineSides([withCores(3, { top: 4, right: 3, bottom: 4, left: 4 })], AA_OFF_AT_1, false);
     expect(g.offenders.map((o) => o.key)).toEqual(['3:right']);
   });
 
   it('names the thinner pair when two sides read one width and two another', () => {
-    const g = gradeOutlineSides([withCores(6, { top: 8, right: 7, bottom: 8, left: 7 })], SHIPPED_AT_1, false);
+    const g = gradeOutlineSides([withCores(6, { top: 8, right: 7, bottom: 8, left: 7 })], AA_OFF_AT_1, false);
     expect(g.offenders.map((o) => o.key)).toEqual(['6:right', '6:left']);
   });
 
   it('keys a side that was not measured as unmeasured', () => {
-    const g = gradeOutlineSides([withCores(4, { top: 3, right: null, bottom: 3, left: 3 })], SHIPPED_AT_1, false);
+    const g = gradeOutlineSides([withCores(4, { top: 3, right: null, bottom: 3, left: 3 })], AA_OFF_AT_1, false);
     expect(g.offenders).toEqual([expect.objectContaining({ key: '4:right', unmeasured: true })]);
   });
 });
 
 describe('runGradeCell', () => {
-  const CELL_BOOT: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 'boot' };
+  const CELL_BOOT: CaptureCell = { dpr: 1, aa: 'off', zoom: 'boot' };
   const ROW: DeclaredDefect = {
     property: 'outline-sides',
     dpr: 1,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 'boot',
     fixes: 'STRK-01',
     offenders: ['3:right'],
@@ -557,7 +557,7 @@ describe('runGradeCell', () => {
 
   it('declared cell, the manifest entry is missing: throws and never reaches the expected-failure mark', () => {
     const r = run(ROW, () => {
-      throw new Error('the manifest for boot dpr1-aa-shipped has no capture at zoom boot, which this cell expects');
+      throw new Error('the manifest for boot dpr1-aa-off has no capture at zoom boot, which this cell expects');
     });
     expect(r.error?.message).toContain('has no capture at zoom boot');
     expect(r.marked).toBe(false);
@@ -640,7 +640,7 @@ describe('the declared rows', () => {
   const ROW: DeclaredDefect = {
     property: 'outline-sides',
     dpr: 1,
-    aa: 'shipped',
+    aa: 'off',
     zoom: 'boot',
     fixes: 'STRK-01',
     offenders: ['3:right'],
@@ -706,10 +706,10 @@ describe('the declared rows', () => {
 const GLYPH_INK = LOCKED_SKIN.palette.ramp[4];
 const NUB_INK = LOCKED_SKIN.palette.ramp[3];
 const TREAD_INK = LOCKED_SKIN.palette.ramp[4];
-const BOOT_SHIPPED: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 'boot' };
-const BOOT_ON: CaptureCell = { dpr: 1, aa: 'on', zoom: 'boot' };
-const AT_HALF: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 0.5 };
-const AT_QUARTER: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 0.25 };
+const BOOT_OFF: CaptureCell = { dpr: 1, aa: 'off', zoom: 'boot' };
+const BOOT_AA_ON: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 'boot' };
+const AT_HALF: CaptureCell = { dpr: 1, aa: 'off', zoom: 0.5 };
+const AT_QUARTER: CaptureCell = { dpr: 1, aa: 'off', zoom: 0.25 };
 
 /** The colour `t` of the way from the floor to `ink`. */
 function blend(ink: number, t: number): number {
@@ -777,13 +777,13 @@ describe('glyph strokes: the Factory glyph legs', () => {
     const rows = measureGlyphStrokes(img, glyphFacts(), GLYPH_NODE);
     expect(rows).toHaveLength(14);
     for (const r of rows) expect(r.width, r.segment).toMatchObject({ measured: true, core: 3, fringe: 0 });
-    expect(gradeGlyphStrokes(rows, BOOT_SHIPPED, false).offenders).toEqual([]);
+    expect(gradeGlyphStrokes(rows, BOOT_OFF, false).offenders).toEqual([]);
   });
 
   it('fails one leg at 2 px beside legs at 3 px, naming the leg', () => {
     const img = blank(GLYPH_SIZE);
     glyph(img, LEG3, { 1: [GLYPH_INK, GLYPH_INK] });
-    const g = gradeGlyphStrokes(measureGlyphStrokes(img, glyphFacts(), GLYPH_NODE), BOOT_SHIPPED, false);
+    const g = gradeGlyphStrokes(measureGlyphStrokes(img, glyphFacts(), GLYPH_NODE), BOOT_OFF, false);
     expect(g.offenders).toEqual([expect.objectContaining({ key: '1:leg-1', unmeasured: false })]);
   });
 
@@ -794,7 +794,7 @@ describe('glyph strokes: the Factory glyph legs', () => {
     const rows = measureGlyphStrokes(img, glyphFacts(), GLYPH_NODE);
     for (const r of rows) expect(r.width, r.segment).toMatchObject({ measured: true, core: 2, fringe: 2 });
     expect(gradeGlyphStrokes(rows, AA_ON_AT_2, true).offenders).toEqual([]);
-    const atBoot = gradeGlyphStrokes(rows, BOOT_ON, true);
+    const atBoot = gradeGlyphStrokes(rows, BOOT_AA_ON, true);
     expect(atBoot.offenders).toHaveLength(14);
     expect(atBoot.explain).toMatch(/fringe/);
   });
@@ -812,7 +812,7 @@ describe('glyph strokes: the Factory glyph legs', () => {
     const f = glyphFacts({ panels: [{ left: 0, top: 0, width: GLYPH_SIZE, height: GLYPH_SIZE }] });
     const rows = measureGlyphStrokes(img, f, GLYPH_NODE);
     for (const r of rows) expect(r.width.measured).toBe(false);
-    const g = gradeGlyphStrokes(rows, BOOT_SHIPPED, false);
+    const g = gradeGlyphStrokes(rows, BOOT_OFF, false);
     expect(g.offenders).toHaveLength(14);
     expect(g.offenders.every((o) => o.unmeasured)).toBe(true);
   });
@@ -827,7 +827,7 @@ describe('glyph strokes: the Factory glyph legs', () => {
       fitScale: 1,
       strokeWidth: 2,
     });
-    const cell: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 2 };
+    const cell: CaptureCell = { dpr: 1, aa: 'off', zoom: 2 };
     const thin = [0, 1, 2, 3].map((n) => legRow(n, 2));
     const g = gradeGlyphStrokes(thin, cell, false);
     expect(g.offenders.map((o) => o.key)).toEqual(['1:leg-0', '1:leg-1', '1:leg-2', '1:leg-3']);
@@ -857,7 +857,7 @@ describe('glyph strokes: the Factory glyph legs', () => {
       expect(r.fitScale).toBe(1);
       expect(r.quantum).toBe(k);
     }
-    expect(gradeGlyphStrokes(rows, BOOT_SHIPPED, false).offenders).toEqual([]);
+    expect(gradeGlyphStrokes(rows, BOOT_OFF, false).offenders).toEqual([]);
   });
 
   it('refuses to map a glyph whose drawn footprint disagrees with the scene footprint, such as a rotated body', () => {
@@ -972,7 +972,7 @@ describe('fault ring: continuous, keeps its hole, at least one device pixel wide
     expect(g.explain).toMatch(/hole/);
   });
 
-  it('fails a ring whose radial core is 0 at some angle with antialiasing as shipped, on the one-pixel floor', () => {
+  it('fails a ring whose radial core is 0 at some angle with antialiasing off, on the one-pixel floor', () => {
     const img = blank();
     ring(img, { ringInk: (deg) => (deg >= 20 && deg <= 50 ? blend(NUB_INK, 0.5) : NUB_INK) });
     const row = measureFaultRing(img, ringFacts(), RING_NODE, PORT);
@@ -1031,7 +1031,7 @@ describe('belt dash: no gap in a straight tile dash or its low-zoom tick', () =>
     expect(rows.map((r) => r.tile)).toEqual([0, 1, 2]);
     for (const r of rows) expect(r.stroke, `tile ${r.tile}`).toMatchObject({ measured: true, gaps: 0 });
     expect(rows[0].mode).toBe('dash');
-    expect(gradeBeltDash(rows, SHIPPED_AT_1, false).offenders).toEqual([]);
+    expect(gradeBeltDash(rows, AA_OFF_AT_1, false).offenders).toEqual([]);
   });
 
   it('fails the same run with a one-pixel hole inside one dash, naming the tile', () => {
@@ -1039,7 +1039,7 @@ describe('belt dash: no gap in a straight tile dash or its low-zoom tick', () =>
     dashBelt(img, { holeAt: 52 });
     const rows = measureBeltDash(img, facts({ nodes: [], belts: [DASH_BELT] }), DASH_BELT);
     expect(rows[0].stroke).toMatchObject({ measured: true, gaps: 1, longestGapPx: 1 });
-    expect(gradeBeltDash(rows, SHIPPED_AT_1, false).offenders).toEqual([expect.objectContaining({ key: '7:tile-0', unmeasured: false })]);
+    expect(gradeBeltDash(rows, AA_OFF_AT_1, false).offenders).toEqual([expect.objectContaining({ key: '7:tile-0', unmeasured: false })]);
   });
 
   it('below the switch zoom, passes a present 1 px tick and fails a tile whose tick is missing', () => {
@@ -1090,7 +1090,7 @@ describe('belt dash: no gap in a straight tile dash or its low-zoom tick', () =>
     const f = facts({ nodes: [], belts: [DASH_BELT], cables: [[{ x: 30, y: 48 }, { x: 130, y: 48 }]] });
     const rows = measureBeltDash(img, f, DASH_BELT);
     for (const r of rows) expect(r.stroke.measured).toBe(false);
-    expect(gradeBeltDash(rows, SHIPPED_AT_1, false).offenders.every((o) => o.unmeasured)).toBe(true);
+    expect(gradeBeltDash(rows, AA_OFF_AT_1, false).offenders.every((o) => o.unmeasured)).toBe(true);
   });
 });
 
@@ -1119,13 +1119,13 @@ describe('belt band: the lane between the rails reads one step off the board', (
     expect(rows.map((r) => r.tile)).toEqual([0, 1, 2]);
     // Each tile reads 32 columns of rows 39 to 46 and 49 to 56: the rails' inner edges to the dash.
     for (const r of rows) expect(r.band, `tile ${r.tile}`).toMatchObject({ measured: true, readPx: 32 * 16, offPx: 0, seamCols: 0 });
-    expect(gradeBeltBand(rows, SHIPPED_AT_1).offenders).toEqual([]);
+    expect(gradeBeltBand(rows, AA_OFF_AT_1).offenders).toEqual([]);
   });
 
   it('fails a lane left at the board colour, naming each tile with the colour it read', () => {
     const img = blank();
     dashBelt(img);
-    const g = gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    const g = gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), AA_OFF_AT_1);
     expect(g.offenders.map((o) => o.key)).toEqual(['7:band-0', '7:band-1', '7:band-2']);
     for (const o of g.offenders) {
       expect(o.unmeasured).toBe(false);
@@ -1137,7 +1137,7 @@ describe('belt band: the lane between the rails reads one step off the board', (
   it('says why a tile fails: board showing through is colour and seam, never a blend', () => {
     const img = blank();
     dashBelt(img);
-    const g = gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    const g = gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), AA_OFF_AT_1);
     for (const o of g.offenders) expect(o.kinds, o.key).toEqual(['seam', 'colour']);
   });
 
@@ -1147,14 +1147,14 @@ describe('belt band: the lane between the rails reads one step off the board', (
     const blended = blank();
     bandBelt(blended);
     for (let x = 70; x < 80; x++) paint(blended, x, 39, 0x373d48);
-    const b = gradeBeltBand(measureBeltBand(blended, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    const b = gradeBeltBand(measureBeltBand(blended, bandFacts(), DASH_BELT), AA_OFF_AT_1);
     expect(b.offenders.map((o) => [o.key, o.kinds])).toEqual([['7:band-1', ['blend']]]);
     expect(b.offenders[0].text).toMatch(/10 of 512 lane px blended/);
 
     const inked = blank();
     bandBelt(inked);
     for (let x = 70; x < 80; x++) paint(inked, x, 39, TREAD_INK);
-    const r = gradeBeltBand(measureBeltBand(inked, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    const r = gradeBeltBand(measureBeltBand(inked, bandFacts(), DASH_BELT), AA_OFF_AT_1);
     expect(r.offenders.map((o) => [o.key, o.kinds])).toEqual([['7:band-1', ['colour']]]);
   });
 
@@ -1168,7 +1168,7 @@ describe('belt band: the lane between the rails reads one step off the board', (
     bandBelt(img, { seamAt: 64 });
     const rows = measureBeltBand(img, bandFacts(), DASH_BELT);
     expect(rows[1].band).toMatchObject({ measured: true, seamCols: 1, offPx: 16 });
-    const g = gradeBeltBand(rows, SHIPPED_AT_1);
+    const g = gradeBeltBand(rows, AA_OFF_AT_1);
     expect(g.offenders.map((o) => o.key)).toEqual(['7:band-1']);
     expect(g.offenders[0].text).toMatch(/1 board-coloured column/);
   });
@@ -1177,8 +1177,8 @@ describe('belt band: the lane between the rails reads one step off the board', (
     const img = blank();
     bandBelt(img);
     paint(img, 80, 42, 0xffb454);
-    expect(gradeBeltBand(measureBeltBand(img, bandFacts({ itemDots: [{ x: 80, y: 42 }] }), DASH_BELT), SHIPPED_AT_1).offenders).toEqual([]);
-    const g = gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    expect(gradeBeltBand(measureBeltBand(img, bandFacts({ itemDots: [{ x: 80, y: 42 }] }), DASH_BELT), AA_OFF_AT_1).offenders).toEqual([]);
+    const g = gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), AA_OFF_AT_1);
     expect(g.offenders.map((o) => o.key)).toEqual(['7:band-1']);
     expect(g.offenders[0].text).toContain('0xffb454');
   });
@@ -1188,7 +1188,7 @@ describe('belt band: the lane between the rails reads one step off the board', (
     bandBelt(img);
     const rows = measureBeltBand(img, bandFacts({ panels: [{ left: 0, top: 30, width: SIZE, height: 40 }] }), DASH_BELT);
     for (const r of rows) expect(r.band.measured, `tile ${r.tile}`).toBe(false);
-    const g = gradeBeltBand(rows, SHIPPED_AT_1);
+    const g = gradeBeltBand(rows, AA_OFF_AT_1);
     expect(g.offenders).toHaveLength(3);
     expect(g.offenders.every((o) => o.unmeasured)).toBe(true);
   });
@@ -1198,8 +1198,8 @@ describe('belt band: the lane between the rails reads one step off the board', (
     bandBelt(img);
     fillRect(img, 70, 36, 100, 44, LOCKED_SKIN.palette.ramp[2]);
     const strip = { left: 68, top: 30, width: 36, height: 16 };
-    expect(gradeBeltBand(measureBeltBand(img, bandFacts({ overlays: [strip] }), DASH_BELT), SHIPPED_AT_1).offenders).toEqual([]);
-    expect(gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), SHIPPED_AT_1).offenders.map((o) => o.key)).toEqual(['7:band-1', '7:band-2']);
+    expect(gradeBeltBand(measureBeltBand(img, bandFacts({ overlays: [strip] }), DASH_BELT), AA_OFF_AT_1).offenders).toEqual([]);
+    expect(gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), AA_OFF_AT_1).offenders.map((o) => o.key)).toEqual(['7:band-1', '7:band-2']);
   });
 
   it("masks a fault-exit cap out to its ring's outer edge, half the ring's stroke past the cap radius", () => {
@@ -1227,7 +1227,7 @@ describe('belt band: the lane between the rails reads one step off the board', (
     });
     const rows = measureBeltBand(img, f, belt);
     expect(rows[0].band).toMatchObject({ measured: true, offPx: 0 });
-    expect(gradeBeltBand(rows, SHIPPED_AT_1).offenders).toEqual([]);
+    expect(gradeBeltBand(rows, AA_OFF_AT_1).offenders).toEqual([]);
   });
 
   it('below the switch zoom, reads the centre rows outside the tick too', () => {
@@ -1292,7 +1292,7 @@ describe('rail against outline: a belt rail no wider than a machine outline', ()
     expect(row.rail).toMatchObject({ measured: true, core: 1 });
     expect(row.outline).toMatchObject({ measured: true, core: 3 });
     expect(row.ratio).toBe('1:3');
-    expect(gradeRailVsOutline([row], SHIPPED_AT_1).offenders).toEqual([]);
+    expect(gradeRailVsOutline([row], AA_OFF_AT_1).offenders).toEqual([]);
   });
 
   it('fails a 4 px rail beside a 3 px outline', () => {
@@ -1302,7 +1302,7 @@ describe('rail against outline: a belt rail no wider than a machine outline', ()
     const f = railFacts();
     const row = measureRailWidth(img, f, RAIL_BELT, outlineWidthOf(measureCapture(img, f)));
     expect(row.rail).toMatchObject({ measured: true, core: 4 });
-    expect(gradeRailVsOutline([row], SHIPPED_AT_1).offenders).toEqual([expect.objectContaining({ key: '8:rail', unmeasured: false })]);
+    expect(gradeRailVsOutline([row], AA_OFF_AT_1).offenders).toEqual([expect.objectContaining({ key: '8:rail', unmeasured: false })]);
   });
 
   it('reads a rail fully under cables as not measured, and the grade counts it as unmeasured', () => {
@@ -1312,7 +1312,7 @@ describe('rail against outline: a belt rail no wider than a machine outline', ()
     const f = railFacts({ cables: [[{ x: 30, y: 102 }, { x: 100, y: 102 }], [{ x: 30, y: 121 }, { x: 100, y: 121 }]] });
     const row = measureRailWidth(img, f, RAIL_BELT, outlineWidthOf(measureCapture(img, f)));
     expect(row.rail.measured).toBe(false);
-    expect(gradeRailVsOutline([row], SHIPPED_AT_1).offenders).toEqual([expect.objectContaining({ key: '8:rail', unmeasured: true })]);
+    expect(gradeRailVsOutline([row], AA_OFF_AT_1).offenders).toEqual([expect.objectContaining({ key: '8:rail', unmeasured: true })]);
   });
 });
 
@@ -1348,7 +1348,7 @@ function capBlock(img: DecodedImage, cx: number, cy: number, n: number, colour: 
 }
 
 /** The cap check's size zooms past 0.25: 0.75 at ratio 1, where a cell is 24 px and the table allows ceil(12 x 0.75) + 1 = 10. */
-const AT_THREE_QUARTERS: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 0.75 };
+const AT_THREE_QUARTERS: CaptureCell = { dpr: 1, aa: 'off', zoom: 0.75 };
 
 describe('cap in cell: a belt end cap no wider than one cell, nor than the size table allows', () => {
   it('passes a 3 px cap in an 8 px cell at 0.25, on the cell and on the table bound of 4 px', () => {
@@ -1446,7 +1446,7 @@ describe('cap in cell: a belt end cap no wider than one cell, nor than the size 
     }
     const rows = measureCapWidth(img, capFacts({ camera: { x: 0, y: 0, scale: 0.5 }, nodes: [node], belts: [belt] }), belt);
     expect(rows[0].cap).toMatchObject({ measured: true, widthPx: 6, offsetPx: 1 });
-    expect(gradeCapInCell(rows, { dpr: 1, aa: 'shipped', zoom: 0.5 }).offenders).toEqual([]);
+    expect(gradeCapInCell(rows, { dpr: 1, aa: 'off', zoom: 0.5 }).offenders).toEqual([]);
   });
 
   it('scans a cap too small to reach one pixel out on the first pixel row outside the machine side', () => {
@@ -1630,17 +1630,17 @@ describe('a cell with no subject for its property fails', () => {
   };
 
   it('no subjects, outline-sides: a cell with no machine fails, and one clean machine passes', () => {
-    noSubject('outline-sides', SHIPPED_AT_1, measureTileProperties(blank(), facts({ nodes: [] })));
+    noSubject('outline-sides', AA_OFF_AT_1, measureTileProperties(blank(), facts({ nodes: [] })));
     const img = blank();
     outline(img, SOLID3);
-    passes('outline-sides', SHIPPED_AT_1, measureTileProperties(img, facts()));
+    passes('outline-sides', AA_OFF_AT_1, measureTileProperties(img, facts()));
   });
 
   it('no subjects, glyph-strokes: a cell with no Factory glyph fails, and one clean glyph passes', () => {
-    noSubject('glyph-strokes', BOOT_SHIPPED, measureTileProperties(blank(), facts()));
+    noSubject('glyph-strokes', BOOT_OFF, measureTileProperties(blank(), facts()));
     const img = blank(GLYPH_SIZE);
     glyph(img, LEG3);
-    passes('glyph-strokes', BOOT_SHIPPED, measureTileProperties(img, glyphFacts()));
+    passes('glyph-strokes', BOOT_OFF, measureTileProperties(img, glyphFacts()));
   });
 
   it('no subjects, fault-ring: a cell with no fault port fails, and one clean ring passes', () => {
@@ -1651,22 +1651,22 @@ describe('a cell with no subject for its property fails', () => {
   });
 
   it('no subjects, belt-dash: a cell with no straight tile fails, and one clean straight tile passes', () => {
-    noSubject('belt-dash', SHIPPED_AT_1, measureTileProperties(blank(), facts({ nodes: [] })));
+    noSubject('belt-dash', AA_OFF_AT_1, measureTileProperties(blank(), facts({ nodes: [] })));
     const one: CaptureBelt = { ...DASH_BELT, tiles: [straight(1, 1)] };
     const img = blank();
     dashBelt(img);
-    passes('belt-dash', SHIPPED_AT_1, measureTileProperties(img, facts({ nodes: [], belts: [one] })));
+    passes('belt-dash', AA_OFF_AT_1, measureTileProperties(img, facts({ nodes: [], belts: [one] })));
   });
 
   it('no subjects, rail-vs-outline: a cell with a rail and no outline to compare it with fails, and a clean pair passes', () => {
     const rails = blank();
     railBelt(rails, 1);
-    noSubject('rail-vs-outline', SHIPPED_AT_1, measureTileProperties(rails, facts({ nodes: [], belts: [RAIL_BELT] })));
-    noSubject('rail-vs-outline', SHIPPED_AT_1, measureTileProperties(blank(), facts()));
+    noSubject('rail-vs-outline', AA_OFF_AT_1, measureTileProperties(rails, facts({ nodes: [], belts: [RAIL_BELT] })));
+    noSubject('rail-vs-outline', AA_OFF_AT_1, measureTileProperties(blank(), facts()));
     const img = blank();
     outline(img, SOLID3);
     railBelt(img, 1);
-    passes('rail-vs-outline', SHIPPED_AT_1, measureTileProperties(img, facts({ belts: [RAIL_BELT] })));
+    passes('rail-vs-outline', AA_OFF_AT_1, measureTileProperties(img, facts({ belts: [RAIL_BELT] })));
   });
 
   it('no subjects, cap-in-cell: a cell with no belt end cap or collar fails, and one clean cap passes', () => {
@@ -1677,11 +1677,11 @@ describe('a cell with no subject for its property fails', () => {
   });
 
   it('no subjects, belt-band: a cell with no straight tile fails, and one clean straight tile passes', () => {
-    noSubject('belt-band', SHIPPED_AT_1, measureTileProperties(blank(), facts({ nodes: [] })));
+    noSubject('belt-band', AA_OFF_AT_1, measureTileProperties(blank(), facts({ nodes: [] })));
     const one: CaptureBelt = { ...DASH_BELT, tiles: [straight(1, 1)] };
     const img = blank();
     bandBelt(img);
-    passes('belt-band', SHIPPED_AT_1, measureTileProperties(img, facts({ nodes: [], belts: [one] })));
+    passes('belt-band', AA_OFF_AT_1, measureTileProperties(img, facts({ nodes: [], belts: [one] })));
   });
 
   it('no subjects, dot-in-cell: a cell with no item dot fails, and one clean dot passes', () => {
@@ -1695,7 +1695,7 @@ describe('a cell with no subject for its property fails', () => {
     const row: DeclaredDefect = {
       property: 'glyph-strokes',
       dpr: 1,
-      aa: 'shipped',
+      aa: 'off',
       zoom: 'boot',
       fixes: 'STRK-01',
       offenders: ['1:leg-1'],
@@ -1705,7 +1705,7 @@ describe('a cell with no subject for its property fails', () => {
     const empty = measureTileProperties(blank(), facts());
     let marked = false;
     expect(() =>
-      runGradeCell(BOOT_SHIPPED, row, (cell) => gradeCell('glyph-strokes', cell, [empty]), () => {
+      runGradeCell(BOOT_OFF, row, (cell) => gradeCell('glyph-strokes', cell, [empty]), () => {
         marked = true;
       }),
     ).toThrow(/no-subjects was not measured/);
@@ -1718,7 +1718,7 @@ describe('a cell with no subject for its property fails', () => {
     const tile = measureTileProperties(img, glyphFacts({ panels: [{ left: 0, top: 0, width: 20, height: 20 }] }));
     expect(tile.subjects['glyph-strokes']).toEqual(['1']);
     expect(tile.measurements['glyph-strokes']).toEqual([]);
-    expect(gradeCell('glyph-strokes', BOOT_SHIPPED, [tile]).offenders).toEqual([expect.objectContaining({ key: '1:never-clear', unmeasured: true })]);
+    expect(gradeCell('glyph-strokes', BOOT_OFF, [tile]).offenders).toEqual([expect.objectContaining({ key: '1:never-clear', unmeasured: true })]);
   });
 });
 
@@ -1748,7 +1748,7 @@ describe('measuring bugs found on the live board', () => {
     expect(row.ring).toMatchObject({ measured: true, gaps: 0, holeClosed: 0 });
     if (!row.ring.measured) throw new Error('not measured');
     expect(row.ring.minEffective).toBeGreaterThanOrEqual(1);
-    expect(gradeFaultRing([row], { dpr: 1, aa: 'on', zoom: 1 }, true).offenders).toEqual([]);
+    expect(gradeFaultRing([row], { dpr: 1, aa: 'shipped', zoom: 1 }, true).offenders).toEqual([]);
   });
 
   it('reads caps merged into one blob along a machine side as wider than the cell, not as unmeasured', () => {
@@ -1797,17 +1797,17 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
     measurements: { 'outline-sides': [m], 'glyph-strokes': [], 'fault-ring': [], 'belt-dash': [], 'rail-vs-outline': [], 'cap-in-cell': [], 'belt-band': [], 'dot-in-cell': [], 'overlay-rings': [], 'alert-ring': [] },
   });
 
-  it('fails a shipped cell whose four sides read core 3 fringe 2, which the cores alone would pass', () => {
+  it('fails an off cell whose four sides read core 3 fringe 2, which the cores alone would pass', () => {
     const fringed = machineReading(3, 2, [4, 4, 4, 4]);
-    const g = gradeOutlineSides([fringed], SHIPPED_AT_1, false);
+    const g = gradeOutlineSides([fringed], AA_OFF_AT_1, false);
     expect(g.offenders.map((o) => o.key)).toEqual(['1:top', '1:right', '1:bottom', '1:left']);
     expect(g.offenders.every((o) => !o.unmeasured && o.text.includes('grey fringe'))).toBe(true);
     // Its crisp twin passes, and away from zoom 1 and the boot zooms the fringe isn't promised.
-    expect(gradeOutlineSides([machineReading(3, 0, [3, 3, 3, 3])], SHIPPED_AT_1, false).offenders).toEqual([]);
-    expect(gradeOutlineSides([fringed], { dpr: 1, aa: 'shipped', zoom: 2 }, false).offenders).toEqual([]);
+    expect(gradeOutlineSides([machineReading(3, 0, [3, 3, 3, 3])], AA_OFF_AT_1, false).offenders).toEqual([]);
+    expect(gradeOutlineSides([fringed], { dpr: 1, aa: 'off', zoom: 2 }, false).offenders).toEqual([]);
   });
 
-  it('fails a fringed glyph leg in a shipped cell, and passes its crisp twin', () => {
+  it('fails a fringed glyph leg in an off cell, and passes its crisp twin', () => {
     const leg = (name: string, fringe: number): GlyphLegRow => ({
       nodeId: 1,
       leg: name,
@@ -1819,8 +1819,8 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
     });
     const crisp = [leg('leg-0', 0), leg('leg-1', 0)];
     const fringed = [leg('leg-0', 1), leg('leg-1', 0)];
-    expect(gradeGlyphStrokes(crisp, BOOT_SHIPPED, false).offenders).toEqual([]);
-    const g = gradeGlyphStrokes(fringed, BOOT_SHIPPED, false);
+    expect(gradeGlyphStrokes(crisp, BOOT_OFF, false).offenders).toEqual([]);
+    const g = gradeGlyphStrokes(fringed, BOOT_OFF, false);
     expect(g.offenders.map((o) => o.key)).toEqual(['1:leg-0']);
     expect(g.offenders[0].text).toContain('grey fringe');
   });
@@ -1829,12 +1829,12 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
     // Equal cores and no fringe, but effective widths 0.5 px apart: the unantialiased rule passes
     // it and the antialiased rule fails it.
     const m = machineReading(3, 0, [3, 3, 3, 2.5]);
+    const offLabel: CaptureCell = { dpr: 1, aa: 'off', zoom: 2 };
     const shippedLabel: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 2 };
-    const onLabel: CaptureCell = { dpr: 1, aa: 'on', zoom: 2 };
+    expect(gradeCell('outline-sides', offLabel, [tileOf(m, false)]).offenders).toEqual([]);
+    expect(gradeCell('outline-sides', offLabel, [tileOf(m, true)]).offenders.map((o) => o.key)).toEqual(['1:left']);
     expect(gradeCell('outline-sides', shippedLabel, [tileOf(m, false)]).offenders).toEqual([]);
     expect(gradeCell('outline-sides', shippedLabel, [tileOf(m, true)]).offenders.map((o) => o.key)).toEqual(['1:left']);
-    expect(gradeCell('outline-sides', onLabel, [tileOf(m, false)]).offenders).toEqual([]);
-    expect(gradeCell('outline-sides', onLabel, [tileOf(m, true)]).offenders.map((o) => o.key)).toEqual(['1:left']);
   });
 
   it('grades nothing when the tiles report no antialias, or disagree', () => {
@@ -1842,7 +1842,7 @@ describe('the grey-fringe rule and the live antialiasing state', () => {
     expect(liveAntialias([tileOf(m, true), tileOf(m, true)])).toBe(true);
     expect(liveAntialias([tileOf(m, false)])).toBe(false);
     for (const tiles of [[tileOf(m, null)], [tileOf(m, false), tileOf(m, true)]]) {
-      const g = gradeCell('outline-sides', SHIPPED_AT_1, tiles);
+      const g = gradeCell('outline-sides', AA_OFF_AT_1, tiles);
       expect(g.offenders).toEqual([expect.objectContaining({ key: 'antialias-unknown', unmeasured: true })]);
     }
   });
@@ -1857,6 +1857,24 @@ describe('the capture tests time limits', () => {
     for (const boot of CAPTURE_BOOTS) expect(captureBootCeilingMs(boot)).toBeGreaterThan(0);
   });
 
+  it('gives the antialiased shipped boot of each ratio the longer ceiling, measured for antialiasing on', () => {
+    // The times were measured when antialiasing on was the slower, flagged boot; the ceilings
+    // follow the work, so ratio 2 shipped, the slowest boot, keeps the longest.
+    expect(CAPTURE_BOOT_CEILING_MS).toEqual({
+      'dpr1-aa-shipped': 564_000,
+      'dpr1-aa-off': 480_000,
+      'dpr1.181793212890625-aa-shipped': 732_000,
+      'dpr1.181793212890625-aa-off': 598_000,
+      'dpr2-aa-shipped': 2_654_000,
+      'dpr2-aa-off': 1_777_000,
+    });
+    for (const dpr of [...new Set(CAPTURE_BOOTS.map((b) => b.dpr))]) {
+      expect(captureBootCeilingMs({ dpr, aa: 'shipped' })).toBeGreaterThan(captureBootCeilingMs({ dpr, aa: 'off' }));
+    }
+    const longest = Math.max(...Object.values(CAPTURE_BOOT_CEILING_MS));
+    expect(captureBootCeilingMs({ dpr: 2, aa: 'shipped' })).toBe(longest);
+  });
+
   it('checks the ceilings against the globalTimeout the capture config really sets', () => {
     // The config keeps its own literal, so this reads it rather than having the config import it.
     const config = readFileSync(fileURLToPath(new URL('../../playwright.capture.config.ts', import.meta.url)), 'utf8');
@@ -1866,16 +1884,16 @@ describe('the capture tests time limits', () => {
   });
 
   it('names ceilings that sum past the global limit, a boot with no ceiling and a ceiling for no boot', () => {
-    const ratio2On = bootId({ dpr: 2, aa: 'on' });
+    const ratio2Shipped = bootId({ dpr: 2, aa: 'shipped' });
     // One minute past the slack the ceilings leave today.
     const slack = CAPTURE_GLOBAL_TIMEOUT_MS - CAPTURE_OTHER_SHARE_MS - Object.values(CAPTURE_BOOT_CEILING_MS).reduce((a, b) => a + b, 0);
-    const over = captureLimitProblems({ ...CAPTURE_BOOT_CEILING_MS, [ratio2On]: CAPTURE_BOOT_CEILING_MS[ratio2On] + slack + 60_000 });
+    const over = captureLimitProblems({ ...CAPTURE_BOOT_CEILING_MS, [ratio2Shipped]: CAPTURE_BOOT_CEILING_MS[ratio2Shipped] + slack + 60_000 });
     expect(over).toEqual([expect.stringContaining('over the 120 min globalTimeout')]);
-    const missing = Object.fromEntries(Object.entries(CAPTURE_BOOT_CEILING_MS).filter(([id]) => id !== ratio2On));
-    expect(captureLimitProblems(missing)).toEqual([`boot ${ratio2On} has no ceiling`]);
-    expect(() => captureBootCeilingMs({ dpr: 2, aa: 'on' }, missing)).toThrow(/has no entry/);
-    expect(captureLimitProblems({ ...CAPTURE_BOOT_CEILING_MS, 'dpr3-aa-on': 60_000 })).toEqual(
-      expect.arrayContaining(['the ceiling for dpr3-aa-on belongs to no boot']),
+    const missing = Object.fromEntries(Object.entries(CAPTURE_BOOT_CEILING_MS).filter(([id]) => id !== ratio2Shipped));
+    expect(captureLimitProblems(missing)).toEqual([`boot ${ratio2Shipped} has no ceiling`]);
+    expect(() => captureBootCeilingMs({ dpr: 2, aa: 'shipped' }, missing)).toThrow(/has no entry/);
+    expect(captureLimitProblems({ ...CAPTURE_BOOT_CEILING_MS, 'dpr3-aa-shipped': 60_000 })).toEqual(
+      expect.arrayContaining(['the ceiling for dpr3-aa-shipped belongs to no boot']),
     );
   });
 });
@@ -1904,13 +1922,13 @@ describe('overlay rings: the hover ring beside its chassis', () => {
     const hover = rows.find((r) => r.subject === 'hover') as OverlaySidesRow;
     expect(hover.sides.left).toMatchObject({ measured: true, core: 4, fringe: 0 });
     expect(hover.sides.right).toMatchObject({ measured: true, core: 4, fringe: 0 });
-    expect(gradeOverlayRings(rows, SHIPPED_AT_1, false).offenders).toEqual([]);
-    expect(gradeOverlayRings(rows, BOOT_SHIPPED, false).offenders).toEqual([]);
+    expect(gradeOverlayRings(rows, AA_OFF_AT_1, false).offenders).toEqual([]);
+    expect(gradeOverlayRings(rows, BOOT_OFF, false).offenders).toEqual([]);
 
     const thin = blank();
     outline(thin, MERGED4, { right: [FLOOR, HOVER_INK, HOVER_INK, HOVER_INK] }, 33, 62);
     const thinRows = measureOverlayRings(thin, f, { hover: HOVER_NODE.id });
-    const g = gradeOverlayRings(thinRows, SHIPPED_AT_1, false);
+    const g = gradeOverlayRings(thinRows, AA_OFF_AT_1, false);
     expect(g.offenders.map((o) => [o.key, o.unmeasured])).toEqual([[`hover:${HOVER_NODE.id}:right`, false]]);
     expect(g.offenders[0].text).toMatch(/right/);
   });
@@ -1919,7 +1937,7 @@ describe('overlay rings: the hover ring beside its chassis', () => {
     const img = blank();
     outline(img, SOLID3, {}, 34, 61);
     const rows = measureOverlayRings(img, facts({ nodes: [HOVER_NODE] }), { hover: HOVER_NODE.id });
-    const g = gradeOverlayRings(rows, SHIPPED_AT_1, false);
+    const g = gradeOverlayRings(rows, AA_OFF_AT_1, false);
     expect(g.offenders.map((o) => o.key)).toEqual(['top', 'right', 'bottom', 'left'].map((s) => `hover:${HOVER_NODE.id}:${s}`));
     expect(g.offenders.every((o) => !o.unmeasured)).toBe(true);
   });
@@ -1957,7 +1975,7 @@ describe('overlay rings: the hover ring beside its chassis', () => {
     const hover = rows.find((r) => r.subject === 'hover') as OverlaySidesRow;
     expect(hover.sides.right).toMatchObject({ measured: false, covered: true });
     expect(hover.sides.left).toMatchObject({ measured: true, core: 4 });
-    expect(gradeOverlayRings(rows, SHIPPED_AT_1, false).offenders).toEqual([]);
+    expect(gradeOverlayRings(rows, AA_OFF_AT_1, false).offenders).toEqual([]);
   });
 });
 
@@ -1975,13 +1993,13 @@ describe('overlay rings: the selection outline', () => {
     const sel = rows.find((r) => r.subject === 'selection') as OverlaySidesRow;
     for (const side of ['top', 'right', 'bottom', 'left'] as const) expect(sel.sides[side], side).toMatchObject({ measured: true, core: 2, fringe: 0 });
     const graded = (r: typeof rows) => r.filter((x) => x.subject === 'selection');
-    expect(gradeOverlayRings(graded(rows), BOOT_SHIPPED, false).offenders).toEqual([]);
+    expect(gradeOverlayRings(graded(rows), BOOT_OFF, false).offenders).toEqual([]);
 
     const fringed = blank();
     selection(fringed, { right: [blend(BUILD, 0.5), BUILD, BUILD] });
     // The override paints from the outer pixel inward: the right side reads 94 at half coverage, then 93 and 92.
     const fr = measureOverlayRings(fringed, facts(), { select: NODE.id });
-    const g = gradeOverlayRings(graded(fr), BOOT_SHIPPED, false);
+    const g = gradeOverlayRings(graded(fr), BOOT_OFF, false);
     expect(g.offenders.map((o) => [o.key, o.unmeasured])).toEqual([[`selection:${NODE.id}:right`, false]]);
     expect(g.explain).toMatch(/fringe/);
   });
@@ -1990,7 +2008,7 @@ describe('overlay rings: the selection outline', () => {
     const img = blank();
     outline(img, SOLID3);
     const rows = measureOverlayRings(img, facts(), { select: NODE.id }).filter((r) => r.subject === 'selection');
-    const g = gradeOverlayRings(rows, SHIPPED_AT_1, false);
+    const g = gradeOverlayRings(rows, AA_OFF_AT_1, false);
     expect(g.offenders).toHaveLength(4);
     expect(g.offenders.every((o) => !o.unmeasured)).toBe(true);
   });
@@ -2071,7 +2089,7 @@ describe('overlay rings: the rotate handle ring', () => {
   });
 });
 
-const AA_ON_HALF: CaptureCell = { dpr: 1, aa: 'on', zoom: 0.5 };
+const AA_ON_HALF: CaptureCell = { dpr: 1, aa: 'shipped', zoom: 0.5 };
 
 /** A faulted 2x2 on cells (1,1) to (2,2): its alert ring 2 to 4 px outside the box, pixels 28, 29 and 98, 99. */
 const FAULT_NODE: CaptureNode = { ...NODE, id: 3, state: state_tag.FAULTED };
@@ -2099,7 +2117,7 @@ describe('alert ring: four equal sides, continuous, at least one device pixel wi
     const row = measureAlertRing(img, facts({ nodes: [FAULT_NODE] }), FAULT_NODE);
     for (const side of ['top', 'right', 'bottom', 'left'] as const) expect(row.sides[side], side).toMatchObject({ measured: true, core: 2, gaps: 0 });
     expect(row.alpha).toBeCloseTo(0.8, 1);
-    expect(gradeAlertRing([row], SHIPPED_AT_1, false).offenders).toEqual([]);
+    expect(gradeAlertRing([row], AA_OFF_AT_1, false).offenders).toEqual([]);
     expect(gradeAlertRing([row], AT_HALF, false).offenders).toEqual([]);
   });
 
@@ -2137,7 +2155,7 @@ describe('alert ring: four equal sides, continuous, at least one device pixel wi
     alertRing(img, { alpha: 0.25 });
     const row = measureAlertRing(img, facts({ nodes: [FAULT_NODE] }), FAULT_NODE);
     expect(Object.values(row.sides).every((s) => !s.measured)).toBe(true);
-    expect(gradeAlertRing([row], SHIPPED_AT_1, false).offenders.every((o) => o.unmeasured)).toBe(true);
+    expect(gradeAlertRing([row], AA_OFF_AT_1, false).offenders.every((o) => o.unmeasured)).toBe(true);
   });
 });
 
@@ -2162,10 +2180,10 @@ describe('the ring properties: their pass, their cells and a cell with nothing t
 
   it('no subjects: a rings cell with no hovered or selected machine fails overlay-rings, one with no faulted machine fails alert-ring', () => {
     const noOverlay = measureTileProperties(blank(), facts({ nodes: [FAULT_NODE] }), { fault: FAULT_NODE.id });
-    expect(gradeCell('overlay-rings', SHIPPED_AT_1, [noOverlay]).offenders).toEqual([expect.objectContaining({ key: 'no-subjects', unmeasured: true })]);
+    expect(gradeCell('overlay-rings', AA_OFF_AT_1, [noOverlay]).offenders).toEqual([expect.objectContaining({ key: 'no-subjects', unmeasured: true })]);
     expect(noOverlay.subjects['alert-ring']).toEqual([`${FAULT_NODE.id}:alert`]);
     const noFault = measureTileProperties(blank(), facts(), { select: NODE.id });
-    expect(gradeCell('alert-ring', SHIPPED_AT_1, [noFault]).offenders).toEqual([expect.objectContaining({ key: 'no-subjects', unmeasured: true })]);
+    expect(gradeCell('alert-ring', AA_OFF_AT_1, [noFault]).offenders).toEqual([expect.objectContaining({ key: 'no-subjects', unmeasured: true })]);
     expect(noFault.subjects['overlay-rings']).toEqual([`selection:${NODE.id}`, `rotate:${NODE.id}`]);
   });
 
