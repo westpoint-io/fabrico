@@ -10,50 +10,20 @@ import {
   waitForBoard,
 } from './support/wire';
 
-// belt-join-press-on-end.spec.ts (74-05, LINK-10) - browser-level proof of the PRIMARY
-// join gesture in the manual walk: with the Belt tool armed, press on an existing belt's
-// free end and draw a new run away from it. Asserted on the EMITTED BINARY FRAMES.
+// belt-join-press-on-end.spec.ts - the role edge of the Belt tool's press on a belt end,
+// asserted on the EMITTED BINARY FRAMES.
 //
-// WHY THIS NEEDED NO NEW GESTURE PATH, which is the claim the spec really pins. A belt
-// is a ported node in the core from 74-02 on: its Head is `Role::Out`. The SHIPPED
-// port-to-port start path serves this press unchanged - it records `startDock` on any
-// Out or Fault port and the release emits it as the new belt's Tail. If a second path
-// had been written for belts, the two would have started disagreeing, which is this
-// repository's named failure class.
+// A belt is a ported node in the core: its Head is `Role::Out` and its Tail `Role::In`. With
+// the Belt tool armed, a press past a free Head draws a new run and docks its Tail to the
+// pressed belt; the live belt specs walk that on the real host
+// (`e2e-live/74.1-corner-connects.live.spec.ts`, "A CORNER OUT OF A BELT END") and read the
+// sentence a press on the Head's own tile shows (`e2e-live/89-refusals-say-why.live.spec.ts`).
 //
-// PHASE 74.1 MOVED THE PRESS POINT, AND ONLY THE PRESS POINT. With the Belt tool armed a
-// press now resolves BY CELL on the port's DOORSTEP (`gestures.ts` doorstepPressHit):
-// for this belt's Head at (13,9), the floor cell (14,9) one past it, where its ring now
-// sits. The draw seeds on that same cell, so the emitted bytes below did not move. A
-// press on the end tile (13,9) itself seeds nothing: the band says to start from the ring
-// past the belt's end and no frame is sent (the third case below).
-//
-// WHAT WOULD MAKE THIS A CHECK THAT CANNOT FAIL, and how each is closed:
-//
-//   1. "A Dock appeared" would pass on a build that emitted three, and "a DrawBelt
-//      appeared" on one that emitted two. Every frame is COUNTED BY KIND against a
-//      named number, never merely found.
-//   2. A board with a machine on it would let the shipped auto-dock produce a Dock all
-//      by itself and the spec would pass with the belt-end admission deleted. The first
-//      board below therefore holds NO MACHINE AT ALL, so the only thing a Dock can name
-//      is the belt - and the assertion states that in the negative too.
-//   3. The ROLE edge is the other half of the claim and gets its own case: a press on
-//      the same belt's TAIL is `Role::In`, falls through to the plain cell seed, and
-//      emits no Dock. Without it, an implementation that docked on ANY belt end press
-//      would pass everything above.
-//
-//   4. EVERY MOVE THIS SPEC MAKES TELEPORTS A WHOLE CELL (the case below presses the
-//      head's doorstep centre and goes straight to the next cell centres), so it
-//      cannot see the first sample a real mouse emits: the one still INSIDE the tile the
-//      press landed in. That sample appended the pressed belt's own tile backwards and
-//      killed the draw, and this spec passed throughout. Measured on the real host
-//      2026-09-09 and fixed by plan 74-13. The gap is now covered by
-//      `src/input/gestures.test.ts` ("a sub-cell sample inside the pressed tile does not
-//      break the draw") and by `e2e-live/74.1-corner-connects.live.spec.ts` ("A CORNER
-//      OUT OF A BELT END"), which presses past a belt end with sub-cell samples. This
-//      spec is deliberately UNCHANGED otherwise: its value is that the teleporting
-//      path's emitted bytes did not move. Its green has never meant the gesture works for a hand and
-//      this entry exists so no later reader reads it that way.
+// The case kept here is the other half of the role rule, which no live test checks: a press
+// on the same belt's TAIL is `Role::In`, falls through to the plain cell seed, and emits no
+// Dock. Without it, an implementation that docked on ANY belt end press would pass the live
+// join. Every frame is COUNTED BY KIND against a named number, never merely found, and the
+// echo the wrong seed would wait for is injected anyway, so the zero Docks is measured.
 //
 // No pixel assertion, for the reason 74-UI-SPEC 1.4 gives: D-07 means the resting board
 // is unchanged, and no pixel-guard fixture holds a draw in flight.
@@ -74,9 +44,6 @@ const TILES: [number, number][] = [
   [13, 9],
 ];
 const BELT: InjectBelt = { id: 3, tiles: TILES };
-
-/** A belt's Head catalog port index: `Role::Out`, declared SECOND (74-02). */
-const BELT_PORT_HEAD = 1;
 
 /** A SINK (kind 7, 1x1) at (18,9): its In sits on its own cell and faces W. */
 const SINK: InjectNode = {
@@ -118,89 +85,6 @@ async function armBelt(page: Page): Promise<void> {
 }
 
 test.describe('LINK-10: the Belt tool draws a new run off an existing belt end', () => {
-  test('pressing a free HEAD draws a belt AND docks its Tail to the pressed belt, once each', async ({
-    page,
-  }) => {
-    // Plan 88-06 (D-06): the host accepts the DrawBelt naming the belt it minted (9), and the
-    // Dock waits for that accept and a packet holding belt 9.
-    const h = await mockRenderSocket(page, {
-      answerGesture: (frame) => (frame[0] === CMD.DrawBelt ? { accept: [9] } : undefined),
-    });
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    // NO MACHINE ON THIS BOARD. The shipped auto-dock arms a Head dock when a plain
-    // release faces exactly one accepting In port; with no machine present there is
-    // nothing for it to find, so any Dock this gesture produces can only be the belt
-    // one. That is what makes the assertions below non-vacuous.
-    h.inject(buildPacket({ belts: [BELT] }));
-    await expect.poll(() => beltIds(page)).toEqual([3]);
-
-    await armBelt(page);
-
-    // Press the belt Head's DOORSTEP (14,9), the floor cell one past its end tile (13,9)
-    // and the Belt-armed press target since 74.1. The draw seeds on that cell - the
-    // same seeding a machine Out press gets - and records `startDock` naming the BELT.
-    const door = await screenCellCentre(page, 14, 9);
-    await page.mouse.move(door.x, door.y);
-    await page.mouse.down();
-    for (const cx of [15, 16]) {
-      const p = await screenCellCentre(page, cx, 9);
-      await page.mouse.move(p.x, p.y);
-    }
-    await page.mouse.up();
-
-    // Exactly ONE DrawBelt, and nothing else yet: the follow-up Dock cannot ride the
-    // same handler, because the new belt has no handle until the host echoes it.
-    await expect.poll(() => h.sent.length).toBe(1);
-    expect(frameCounts(h.sent), 'one DrawBelt and no Dock before the echo').toEqual({
-      [CMD.DrawBelt]: 1,
-    });
-    expect(h.sent[0][0], 'the first frame is a DrawBelt').toBe(CMD.DrawBelt);
-
-    // Inject the host echo of the minted belt as a DIFF: the packet for the tick that folded
-    // the DrawBelt, which holds the belt its accept named.
-    h.inject(
-      buildPacket({
-        full: false,
-        tick: 2,
-        belts: [
-          {
-            id: 9,
-            tiles: [
-              [14, 9],
-              [15, 9],
-              [16, 9],
-            ],
-          },
-        ],
-      }),
-    );
-
-    // EXACTLY ONE Dock follows, and no second DrawBelt.
-    await expect.poll(() => h.sent.length).toBe(2);
-    await page.waitForTimeout(150);
-    expect(frameCounts(h.sent), 'one DrawBelt and exactly one Dock, no late duplicate').toEqual({
-      [CMD.DrawBelt]: 1,
-      [CMD.Dock]: 1,
-    });
-
-    // ALL FOUR FIELDS. The new belt's TAIL joins the PRESSED BELT's Head, which is
-    // catalog index 1 because a belt declares `Role::In` first and `Role::Out` second.
-    //   Dock wire = [disc=4, belt, end (Head=0/Tail=1), node, port]
-    expect(
-      Array.from(h.sent[1]),
-      'Dock{belt:9 (the new run), end:Tail, node:3 (a BELT), port:1 (its Head)}',
-    ).toEqual([CMD.Dock, 9, 1, 3, BELT_PORT_HEAD]);
-
-    // AND NO DOCK NAMING A MACHINE, stated in the negative as well as the positive.
-    // There is no machine on this board, so the only handle a Dock could carry is 3.
-    for (const frame of h.sent.filter((f) => f[0] === CMD.Dock)) {
-      expect(frame[3], 'every Dock names the belt, never a machine handle').toBe(3);
-    }
-  });
-
   test('a press on the TAIL falls through to the plain cell seed and emits NO Dock', async ({
     page,
   }) => {
@@ -323,48 +207,5 @@ test.describe('LINK-10: the Belt tool draws a new run off an existing belt end',
       Array.from(h.sent[h.sent.length - 1]),
       'the auto-dock is LIVE on this board: Dock{belt:11, end:Head, node:8 (the Sink), port:0}',
     ).toEqual([CMD.Dock, 11, 0, 8, 0]);
-  });
-
-  test("a press on the free HEAD's own tile shows the ring sentence and sends no frame", async ({ page }) => {
-    // The ring for drawing on sits on the doorstep (14,9). A press on the Head tile (13,9)
-    // itself meant that ring, so it seeds nothing: the band names the ring and no DrawBelt
-    // and no Dock leave the page, through a drag and the release. The doorstep press after it
-    // on the same board sends its DrawBelt, so the empty record above it is a measured absence.
-    const h = await mockRenderSocket(page, {
-      answerGesture: (frame) => (frame[0] === CMD.DrawBelt ? { accept: [9] } : undefined),
-    });
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-    h.inject(buildPacket({ belts: [BELT] }));
-    await expect.poll(() => beltIds(page)).toEqual([3]);
-    await armBelt(page);
-
-    const head = await screenCellCentre(page, 13, 9);
-    await page.mouse.move(head.x + 4, head.y + 3);
-    await page.mouse.down();
-    for (const cx of [14, 15, 16]) {
-      const p = await screenCellCentre(page, cx, 9);
-      await page.mouse.move(p.x, p.y);
-    }
-    await page.mouse.up();
-
-    await expect(page.locator('#fab-refusal'), "the band names the ring past the belt's end").toHaveText(
-      "Start from the ring past the belt's end.",
-    );
-    await page.waitForTimeout(300);
-    expect(frameCounts(h.sent), 'no DrawBelt and no Dock left the page').toEqual({});
-
-    const door = await screenCellCentre(page, 14, 9);
-    await page.mouse.move(door.x, door.y);
-    await page.mouse.down();
-    for (const cx of [15, 16]) {
-      const p = await screenCellCentre(page, cx, 9);
-      await page.mouse.move(p.x, p.y);
-    }
-    await page.mouse.up();
-    await expect.poll(() => frameCounts(h.sent), { message: 'the doorstep press on the same board sends its DrawBelt' }).toEqual({
-      [CMD.DrawBelt]: 1,
-    });
   });
 });

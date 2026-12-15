@@ -31,6 +31,10 @@ import {
 // (12..14, 8..10) holds row 9.
 //
 // The mock host answers no gesture, so the Place stays queued, as it does on a paused host.
+//
+// The test's first step is the NON-VACUITY control: with nothing queued, the same held drag
+// runs straight through the Factory's box, so the queued case's "no corridor enters it" can
+// fail.
 
 const ELECTRICAL = 1;
 const MECHANICAL = 0;
@@ -123,17 +127,19 @@ function entersQueuedBox(runs: Array<Array<{ x: number; y: number }>>): boolean 
 }
 
 test.describe('WR-A-04 mock: the paused-board wire preview routes round a queued Place', () => {
-  test('NON-VACUITY: with nothing queued the corridor runs straight through where the Factory will go', async ({
-    page,
-  }) => {
-    await boot(page);
-    const runs = await heldCorridors(page);
-    expect(entersQueuedBox(runs), `the corridor crosses (12..14, 8..10); plotted ${JSON.stringify(runs)}`).toBe(true);
-  });
-
   test('a Place queued between the ends is in the corridor\'s way, as it will be in the landed cable\'s', async ({
     page,
   }) => {
+    test.setTimeout(60_000);
+    await test.step('NON-VACUITY: with nothing queued the corridor runs straight through where the Factory will go', async () => {
+      await boot(page);
+      const runs = await heldCorridors(page);
+      expect(entersQueuedBox(runs), `the corridor crosses (12..14, 8..10); plotted ${JSON.stringify(runs)}`).toBe(true);
+    });
+
+    // The control left its wire drag held; let go and run the queued case on a fresh page load.
+    await page.mouse.up();
+    await page.reload();
     const h = await boot(page);
     await queueFactoryPlace(page, h);
     const runs = await heldCorridors(page);

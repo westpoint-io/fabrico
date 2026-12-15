@@ -27,16 +27,17 @@ import {
 //
 // THE SCENE. A Router-kind node at (12,9) whose two ports both take belts only: In facing W,
 // Out facing E. An Endpoint-kind node at (8,9) with one ELECTRICAL Out facing E, 3 cells clear
-// of the Router, used only by the third case to put a real gesture on the wire.
+// of the Router, used only to put a real gesture on the wire after the presses.
 //
-// THE CASES
-//   1. A Wire press on the Router's Out shows the D-12 sentence, and no gesture frame is sent
-//      by the press, the drag or the release.
-//   2. Pressing it again re-arms the 4000 ms hold without a second announcement (no text
-//      rewrite and no remount, V9's measure), and the box outlives the first window.
-//   3. A host refusal verdict arriving after it replaces it: a DrawWire from the Endpoint's
-//      electrical Out onto the Router's belt-only In is answered `MediumMismatch`, and the band
-//      then reads the host's sentence.
+// THE CASE, in one test on one page load:
+//   - A Wire press on the Router's Out shows the D-12 sentence and sends nothing.
+//   - Pressing it again re-arms the 4000 ms hold without a second announcement (no text
+//     rewrite and no remount, V9's measure), and the box outlives the first window. This is
+//     the client sentence's own re-arm, a separate code path from the host verdict's re-arm
+//     `gesture-verdict.spec.ts` V9 reads.
+//   - A host refusal verdict arriving after it replaces it: a DrawWire from the Endpoint's
+//     electrical Out onto the Router's belt-only In is answered `MediumMismatch`, and the band
+//     then reads the host's sentence.
 
 const REFUSAL = '#fab-refusal';
 const REFUSAL_BOX = '#fab-refusal .fab-panel';
@@ -86,7 +87,7 @@ async function boot(page: Page): Promise<Harness> {
   await page.clock.install();
   await page.addInitScript(() => localStorage.setItem('fab.onboarding.seen.v1', '1'));
   // Every gesture the page sends is refused as the real host refuses a DrawWire onto a
-  // belt-only In. Only case 3 sends one; cases 1 and 2 assert none was sent.
+  // belt-only In. Only the DrawWire at the end sends one; the presses assert none was sent.
   const h = await mockRenderSocket(page, { answerGesture: () => 'MediumMismatch' });
   await page.goto('/');
   await waitForChrome(page);
@@ -129,69 +130,55 @@ async function watchMutations(page: Page): Promise<void> {
 }
 
 test.describe('D-12 mock: the belt-only press sentence shares the one refusal slot', () => {
-  test('a Wire press on a belt-only port shows the sentence and sends no gesture frame', async ({ page }) => {
-    const h = await boot(page);
-
-    await pressBeltOnlyOut(page);
-
-    await expect(page.locator(REFUSAL), 'the press put the D-12 sentence in the band').toHaveText(BELT_ONLY_PORT);
-    await expect(page.locator(REFUSAL_BOX)).toBeVisible();
-    // Settle past any render boundary: nothing was sent by the press, the drag or the release.
-    // The page's clock is paused (see `boot`), so its frames and timers are run through the
-    // same 500 ms as well, or a send deferred to a frame could never happen here.
-    await page.clock.runFor(500);
-    await page.waitForTimeout(500);
-    expect(h.sent.length, 'no gesture frame was sent').toBe(0);
-  });
-
-  test('pressing it again re-arms the hold without a second announcement', async ({ page }) => {
-    // THE HOLD IS TIMED ON THE PAGE'S CLOCK (plan 84-08, see `boot`). This test used to
-    // time its 1500 ms gap and its checks with `Date.now()` in the test runner, taken after
-    // each press had RETURNED. Plan 84-08's timeline at a 50% CPU quota (page time,
-    // MutationObserver records): the first sentence was REMOVED by its own expired hold
-    // before the second press went down, the second press then announced it afresh
-    // (correctly), and its own hold expired inside the counting window: the `childList` 3
-    // and 2 the 2026-10-09 CI run counted. The app was right; the test's clock was the
-    // machine's. Now the gap and the checks are exact page milliseconds. A remount, a
-    // rewrite or a hold that is not re-armed still fails here, by the same messages.
-    const h = await boot(page);
-    const pageTime = (): Promise<number> => page.evaluate(() => Date.now());
-
-    await pressBeltOnlyOut(page);
-    await expect(page.locator(REFUSAL)).toHaveText(BELT_ONLY_PORT);
-    const firstShownAt = await pageTime();
-    await watchMutations(page);
-
-    // The same 1500 ms gap V9 uses, so the two hold windows are distinguishable in time.
-    // `fastForward` runs each timer due in the gap once, as the page would in real time.
-    await page.clock.fastForward(1500);
-    await pressBeltOnlyOut(page);
-    const secondPressAt = await pageTime();
-    await page.clock.fastForward(300);
-
-    const mutations = await page.evaluate(
-      () =>
-        (window as unknown as { __refusalMutations: { characterData: number; childList: number } })
-          .__refusalMutations,
-    );
-    expect(mutations.characterData, 'a repeat press rewrites no text').toBe(0);
-    expect(mutations.childList, 'and remounts no node, so the region never re-announces').toBe(0);
-
-    await page.clock.fastForward(Math.max(0, firstShownAt + REFUSAL_HOLD_MS + 400 - (await pageTime())));
-    const now = await pageTime();
-    expect(now - firstShownAt, 'the check runs past the FIRST hold window').toBeGreaterThan(REFUSAL_HOLD_MS);
-    expect(now - secondPressAt, 'and inside the SECOND one').toBeLessThan(REFUSAL_HOLD_MS);
-    await expect(page.locator(REFUSAL_BOX), 'the second press re-armed the hold').toBeVisible();
-    await expect(page.locator(REFUSAL)).toHaveText(BELT_ONLY_PORT);
-    expect(h.sent.length, 'neither press sent a frame').toBe(0);
-  });
-
   test('a host refusal verdict arriving afterwards replaces the client sentence', async ({ page }) => {
+    test.setTimeout(60_000);
     const h = await boot(page);
 
     await pressBeltOnlyOut(page);
     await expect(page.locator(REFUSAL)).toHaveText(BELT_ONLY_PORT);
     expect(h.sent.length).toBe(0);
+
+    // The re-arm runs on this first press: a second press of the same port re-arms the hold
+    // without a second announcement, and the sentence it leaves is the one the host's verdict
+    // replaces below.
+    await test.step('pressing it again re-arms the hold without a second announcement', async () => {
+      // THE HOLD IS TIMED ON THE PAGE'S CLOCK (plan 84-08, see `boot`). This test used to
+      // time its 1500 ms gap and its checks with `Date.now()` in the test runner, taken after
+      // each press had RETURNED. Plan 84-08's timeline at a 50% CPU quota (page time,
+      // MutationObserver records): the first sentence was REMOVED by its own expired hold
+      // before the second press went down, the second press then announced it afresh
+      // (correctly), and its own hold expired inside the counting window: the `childList` 3
+      // and 2 the 2026-10-09 CI run counted. The app was right; the test's clock was the
+      // machine's. Now the gap and the checks are exact page milliseconds. A remount, a
+      // rewrite or a hold that is not re-armed still fails here, by the same messages.
+      const pageTime = (): Promise<number> => page.evaluate(() => Date.now());
+
+      const firstShownAt = await pageTime();
+      await watchMutations(page);
+
+      // The same 1500 ms gap V9 uses, so the two hold windows are distinguishable in time.
+      // `fastForward` runs each timer due in the gap once, as the page would in real time.
+      await page.clock.fastForward(1500);
+      await pressBeltOnlyOut(page);
+      const secondPressAt = await pageTime();
+      await page.clock.fastForward(300);
+
+      const mutations = await page.evaluate(
+        () =>
+          (window as unknown as { __refusalMutations: { characterData: number; childList: number } })
+            .__refusalMutations,
+      );
+      expect(mutations.characterData, 'a repeat press rewrites no text').toBe(0);
+      expect(mutations.childList, 'and remounts no node, so the region never re-announces').toBe(0);
+
+      await page.clock.fastForward(Math.max(0, firstShownAt + REFUSAL_HOLD_MS + 400 - (await pageTime())));
+      const now = await pageTime();
+      expect(now - firstShownAt, 'the check runs past the FIRST hold window').toBeGreaterThan(REFUSAL_HOLD_MS);
+      expect(now - secondPressAt, 'and inside the SECOND one').toBeLessThan(REFUSAL_HOLD_MS);
+      await expect(page.locator(REFUSAL_BOX), 'the second press re-armed the hold').toBeVisible();
+      await expect(page.locator(REFUSAL)).toHaveText(BELT_ONLY_PORT);
+      expect(h.sent.length, 'neither press sent a frame').toBe(0);
+    });
 
     // A real gesture the host can refuse: a wire from the Endpoint's electrical Out onto the
     // Router's belt-only In. The Wire tool stays armed after the refused press.

@@ -1,36 +1,26 @@
 import { test, expect, type Page } from './support/mockTest';
 import {
-  CMD,
   buildPacket,
-  expectExactlyOneFrame,
   mockRenderSocket,
   screenCellCentre,
   waitForChrome,
   type InjectBelt,
 } from './support/wire';
 
-// belt-join-handle-drag.spec.ts (74-05, LINK-02) - browser-level proof that a user
-// can JOIN TWO BELT RUNS by dragging one belt's end handle onto another belt's end,
-// through the production UI, asserted on the EMITTED BINARY FRAME and never on pixels.
+// belt-join-handle-drag.spec.ts - the two releases on empty floor that a belt end in the drop
+// hit set could break, read through the overlay's own recorded state and never through pixels.
 //
-// THE SYMPTOM THIS CLOSES. WINDOWS 140 records a manual walk making exactly this drag on the
-// real binary and getting NO DOCK AND NO VISIBLE REFUSAL. Both halves had a cause: a
-// belt end was not in `nubsInRadius` at all (so the release addressed nothing and, by
-// the release-on-nothing rule, emitted nothing), and nothing on screen had ever told
-// the user where a drop could land.
+// A belt's end handle dragged onto another belt's end joins the two runs; the live belt specs
+// walk that join on the real host (`e2e-live/74.1-belt-join-both-ways.live.spec.ts`). Putting
+// belt ends into the hit set put them at the very point a cancel is released on, so the two
+// shipped verdicts on a release over nothing are kept here, side by side:
 //
-// WHAT WOULD MAKE THIS A CHECK THAT CANNOT FAIL, and how each is closed:
+//   - A STRANDED-RING drag released on empty floor sends nothing and FLASHES: the user aimed
+//     at something and missed, and the flash says where.
+//   - A selected belt's HANDLE drag released on empty floor sends nothing and does NOT flash:
+//     that is the documented cancel.
 //
-//   1. Asserting only that "a Dock appeared" would stay green on a build that emitted
-//      three. The COUNT is asserted by kind, via `expectExactlyOneFrame`, which also
-//      settles a window afterwards so a LATE duplicate cannot slip past a poll that
-//      resolves the instant the count first reaches one.
-//   2. Asserting only the discriminant would leave a wrong-END or wrong-TARGET join
-//      green. All four decoded fields are asserted byte for byte.
-//   3. Both control cases below - the ring-sourced flash and the handle-drag silence -
-//      are asserted in the SAME spec as the feature, because they are the two shipped
-//      behaviours the new hit-set entry is most able to break: the belt end now sits
-//      in the hit set at the very point a cancel is released on.
+// Each is the other's control: the same release shape, the opposite flash.
 //
 // NO PIXEL ASSERTION, deliberately. No pixel-guard fixture holds a drag in flight, and
 // D-07 means the resting board is unchanged, so a screenshot here would either be
@@ -68,9 +58,6 @@ const DOWN_TILES: [number, number][] = [
 const UP: InjectBelt = { id: 3, tiles: UP_TILES };
 const DOWN: InjectBelt = { id: 4, tiles: DOWN_TILES };
 
-/** A belt's Tail catalog port index: `Role::In`, declared FIRST (74-02). */
-const BELT_PORT_TAIL = 0;
-
 /** Click (press+release, no drag) at a screen point. */
 async function clickAt(page: Page, x: number, y: number): Promise<void> {
   await page.mouse.move(x, y);
@@ -78,59 +65,7 @@ async function clickAt(page: Page, x: number, y: number): Promise<void> {
   await page.mouse.up();
 }
 
-/** How many frames of each GridCommand discriminant the page has emitted. */
-function frameCounts(sent: Buffer[]): Record<number, number> {
-  const counts: Record<number, number> = {};
-  for (const f of sent) {
-    counts[f[0]] = (counts[f[0]] ?? 0) + 1;
-  }
-  return counts;
-}
-
 test.describe('LINK-02: a belt end handle joins two belt runs', () => {
-  test('dragging the HEAD handle onto another belt TAIL emits EXACTLY ONE Dock naming that belt', async ({
-    page,
-  }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    h.inject(buildPacket({ belts: [UP, DOWN] }));
-    await expect.poll(() => beltIds(page)).toEqual([3, 4]);
-
-    // Select `up`: click one of its tiles. Belt selection paints the endpoint grab
-    // handles and emits nothing.
-    const tile = await screenCellCentre(page, 11, 9);
-    await clickAt(page, tile.x, tile.y);
-    expect(h.sent, 'selecting a belt emits no command').toHaveLength(0);
-
-    // Grab `up`'s Head handle at its end tile centre and drag it onto `down`'s Tail
-    // end. Before this phase the release addressed nothing at all, because no belt
-    // end was in the hit set.
-    const head = await screenCellCentre(page, 13, 9);
-    const tail = await screenCellCentre(page, 14, 9);
-    await page.mouse.move(head.x, head.y);
-    await page.mouse.down();
-    await page.mouse.move(tail.x, tail.y, { steps: 4 });
-    await page.mouse.up();
-
-    // THE COUNT BY KIND, not the presence of a frame.
-    await expectExactlyOneFrame(page, h, CMD.Dock);
-    expect(frameCounts(h.sent), 'one Dock and no other command of any kind').toEqual({
-      [CMD.Dock]: 1,
-    });
-
-    // ALL FOUR FIELDS. `node` carries the TARGET BELT's dense handle - `command.rs`
-    // resolves a belt handle exactly as it resolves a machine's - and `port` is the
-    // target's TAIL catalog index, which is 0 because a belt declares `Role::In` first.
-    //   Dock wire = [disc=4, belt, end (Head=0/Tail=1), node, port]
-    expect(
-      Array.from(h.sent[0]),
-      'Dock{belt:3, end:Head, node:4 (a BELT), port:0 (its Tail)}',
-    ).toEqual([CMD.Dock, 3, 0, 4, BELT_PORT_TAIL]);
-  });
-
   test('CONTROL: a ring-sourced drag released on empty floor still FLASHES', async ({
     page,
   }) => {

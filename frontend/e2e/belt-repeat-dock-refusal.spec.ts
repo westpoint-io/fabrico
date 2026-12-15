@@ -36,10 +36,10 @@ import {
 //      budget in `RefusalMessage.tsx` exists to prevent. The assertion is EXACT string
 //      equality, so a single word changing on either side reddens it.
 //   2. Asserting the sentence alone would stay green on a build that painted a message
-//      OPTIMISTICALLY on every Dock, without any host verdict. The CONTROL case drives
-//      the identical gesture with the mock ACCEPTING it - which sends nothing at all on
-//      this wire, exactly as the host does (D-30) - and asserts the region stays empty.
-//      That pair is what makes the sentence attributable to the refusal frame.
+//      OPTIMISTICALLY on every Dock, without any host verdict. The test's first step, the
+//      CONTROL, drives the identical gesture with the mock ACCEPTING it - which sends nothing
+//      at all on this wire, exactly as the host does (D-30) - and asserts the region stays
+//      empty. That pair is what makes the sentence attributable to the refusal frame.
 //   3. Asserting only that a Dock appeared would stay green on a build that emitted
 //      three. The frame is COUNTED by kind and all four of its fields are decoded.
 //
@@ -146,6 +146,35 @@ test.describe('LINK-06: a repeat drop is refused in a sentence the user reads', 
   test('the host refusing a Dock with BeltEndTaken shows exactly the shipped sentence', async ({
     page,
   }) => {
+    test.setTimeout(60_000);
+    await test.step('CONTROL: the identical gesture ACCEPTED leaves the refusal surface empty', async () => {
+      // The half that makes the refusal below attributable. On this transport an accepted
+      // gesture produces NO FRAME AT ALL, so an implementation that painted the sentence
+      // from its own client-side prediction rather than from a host verdict would have
+      // text on screen here with nothing having arrived, and this case would be red.
+      const h = await mockRenderSocket(page, {
+        answerGesture: () => GESTURE_ACCEPTED,
+      });
+      await page.goto('/');
+      await waitForChrome(page);
+      await h.connected;
+
+      h.inject(buildPacket({ belts: [UP, DOWN] }));
+      await expect.poll(() => beltIds(page)).toEqual([3, 4]);
+
+      await repeatDrop(page);
+      await expectExactlyOneFrame(page, h, CMD.Dock);
+
+      // Settle past anything a late frame could still deliver, then assert the silence.
+      await page.waitForTimeout(500);
+      await expect(
+        page.locator(REFUSAL),
+        'an accepted gesture says nothing at all',
+      ).toHaveText('');
+    });
+
+    // The refusal runs on a fresh page load, with a host that refuses the Dock.
+    await page.reload();
     const h = await mockRenderSocket(page, {
       // The host's answer to THIS gesture. Every other frame is accepted, so the
       // sentence below can only have come from the Dock's verdict.
@@ -184,33 +213,5 @@ test.describe('LINK-06: a repeat drop is refused in a sentence the user reads', 
       page.locator(REFUSAL),
       'the user reads the BeltEndTaken sentence, verbatim',
     ).toHaveText(BELT_END_TAKEN_SENTENCE);
-  });
-
-  test('CONTROL: the identical gesture ACCEPTED leaves the refusal surface empty', async ({
-    page,
-  }) => {
-    // The half that makes the case above attributable. On this transport an accepted
-    // gesture produces NO FRAME AT ALL, so an implementation that painted the sentence
-    // from its own client-side prediction rather than from a host verdict would have
-    // text on screen here with nothing having arrived, and this case would be red.
-    const h = await mockRenderSocket(page, {
-      answerGesture: () => GESTURE_ACCEPTED,
-    });
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    h.inject(buildPacket({ belts: [UP, DOWN] }));
-    await expect.poll(() => beltIds(page)).toEqual([3, 4]);
-
-    await repeatDrop(page);
-    await expectExactlyOneFrame(page, h, CMD.Dock);
-
-    // Settle past anything a late frame could still deliver, then assert the silence.
-    await page.waitForTimeout(500);
-    await expect(
-      page.locator(REFUSAL),
-      'an accepted gesture says nothing at all',
-    ).toHaveText('');
   });
 });
