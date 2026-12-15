@@ -187,8 +187,8 @@ test('the Toolbar shows the header lockup, and the accessible name survives in a
 // `<span style={{width:10,height:10,background:'var(--fab-btn-primary)'}} />`
 // beside the `<h1>` left this test green - and that is the literal edit the
 // retired assertion existed to catch, and the SHELL-05 rule the title names. No
-// other spec guards it: `toolbar-stability.spec.ts:109` only MENTIONS the
-// tautology in a comment.
+// other spec guards it: `toolbar-stability.spec.ts`'s Undo geometry test only
+// MENTIONS the tautology in a comment.
 //
 // THE RULE, AS MEASURED. SHELL-05 is "coloured blue = you can interact with it",
 // so an accent-valued paint in the header is legal on an INTERACTIVE control and

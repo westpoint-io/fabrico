@@ -340,7 +340,7 @@ const SINK: InjectNode = {
 const SINK_CONFIG = { kind: 'Sink', target: { kind: 'Http', url: '', method: 1 } };
 
 /** The ledgered minimum viewport width (`STATE.md` / `WINDOWS` id 4, and the
- *  `toolbar-stability.spec.ts:317` reading). Every width figure is taken here. */
+ *  `minNonClippingWidth` reading in `toolbar-stability.spec.ts`). Every width figure is taken here. */
 const LEDGERED_MIN_WIDTH = 992;
 
 /** The two scale end-labels, transcribed verbatim from `BeltConfigBody.tsx`. */
@@ -566,8 +566,8 @@ function layoutOf(page: Page, groupLabel: string): Promise<GroupLayout> {
  *  NOT OPTIONAL AND NOT BELT-AND-BRACES. The bundled Martian Mono woff2 is
  *  `font-display: block`, so a reading taken during the block period measures the
  *  FALLBACK's advance (72px per 10 chars against the real 80px) and every figure
- *  below would be a green for the wrong reason. `toolbar-stability.spec.ts:307-310`
- *  is the shipped precedent and this is the same call. */
+ *  below would be a green for the wrong reason. The font load before the width sweep
+ *  in `toolbar-stability.spec.ts` is the shipped precedent and this is the same call. */
 async function loadPanelFont(page: Page): Promise<void> {
   await page.evaluate(async () => {
     await document.fonts.load('12px "Martian Mono"');

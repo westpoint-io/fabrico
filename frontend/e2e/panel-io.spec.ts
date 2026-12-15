@@ -24,6 +24,12 @@ import {
 // The port fixture geometry mirrors port-gestures.spec.ts: a 3x3 Factory at
 // (10,8) with In (10,9) W, Out (12,9) E and Fault (11,10) S - real catalog
 // geometry, so a click on the body centre (11,9) never lands on a nub.
+//
+// The cases: the grouped list with Fault rows under Outputs, a header told apart
+// from its rows, a None row for an empty role, the list's roles and names, a
+// many-port kind scrolling, the focus outline, and one field-fit test that walks
+// every kind as a step at 1024x768. The live inspector specs check the Route path's
+// fit and the port notes on the real host.
 
 /** A FACTORY (kind 2, 3x3) at (10,8) carrying an In, an Out and a Fault port. */
 const FACTORY: InjectNode = {
@@ -54,10 +60,10 @@ const SOURCE: InjectNode = {
 };
 const SOURCE_BODY: [number, number] = [4, 4];
 
-/** A TEE (kind 3, 1x1) at (6,6) with an In and an Out. A Tee has NO machine_config
- *  at all (the host answers null), so it is the load-bearing proof that the I/O
- *  section sits OUTSIDE ConfigPanel's `config &&` guard - a port-only kind is
- *  exactly the machine whose whole identity IS its ports. */
+/** A TEE (kind 3, 1x1). A Tee has NO machine_config at all (the host answers null),
+ *  so the field-fit step that selects it, and waits for its Ports section, is the
+ *  proof that the I/O section sits OUTSIDE ConfigPanel's `config &&` guard - a
+ *  port-only kind is exactly the machine whose whole identity IS its ports. */
 const TEE: InjectNode = {
   id: 12,
   kind: 3,
@@ -68,7 +74,6 @@ const TEE: InjectNode = {
     { index: 1, cell_x: 6, cell_y: 6, side: 1, role: 1, medium: 0 },
   ],
 };
-const TEE_BODY: [number, number] = [6, 6];
 
 /** A ROUTER (kind 5) carrying deliberately MANY ports - the 51-UI-SPEC overflow
  *  backstop fixture. Real Routers have a handful; 40 is the synthetic stress that
@@ -208,14 +213,6 @@ test.describe('Config panel I/O list (PANEL-02)', () => {
     );
   });
 
-  test('there is no separate Fault header - Fault rows nest under Outputs', async ({ page }) => {
-    await selectMachine(page, FACTORY, FACTORY_BODY, FACTORY_CONFIG);
-    await expect(portsSection(page)).toBeVisible();
-
-    await expect(page.getByRole('heading', { name: 'Fault' })).toHaveCount(0);
-    await expect(portsSection(page).getByRole('list')).toHaveCount(2);
-  });
-
   test('a role with zero ports keeps its header and shows a None row in ink (a Source has no Inputs)', async ({
     page,
   }) => {
@@ -234,23 +231,6 @@ test.describe('Config panel I/O list (PANEL-02)', () => {
     await expect(none).toHaveAttribute('style', /color:\s*var\(--fab-ink\)/);
 
     await expect(group(page, 'Outputs').getByRole('listitem')).toHaveText([/^Output - Item/]);
-  });
-
-  test('a port-only kind with a NULL machine_config still renders the Ports section', async ({
-    page,
-  }) => {
-    // A Tee answers machine_config with null, so the per-kind body (inside the
-    // `config &&` guard) renders nothing at all. If the I/O section were inside
-    // that guard it would vanish for exactly the kinds it matters most for.
-    await selectMachine(page, TEE, TEE_BODY, null);
-    await expect(page.getByRole('heading', { name: 'Tee' })).toBeVisible({ timeout: 10_000 });
-
-    await expect(portsSection(page)).toBeVisible();
-    await expect(group(page, 'Inputs').getByRole('listitem')).toHaveText([/^Input - Item/]);
-    await expect(group(page, 'Outputs').getByRole('listitem')).toHaveText([/^Output - Item/]);
-    // The Apply/Revert row is gated on `config`, so its absence here confirms we
-    // really are outside that guard rather than accidentally inside it.
-    await expect(page.getByRole('button', { name: 'Apply' })).toHaveCount(0);
   });
 
   test('the list is accessible: role=list of role=listitem, each row named by its label', async ({
@@ -403,7 +383,7 @@ test.describe('Config panel I/O list (PANEL-02)', () => {
 //
 // The inspector's fields sit inside the panel's scroll column, in the app's own
 // theme. Graded by boxes and computed attributes, never by a snapshot: for every
-// kind at 1024x768 and 1280x800, each rendered `.fab-field`'s right edge is at or
+// kind at 1024x768, one test with a step per kind, each rendered `.fab-field`'s right edge is at or
 // left of the scroll column's CONTENT edge (its box less its right border and
 // right padding, the 16 px bleed `ConfigPanel` gives it) and the column never
 // scrolls sideways (`scrollWidth === clientWidth`). Measured before the fix
@@ -415,11 +395,8 @@ test.describe('Config panel I/O list (PANEL-02)', () => {
 // text with a numeric keyboard and no range attributes, so no native spinner draws
 // (a `type="number"` field draws the OS's light spin buttons on WebKitGTK).
 
-/** The two sizes D-17 grades layout at. */
-const FIT_SIZES = [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
-] as const;
+/** The window the fit is graded at: 1024x768 gives the column less width than 1280x800. */
+const FIT_SIZE = { width: 1024, height: 768 } as const;
 
 /** A webhook URL long enough to reach the ellipsis (a real minted id, MEASURE). */
 const SOURCE_URL = 'http://127.0.0.1:8787/hook/src-4294967297';
@@ -660,9 +637,11 @@ async function expectNumericTextField(l: ReturnType<Page['locator']>, what: stri
 }
 
 test.describe('every field fits its column (CHROME-14, D-08)', () => {
-  for (const size of FIT_SIZES) {
+  const size = FIT_SIZE;
+  test(`every kind at ${size.width}x${size.height}: every field fits its column`, async ({ page }) => {
+    test.setTimeout(FIT_CASES.length * 30_000);
     for (const c of FIT_CASES) {
-      test(`${c.name} at ${size.width}x${size.height}: every field fits its column`, async ({ page }) => {
+      await test.step(`${c.name} at ${size.width}x${size.height}: every field fits its column`, async () => {
         await selectFitCase(page, c, size);
         const fit = await readFit(page);
         const line = JSON.stringify(fit);
@@ -723,5 +702,5 @@ test.describe('every field fits its column (CHROME-14, D-08)', () => {
         }
       });
     }
-  }
+  });
 });

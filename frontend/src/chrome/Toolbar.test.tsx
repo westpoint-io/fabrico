@@ -641,7 +641,8 @@ describe('Toolbar header stacking while the Examples popover is open (CHROME-07)
 
 // Phase 91, plan 91-10 (CHROME-15, D-14, UI-SPEC 5.1 to 5.3): the header is a three-column grid so
 // the transport never moves, the tick goes compact from 10,000,000 in a 14ch slot, and the lockup
-// sits alone in a slot its column can hide whole. The boxes are graded in
+// sits alone in a slot its column can hide whole. The boxes are graded on the real host in
+// `e2e-live/91-toolbar.live.spec.ts`, and the hide below 1018 CSS px in
 // `e2e/toolbar-stability.spec.ts`; these pin the declarations that produce them.
 describe('Toolbar holds the transport in a fixed column (plan 91-10, CHROME-15)', () => {
   const header = (over: Partial<ToolbarProps> = {}): El => {
