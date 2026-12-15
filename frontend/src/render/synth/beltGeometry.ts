@@ -54,7 +54,7 @@
 // device-pixel boundary rather than half-covering two of them.
 
 import { BELT_DASH_PERIOD, BELT_GEOM, CELL } from '../../../shared/geometry';
-import { guide, quantumOf, W } from '../sizeTable';
+import { curvedW, guide, quantumOf, W } from '../sizeTable';
 
 /**
  * What one emitted path is FOR, so the painter can ink it.
@@ -966,15 +966,17 @@ export function cornerBandCommands(
 /**
  * Half the corner tread's radial width at one quantum, in world px.
  *
- * The corner takes the WIDTH of {@link treadBandAt} and not its position, for the reason
- * {@link cornerRailCommands} gives for the rails: a circle has no device rows to snap
- * to, so the band stays centred on the centreline radius. A band at least one device
- * pixel across its normal covers a pixel centre wherever it crosses, which is what the
- * floor is for. At every whole quantum this is 1, today's `R +/- 1`.
+ * The corner takes the curved-stroke width of the tread band (`curvedW`) and not
+ * {@link treadBandAt}'s position, for the reason {@link cornerRailCommands} gives for the
+ * rails: a circle has no device rows to snap to, so the band stays centred on the
+ * centreline radius. A band one device pixel across its normal, rasterised with
+ * antialiasing off, drops pixels where it falls between pixel centres and reads as broken,
+ * so below quantum 0.75 the curve takes the 1.5 device px floor every ring and the collar
+ * take. At quantum 1 and every whole quantum it is the straight tread's width, today's `R +/- 1`.
  */
 function cornerTreadHalf(quantum: number): number {
-  const { lo, hi } = treadBandAt(quantum);
-  return (hi - lo) / 2;
+  const q = quantumOf(quantum);
+  return curvedW(BELT_GEOM.band, q) / q / 2;
 }
 
 /**

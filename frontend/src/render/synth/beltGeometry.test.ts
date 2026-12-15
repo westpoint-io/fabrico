@@ -65,7 +65,7 @@ import {
 // than re-typed. See the lurch case for why importing `loop.ts` keeps this suite
 // DOM-free and GL-free.
 import { RESYNC_GAP_TICKS } from '../loop.ts';
-import { SIZE_TABLE } from '../sizeTable.ts';
+import { CURVED_STROKE_MIN_PX, curvedW, SIZE_TABLE } from '../sizeTable.ts';
 
 /** Every march bucket of the shipped lattice, so no case looks at one bucket only. */
 const K = 4;
@@ -1704,14 +1704,15 @@ describe('the tread emitters take the quantum', () => {
     expect(straightTickCommands(1)[0].points).toEqual([-8, -1, 8, -1, 8, 1, -8, 1]);
   });
 
-  it('gives every corner dash sector at least one device pixel radially at every quantum', () => {
+  it('gives every corner dash sector the curved-stroke width radially at every quantum, never under 1.5 device px', () => {
     for (const chirality of CHIRALITIES) {
       for (const q of TREAD_QUANTA) {
         for (let bucket = 0; bucket < 12; bucket++) {
           for (const c of treadsOf(cornerCommands(bucket, 12, chirality, q))) {
             const radii = pointsOf(c).map((p) => radiusOf(unmirror(p, chirality), R));
             const across = (Math.max(...radii) - Math.min(...radii)) * q;
-            expect(across, `${chirality} bucket ${bucket} at q=${q}`).toBeGreaterThanOrEqual(1 - 1e-9);
+            expect(across, `${chirality} bucket ${bucket} at q=${q}`).toBeCloseTo(curvedW(BELT_GEOM.band, q), 9);
+            expect(across, `${chirality} bucket ${bucket} at q=${q}`).toBeGreaterThanOrEqual(CURVED_STROKE_MIN_PX - 1e-9);
             // Centred on the centreline radius: a circle has no device rows to snap to.
             expect(Math.min(...radii) + Math.max(...radii)).toBeCloseTo(2 * R, 9);
           }
@@ -1720,12 +1721,13 @@ describe('the tread emitters take the quantum', () => {
     }
   });
 
-  it('gives the corner bend cue at least one device pixel radially at quantum 0.25 and 0.5', () => {
+  it('gives the corner bend cue 1.5 device px radially at quantum 0.25, 0.3, 0.5 and 0.59', () => {
+    // 0.59 is zoom 0.5 at ratio 1.18, where W(2, q) is 1 device px and a one-pixel curve breaks.
     for (const chirality of CHIRALITIES) {
-      for (const q of [0.25, 0.3, 0.5]) {
+      for (const q of [0.25, 0.3, 0.5, 0.5 * 1.181793212890625]) {
         const [cue] = cornerTickCommands(chirality, q);
         const radii = pointsOf(cue).map((p) => radiusOf(unmirror(p, chirality), R));
-        expect((Math.max(...radii) - Math.min(...radii)) * q, `${chirality} at q=${q}`).toBeGreaterThanOrEqual(1 - 1e-9);
+        expect((Math.max(...radii) - Math.min(...radii)) * q, `${chirality} at q=${q}`).toBeCloseTo(CURVED_STROKE_MIN_PX, 9);
       }
     }
   });
