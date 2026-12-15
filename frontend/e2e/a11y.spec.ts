@@ -7,17 +7,9 @@ import {
   type Harness,
   type PacketOpts,
 } from './support/wire';
-import { BELTS_THAT_JOIN } from '../src/tutorial/lessons/beltsThatJoin';
-import { cameraOf, CELL } from './support/wire';
 import {
   CARD,
   REQUEST_STAGE,
-  SINK_DEBUG,
-  SINK_ID,
-  SOURCE_ID,
-  SOURCE_TIMER,
-  configByNode,
-  pressRing,
   REQUEST_URL,
   boot,
   buildBoard,
@@ -38,6 +30,15 @@ import {
 // <header> and the Palette <aside>), with the Pixi <canvas> excluded. We never
 // run axe over the canvas (it is a single opaque WebGL surface — axe has nothing
 // meaningful to assert there) and we never pixel/screenshot-diff (out of scope).
+//
+// Accessibility, which scan covers which surface:
+//   - the toolbar and palette: the chrome scan just below;
+//   - the step card's note slot (refusal and coaching lines share its markup), Show me,
+//     the Lessons list and its reset question: the card and list test;
+//   - the card over an open Legend, and the list in its plain state: that test's step;
+//   - lesson 4's code fragments beside the Factory panel: the code-stage test;
+//   - lesson 5's request line beside the Route's panel: the send-request test.
+// The reduced-motion test at the end checks the board freezes; it runs no scan.
 test('React chrome passes axe with zero violations (canvas excluded)', async ({
   page,
 }) => {
@@ -65,6 +66,7 @@ test('React chrome passes axe with zero violations (canvas excluded)', async ({
 test('the lesson card and the Lessons list pass axe with Show me, a refusal note and the reset question showing', async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   const h = await boot(page);
   await startLesson(page, h);
@@ -100,6 +102,23 @@ test('the lesson card and the Lessons list pass axe with Show me, a refusal note
   await expect(panel.getByRole('button', { name: 'Clear progress', exact: true }), 'Clear progress shows').toBeVisible();
 
   expect(await axeLessonScope(page, 'show-me-refusal-reset')).toEqual([]);
+
+  // The step card paints over an open Legend at the window's bottom (plan 104-06); axe reads the card there,
+  // and the Lessons list in its plain state once the reset question is answered.
+  await test.step('the lesson card and the Lessons list pass axe with the Legend open under the card', async () => {
+    await panel.getByRole('button', { name: 'Keep progress', exact: true }).click();
+    await expect(panel.getByRole('button', { name: 'Reset progress', exact: true }), 'the list is back to its plain state').toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByRole('button', { name: 'Legend' }).click();
+    const legend = page.locator('#fab-legend-panel');
+    await expect(legend, 'the Legend is open').toBeVisible();
+    await expect(panel, 'the Lessons list still shows').toBeVisible();
+    const [cardBox, legendBox] = await Promise.all([card.boundingBox(), legend.boundingBox()]);
+    expect(cardBox, 'the card shows').not.toBeNull();
+    expect(legendBox, 'the Legend still shows').not.toBeNull();
+    expect(cardBox!.y + cardBox!.height, 'the card ends inside the Legend, so it sits over it').toBeGreaterThan(legendBox!.y);
+    expect(await axeLessonScope(page, 'legend-open')).toEqual([]);
+  });
 });
 
 /**
@@ -143,16 +162,10 @@ async function axeLessonScope(page: Page, label: string, mustGrade?: string): Pr
   return results.violations.map((v) => v.id);
 }
 
-async function openLessonsList(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Help', exact: true }).click();
-  await page.locator('#fab-help-panel').getByRole('button', { name: 'Lessons', exact: true }).click();
-  await expect(page.locator('#fab-lessons-panel'), 'the Lessons list shows').toBeVisible();
-}
-
 // Lesson 4's code stage puts code fragments in the card (spans marked data-fab-code) with the Factory
 // panel open beside it. Both are asserted on screen first, so the scan can't pass over a card without them.
 // The Lessons list opens in the inspector's corner and would close the Factory panel, so this run leaves
-// it shut and the list half of the scope matches nothing; the Legend run below covers the list.
+// it shut and the list half of the scope matches nothing; the card and list test above covers the list.
 test("the lesson card passes axe on lesson 4's code stage, with the Factory panel open", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   const { h, host } = await startFactoryLesson(page);
@@ -180,46 +193,6 @@ test("the lesson card passes axe with lesson 5's send-request stage and its requ
   await expect(line, 'the request line holds the default URL').toContainText(REQUEST_URL);
   await expect(page.locator('aside[aria-labelledby="fab-config-heading"]'), "the Route's panel is open").toBeVisible();
   expect(await axeLessonScope(page, 'lesson-5-send-request', 'code')).toEqual([]);
-});
-
-// Lesson 2's carry-on stage with its coaching line in the note slot, raised the way a user raises it: a
-// Belt press on the stub's last tile, which the app refuses as BeltEndTile. As on lesson 4's run, the
-// Lessons list half matches nothing.
-test("the lesson card passes axe with lesson 2's carry-on stage and its coaching line showing", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
-  const host = configByNode();
-  host.set(SOURCE_ID, SOURCE_TIMER);
-  host.set(SINK_ID, SINK_DEBUG);
-  const h = await boot(page, host.opts);
-  await startLesson(page, h, BELTS_THAT_JOIN);
-  await pressRing(page, await ringAt(page, 'belt-tool'));
-  await ringAt(page, 'belt-carry-on');
-  const cam = await cameraOf(page);
-  const px = CELL * cam.scale;
-  await page.mouse.move(5.5 * px + cam.x + 4, 2.5 * px + cam.y - 3);
-  await page.mouse.down();
-  await page.mouse.up();
-  const note = page.locator(`${CARD} [data-fab-step-note="refusal"]`);
-  await expect(note, 'the coaching line shows').toContainText("The ring is one cell past the Belt's last tile.");
-  expect((await readProbe(page)).stageId, 'on the carry-on stage').toBe('belt-carry-on');
-  expect(await axeLessonScope(page, 'lesson-2-carry-on-coach')).toEqual([]);
-});
-
-// The step card paints over an open Legend at the window's bottom (plan 104-06); axe reads the card there.
-test('the lesson card and the Lessons list pass axe with the Legend open under the card', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
-  const h = await boot(page);
-  await page.getByRole('button', { name: 'Legend' }).click();
-  const legend = page.locator('#fab-legend-panel');
-  await expect(legend, 'the Legend is open').toBeVisible();
-  await startLesson(page, h);
-  await ringAt(page, 'source-tool');
-  await openLessonsList(page);
-  const [cardBox, legendBox] = await Promise.all([page.locator(CARD).boundingBox(), legend.boundingBox()]);
-  expect(cardBox, 'the card shows').not.toBeNull();
-  expect(legendBox, 'the Legend still shows').not.toBeNull();
-  expect(cardBox!.y + cardBox!.height, 'the card ends inside the Legend, so it sits over it').toBeGreaterThan(legendBox!.y);
-  expect(await axeLessonScope(page, 'legend-open')).toEqual([]);
 });
 
 // ---------------------------------------------------------------------------

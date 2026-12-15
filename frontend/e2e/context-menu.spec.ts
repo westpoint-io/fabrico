@@ -4,7 +4,8 @@ import { mockRenderSocket, screenCellCentre, waitForChrome } from './support/wir
 // context-menu.spec.ts (Phase 30-03, IX-08) — the canvas suppresses the native
 // OS/browser context menu so a right-click cancel gesture never pops a menu over
 // the grid, and a right-click on the canvas disarms an armed tool. Suppression
-// is scoped to the canvas ONLY (never global) and torn down in destroy().
+// is scoped to the canvas ONLY (never global), read as a step of the canvas case,
+// and torn down in destroy().
 //
 // Palette items are selected by a copy-stable role-name regex (label text), not
 // the tooltip copy that 30-05 rewrites.
@@ -19,6 +20,7 @@ async function canvasCursor(page: Page): Promise<string | null> {
 
 test.describe('Canvas context-menu suppression + right-click cancel (IX-08)', () => {
   test('a contextmenu event dispatched on the canvas is defaultPrevented', async ({ page }) => {
+    test.setTimeout(60_000);
     const h = await mockRenderSocket(page);
     await page.goto('/');
     await waitForChrome(page);
@@ -34,24 +36,17 @@ test.describe('Canvas context-menu suppression + right-click cancel (IX-08)', ()
       return ev.defaultPrevented;
     });
     expect(prevented, 'the canvas contextmenu default is prevented').toBe(true);
-  });
 
-  test('the contextmenu suppression is scoped to the canvas, not the document body', async ({
-    page,
-  }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    // A contextmenu on the body (chrome region) must NOT be suppressed — the
-    // handler is per-canvas, never global (right-click still works on chrome).
-    const prevented = await page.evaluate(() => {
-      const ev = new MouseEvent('contextmenu', { bubbles: false, cancelable: true });
-      document.body.dispatchEvent(ev);
-      return ev.defaultPrevented;
+    await test.step('the contextmenu suppression is scoped to the canvas, not the document body', async () => {
+      // A contextmenu on the body (chrome region) must NOT be suppressed — the
+      // handler is per-canvas, never global (right-click still works on chrome).
+      const bodyPrevented = await page.evaluate(() => {
+        const ev = new MouseEvent('contextmenu', { bubbles: false, cancelable: true });
+        document.body.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      });
+      expect(bodyPrevented, 'a body contextmenu is NOT suppressed (scoped to canvas)').toBe(false);
     });
-    expect(prevented, 'a body contextmenu is NOT suppressed (scoped to canvas)').toBe(false);
   });
 
   test('a right-click on the canvas cancels an armed tool (crosshair released, no command)', async ({

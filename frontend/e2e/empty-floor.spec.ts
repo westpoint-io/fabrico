@@ -1,6 +1,6 @@
 import { test, expect } from './support/mockTest';
 import { buildPacket, mockRenderSocket, waitForBoard, waitForChrome, type InjectBelt, type InjectNode } from './support/wire';
-import { EMPTY_FLOOR_BODY, EMPTY_FLOOR_HEADING } from '../src/chrome/configCopy';
+import { EMPTY_FLOOR_HEADING } from '../src/chrome/configCopy';
 
 // empty-floor.spec.ts (plan 74.1-31, third re-walk EMPTY-FLOOR) - the empty-board hint
 // shows only on an EMPTY board.
@@ -8,7 +8,10 @@ import { EMPTY_FLOOR_BODY, EMPTY_FLOOR_HEADING } from '../src/chrome/configCopy'
 // The walk found "EMPTY FACTORY FLOOR" in the middle of a board that held belts but no
 // machine: the hint was gated on `machineCount === 0` alone, so belts did not count. The
 // rule pinned here: the hint shows when the board holds no machine AND no belt; one belt
-// hides it; a packet that removes the last belt brings it back.
+// hides it; a packet that removes the last belt brings it back; a label alone hides it;
+// and no animation frame shows it over the first machine drawn. These are boards the live
+// host doesn't start from. The plain empty board, its shared copy and a machine hiding the
+// hint are read on the real host by the live empty-board spec.
 
 /** The hint's heading (`EMPTY_FLOOR_HEADING`); `.fab-title` upper-cases it on screen. */
 function hint(page: import('@playwright/test').Page) {
@@ -80,18 +83,6 @@ const LABEL: InjectNode = {
 };
 
 test.describe('the empty-board hint shows only on an empty board', () => {
-  test('a board with no machine and no belt shows the hint', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-    h.inject(buildPacket({ tick: 3 }));
-    // The tick is named: the start scene holds no machine before any packet lands, so a count
-    // alone would pass before this packet (research Finding F).
-    await waitForBoard(page, { machines: 0, tick: 3 });
-    await expect(hint(page)).toBeVisible();
-  });
-
   test('one belt and no machine hides the hint, and removing the last belt brings it back', async ({ page }) => {
     const h = await mockRenderSocket(page);
     await page.goto('/');
@@ -114,16 +105,6 @@ test.describe('the empty-board hint shows only on an empty board', () => {
     await expect(hint(page), 'the hint returns when the last belt goes').toBeVisible();
   });
 
-  test('a machine alone hides the hint (unchanged)', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-    h.inject(buildPacket({ tick: 3, nodes: [MACHINE] }));
-    await waitForBoard(page, { machines: 1 });
-    await expect(hint(page)).toBeHidden();
-  });
-
   // Plan 77-04: the hint reads every node, so a board holding only a note is not an empty floor.
   // The machine counts below are `waitForBoard`'s own readiness rule (labels left out, owned by
   // `wait-for-board.spec.ts`); no app surface counts machines since plan 91-03 (review IN-C04), so
@@ -142,33 +123,6 @@ test.describe('the empty-board hint shows only on an empty board', () => {
     // still counted the label), so `tick 3` proves the count is the one from this packet.
     await waitForBoard(page, { machines: 0, tick: 3 });
     await expect(hint(page), 'a board holding a label is not empty').toBeHidden();
-  });
-
-  test('a machine and a label hide the hint', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-    h.inject(buildPacket({ tick: 3, nodes: [MACHINE, LABEL] }));
-    await expect.poll(() =>
-      page.evaluate(() => (window as unknown as { __fabrico: { scene(): { nodes: unknown[] } } }).__fabrico.scene().nodes.length),
-    ).toBe(2);
-    // The machine is counted and the label is not, at this packet's tick.
-    await waitForBoard(page, { machines: 1, tick: 3 });
-    await expect(hint(page)).toBeHidden();
-  });
-  // Phase 91 (D-10, CHROME-10, UI-SPEC 8.2): the words are the shared constants, imported, so
-  // a copy edit moves the app and this check together.
-  test('the empty board reads the shared heading and the click-to-place body', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-    h.inject(buildPacket({ tick: 3 }));
-    await waitForBoard(page, { machines: 0, tick: 3 });
-    await expect(hint(page)).toBeVisible();
-    await expect(hint(page)).toHaveText(EMPTY_FLOOR_HEADING);
-    await expect(page.getByText(EMPTY_FLOOR_BODY, { exact: true }), 'the body says the gestures that work').toBeVisible();
   });
 
   // Phase 91 (D-10, CHROME-10, research Finding Q, todo 2026-10-06 "empty floor hint lingers"):

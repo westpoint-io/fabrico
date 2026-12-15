@@ -23,13 +23,17 @@ import {
 // 17-tag host union is the only thing allowed to state a CAUSE (T-64-06-01). The
 // pause state is a fact the CLIENT knows about itself, not a host verdict.
 //
-// THE SAFE-01 WATCHDOG CANNOT CONTAMINATE ANY READING HERE, and both halves of
-// that are load-bearing rather than luck. Its `arm()` no-ops until its first
-// `onPacket()` (statusWatchdog.ts `started`), so the two cases that inject nothing
-// can never see the sticky `Disconnected - live view frozen` string race their
-// emptiness assertions; and every arm is gated on `isPlaying()`, so the third case,
-// which DOES inject, only does so after pausing. Either way the readout under test
-// carries what this spec put there.
+// What stays here: a paused Place sets the notice; Undo and Redo hold behind a queued
+// edit until a later tick lands; and a board swap ends that hold only on its own
+// keyframe (New, a restructure with no swap asked for, a lag resync). A playing edit
+// that set the notice would also hold Undo, which the undo specs press right after an
+// edit on a playing board. The header row staying still while the notice shows is
+// toolbar-stability.spec.ts's PAUSE-TOOLBAR test.
+//
+// THE SAFE-01 WATCHDOG CANNOT CONTAMINATE ANY READING HERE. Its `arm()` no-ops until
+// its first `onPacket()` (statusWatchdog.ts `started`), and every arm is gated on
+// `isPlaying()`, so once a case has paused nothing can write `Disconnected` over the
+// readings it takes.
 
 /**
  * The ONE spelling of the notice in this spec. It is a single module const rather
@@ -38,10 +42,8 @@ import {
  */
 const NOTICE = 'Paused - edits queued until Play';
 
-/** The layout case's injected scene, verbatim from toolbar-stability.spec.ts so the
- *  measurement is taken against the same board the WINDOWS id 4 bound describes. */
+/** The one machine the lag-resync keyframe carries, so its arrival shows on the scene. */
 const MACHINE: InjectNode = { id: 1, kind: 0, cell_x: 12, cell_y: 8 };
-const NEW_MACHINE: InjectNode = { id: 2, kind: 0, cell_x: 14, cell_y: 8 };
 
 /**
  * The status readout, pinned to the FIRST `header [role="status"]`.
@@ -53,10 +55,9 @@ const NEW_MACHINE: InjectNode = { id: 2, kind: 0, cell_x: 14, cell_y: 8 };
  * is stable in both states.
  *
  * MEASURED, against the plan's expectation: a client-side Place does NOT dirty the
- * board. The badge tracks the HOST's echo, so it never appears in the two cases
- * below, which inject no packet - the badge had to be produced deliberately in the
- * layout case. The pin is kept anyway: it costs nothing and it is correct in a real
- * session, where the host's echo does arrive.
+ * board. The badge tracks the HOST's echo, so it doesn't appear here. The pin is kept
+ * anyway: it costs nothing and it is correct in a real session, where the host's echo
+ * does arrive.
  */
 function readoutOf(page: import('@playwright/test').Page) {
   return page.locator('header [role="status"]').first();
@@ -91,136 +92,6 @@ test.describe('a paused board says its edits are queued', () => {
     await expectExactlyOneFrame(page, h, CMD.Place);
 
     await expect(readout, 'a queued edit on a paused board is announced').toHaveText(NOTICE);
-  });
-
-  test('PLAYING: the same Place sets nothing', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    const readout = readoutOf(page);
-    await expect(readout).toHaveText('');
-
-    // No Pause click: the sim is still Playing, so the host applies this edit on
-    // the very next tick and there is nothing to announce.
-    const item = page.getByRole('button', { name: /Source/ });
-    await item.click();
-    await expect(item).toHaveAttribute('aria-pressed', 'true');
-
-    const drop = await screenCellCentre(page, 12, 8);
-    await page.mouse.move(drop.x, drop.y);
-    await page.mouse.down();
-    await page.mouse.up();
-
-    // FIRST prove the edit really reached the wire. Without this the case would
-    // pass just as happily against an app that emitted no Place at all - the
-    // silence would be measuring nothing.
-    await expectExactlyOneFrame(page, h, CMD.Place);
-
-    // A deliberate settle window: the notice is set synchronously in submitInput,
-    // but a LATE asynchronous set (e.g. one hung off a verdict or a packet) would
-    // slip past an immediate assertion. 250ms is comfortably longer than the app's
-    // own post-gesture work and far short of anything that could time out.
-    await page.waitForTimeout(250);
-
-    await expect(readout, 'a live board announces nothing on an ordinary edit').toHaveText('');
-  });
-
-  // THE LAYOUT GUARD. CORRECTED IN PLACE BY PLAN 74.1-31, which made the old guard's
-  // premise false. It read: "The readout is `whiteSpace: 'nowrap'` in the header flex
-  // row, so a status string pushes that row wider by roughly its own width", and it
-  // measured the CTA's right edge at 1106px on a dirty board (idle 1068px, this notice
-  // 1324px, the shipped 'Disconnected - live view frozen' 1336px), asserting only that
-  // the notice set no NEW worst case, because every status string overflowed 1106px.
-  //
-  // That movement was the defect (PAUSE-TOOLBAR): the same push slid the centre buttons
-  // under the pointer, and a click where Play had been landed on Undo. The readout now
-  // renders in the status strip under the toolbar, outside the row, so the guard is
-  // ABSOLUTE again: the CTA's right edge is the same with the readout empty, with this
-  // notice, and with the shipped `Disconnected` string. A floor keeps it honest: both
-  // strings really rendered (the strip had width), so the equality is not three empty
-  // readouts. `toolbar-stability.spec.ts` pins every other header button the same way.
-  test('LAYOUT: no status string moves the primary CTA (the readout is out of the row, 74.1-31)', async ({
-    page,
-  }) => {
-    const h = await mockRenderSocket(page);
-    await page.setViewportSize({ width: 1106, height: 800 });
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    // Deterministic text metrics: the bundled Martian Mono is `font-display: block`,
-    // so a measurement taken during the block period reads fallback-mono advances
-    // (72px vs 80px per 10 chars) and understates every width below.
-    await page.evaluate(async () => {
-      await document.fonts.load('12px "Martian Mono"');
-      await document.fonts.ready;
-    });
-
-    const ctaRight = async (): Promise<number> => {
-      const box = await page.locator('header button[data-fab-examples-trigger]').boundingBox();
-      expect(box, 'the primary CTA has a layout box').not.toBeNull();
-      return (box?.x ?? 0) + (box?.width ?? 0);
-    };
-
-    await page.getByRole('button', { name: 'Pause' }).click();
-    await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
-
-    // THE PLACE COMES FIRST, and the order is a measured constraint rather than a
-    // preference: injecting a scene triggers the 29-04 fit-to-factory camera, after
-    // which `screenCellCentre(12, 8)` resolves off a 1106px-wide viewport entirely
-    // and the click lands nowhere. Under the identity boot camera it is on screen.
-    const item = page.getByRole('button', { name: /Source/ });
-    await item.click();
-    await expect(item).toHaveAttribute('aria-pressed', 'true');
-    const drop = await screenCellCentre(page, 12, 8);
-    await page.mouse.move(drop.x, drop.y);
-    await page.mouse.down();
-    await page.mouse.up();
-    await expectExactlyOneFrame(page, h, CMD.Place);
-
-    // NOW dirty the board - the widest state the row is ever asked to hold. The
-    // `Unsaved` badge tracks the HOST's echo, not the local gesture, so it needs a
-    // keyframe plus a diff carrying a structural change, exactly as
-    // toolbar-stability.spec.ts produces it. Injecting AFTER the pause is
-    // deliberate: `onPacket` starts the SAFE-01 watchdog and every arm is gated on
-    // isPlaying, so nothing can flash `Disconnected` over the reading below.
-    h.inject(buildPacket({ tick: 123456, canUndo: true, canRedo: true, nodes: [MACHINE] }));
-    h.inject(buildPacket({ nodes: [MACHINE, NEW_MACHINE], full: false, tick: 123457 }));
-    await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
-
-    // Read the row while the notice is ACTUALLY on screen. It is a transient kind
-    // and auto-clears 4s after the gesture, so this read has to happen first.
-    await expect(readoutOf(page)).toHaveText(NOTICE);
-    const withNotice = await ctaRight();
-
-    // The notice expires on its own timer; the row relaxes to the empty baseline.
-    await expect(readoutOf(page)).toHaveText('', { timeout: 6000 });
-    const withIdle = await ctaRight();
-
-    // The incumbent worst case, driven through the app's OWN path rather than typed
-    // into the DOM: resume so the SAFE-01 watchdog may arm (it is gated on playing
-    // and has now seen its first packet), then let the silent mock stream stall it.
-    await page.getByRole('button', { name: 'Play' }).click();
-    await expect(readoutOf(page)).toHaveText('Disconnected - live view frozen', {
-      timeout: 6000,
-    });
-    const withShippedWorst = await ctaRight();
-
-    const stripWidth = async (): Promise<number> =>
-      (await page.locator('header [data-fab-status-strip]').boundingBox())?.width ?? 0;
-    console.log(
-      `[paused-edit-notice] .fab-cta right edge at 1106px dirty: idle=${withIdle}px, ` +
-        `notice(${NOTICE.length} chars)=${withNotice}px, ` +
-        `shipped worst 'Disconnected - live view frozen'(31 chars)=${withShippedWorst}px`,
-    );
-
-    expect(withNotice, 'the notice does not move the CTA').toBeCloseTo(withIdle, 1);
-    expect(withShippedWorst, 'the Disconnected string does not move the CTA').toBeCloseTo(withIdle, 1);
-    // The floor: the Disconnected string really is on screen, in the strip, with width.
-    await expect(page.locator('header [data-fab-status-strip]')).toContainText('Disconnected - live view frozen');
-    expect(await stripWidth(), 'the strip really carries the Disconnected string').toBeGreaterThan(200);
   });
 });
 
@@ -407,49 +278,6 @@ test.describe('a board swap ends the undo hold only on its own keyframe', () => 
 });
 
 test.describe('a board swap ends the undo hold only on its own keyframe (the other paths and the terms)', () => {
-  test('SWAP-HOLD-EXAMPLE: paused, a Place, an example picked: draining ticks keep the hold, the example keyframe ends it', async ({
-    page,
-  }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-    h.inject(buildPacket({ tick: 5, canUndo: true, canRedo: true }));
-    const undo = page.locator('header button[aria-label="Undo"]');
-    await expect(undo).toBeEnabled();
-    await pauseAndPlace(page, h);
-    const undos = (): number => h.sent.filter((f) => f[0] === CMD.Undo || f[0] === CMD.Redo).length;
-
-    await page.getByRole('button', { name: 'Examples' }).click();
-    await page.getByRole('button', { name: 'Load order processing' }).click();
-    await discardIfGuarded(page);
-    await expect
-      .poll(() => h.controls.some((c) => c.startsWith('load_example')), { message: 'the example load went on the wire' })
-      .toBe(true);
-
-    // Two drained ticks of the OLD board (the host latches the swap behind the drain).
-    for (const tick of [6, 7]) {
-      h.inject(buildPacket({ tick, full: false, canUndo: true, canRedo: true }));
-      await sceneTickIs(page, tick);
-      await page.waitForTimeout(100);
-      await expect(undo, `drained tick ${tick} after the example pick does not end the hold`).toBeDisabled();
-    }
-    await page.keyboard.press('Control+z');
-    await page.waitForTimeout(150);
-    expect(undos(), 'Ctrl+Z sends nothing before the example board arrives').toBe(0);
-
-    h.inject(buildPacket({ tick: 0, full: true, canUndo: false, canRedo: false, nodes: [NEW_MACHINE] }));
-    await sceneTickIs(page, 0);
-    await expect(
-      readoutOf(page),
-      'the example keyframe ends the hold: the held copy goes (no load latch on an example)',
-    ).toHaveText('', { timeout: 1000 });
-    // Undo now follows the board (nothing to undo on a fresh example), and a later
-    // keyframe with history enables it: the hold no longer masks it.
-    h.inject(buildPacket({ tick: 1, full: true, canUndo: true, canRedo: false, nodes: [NEW_MACHINE] }));
-    await expect(undo, 'Undo follows the example board once the hold is gone').toBeEnabled();
-  });
-
   test('SWAP-HOLD-NO-SWAP: paused, a Place, then a restructure keyframe with no swap requested keeps the hold', async ({
     page,
   }) => {

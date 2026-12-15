@@ -5,9 +5,11 @@ import { CMD, mockRenderSocket, screenCellCentre, waitForChrome } from './suppor
 // mechanic at the production UI edge. Machine placement now mirrors the Belt
 // tool: a palette CLICK arms the tool (emits nothing, sets a crosshair cursor),
 // a single canvas click commits one GridCommand and the tool STAYS ARMED for
-// repeat placement, and Esc / right-click / re-clicking the tool all disarm
-// (crosshair released). We drive the real gestures and assert emitted bytes +
-// the live canvas cursor — never canvas pixels.
+// repeat placement, and Esc / re-clicking the tool disarm (crosshair released;
+// context-menu.spec.ts owns the right-click). We drive the real gestures and assert
+// emitted bytes + the live canvas cursor — never canvas pixels. The Belt tool's own
+// arm and re-click toggle are unit-tested in gestures.test.ts, and the live draw
+// specs arm it and keep it armed on the real host.
 //
 // Palette items are selected by a COPY-STABLE role-name regex (the visible
 // label text), NOT the tooltip string: 30-05 rewrites that copy, so a title
@@ -82,19 +84,6 @@ test.describe('Persistent-arm placement + armed cursor (IX-01/03/06)', () => {
 
     // Re-clicking the SAME tool toggles it off (Factorio re-click).
     await page.getByRole('button', { name: /Source/ }).click();
-    expect(await canvasCursor(page)).toBe('');
-  });
-
-  test('the Belt tool arms with a crosshair cursor and disarms on re-click', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    await page.getByRole('button', { name: /Belt/ }).click();
-    expect(await canvasCursor(page)).toBe('crosshair');
-
-    await page.getByRole('button', { name: /Belt/ }).click();
     expect(await canvasCursor(page)).toBe('');
   });
 });
