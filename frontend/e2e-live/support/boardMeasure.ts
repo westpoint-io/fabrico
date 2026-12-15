@@ -1725,7 +1725,11 @@ export function gradeBeltDash(rows: readonly BeltDashRow[], cell: CaptureCell, a
 // every device pixel along the tile's half cell either side of its snapped centre. That is where the
 // tile's band is drawn, so the pixels at a seam between two tiles are read by both. Below the tread
 // detail cut the tick stands only on the tile centre, so there the centre rows outside the tick are
-// read too.
+// read too, except in an end column the tile shares with a corner. At a fractional quantum the half
+// cell either side of the centre isn't a whole number of device px, so the read reaches one column
+// into the next tile, and a corner draws its own tread on the centreline there; that pixel belongs
+// to the corner, not to this tile's lane. A straight neighbour's tick stands at its own centre, so
+// the shared column beside a straight is still read.
 //
 // Each pixel passes when every channel is within `BAND_TOLERANCE` of the band colour (`ramp[1]`).
 // Along the tile, a column whose read pixels all show the board colour (`ramp[0]`, within the same
@@ -1794,9 +1798,22 @@ function bandStrip(facts: CaptureFacts, belt: CaptureBelt, n: number): { horizon
     tickLo = Math.floor(cAlong + Math.min(...tickXs) * q) - 1;
     tickHi = Math.ceil(cAlong + Math.max(...tickXs) * q);
   }
+  // At an end that meets a corner, the centre rows stop at the last column whose pixel lies wholly
+  // inside the tile's half cell (`inner`, no more than `reach`); see the section comment.
+  const inner = Math.floor((CELL / 2) * q);
+  const cornerAt = (end: -1 | 1) =>
+    belt.tiles.some(
+      (t, i) =>
+        Math.abs(i - n) === 1 &&
+        'Corner' in t.kind &&
+        (horizontal ? t.cell_x - tile.cell_x === end && t.cell_y === tile.cell_y : t.cell_y - tile.cell_y === end && t.cell_x === tile.cell_x),
+    );
+  const centreLo = cornerAt(-1) ? cAlong - inner : cAlong - reach;
+  const centreHi = cornerAt(1) ? cAlong + inner - 1 : cAlong + reach - 1;
   const columns: { along: number; rows: number[] }[] = [];
   for (let a = cAlong - reach; a <= cAlong + reach - 1; a++) {
-    columns.push({ along: a, rows: a < tickLo || a > tickHi ? [...strips, ...centre].sort((x, y) => x - y) : strips });
+    const readCentre = a >= centreLo && a <= centreHi && (a < tickLo || a > tickHi);
+    columns.push({ along: a, rows: readCentre ? [...strips, ...centre].sort((x, y) => x - y) : strips });
   }
   return { horizontal, columns };
 }

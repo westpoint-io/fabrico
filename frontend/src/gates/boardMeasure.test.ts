@@ -1202,6 +1202,25 @@ describe('belt band: the lane between the rails reads one step off the board', (
     const g = gradeBeltBand(measureBeltBand(strips, HALF_FACTS(), DASH_BELT), AT_HALF);
     expect(g.offenders.map((o) => o.key)).toEqual(['7:band-0', '7:band-1', '7:band-2']);
   });
+
+  it("at a fractional quantum, leaves a corner's centreline pixel in the shared end column to the corner, and reads it beside a straight", () => {
+    // Scale 0.3, ratio 1: the half cell is 4.8 device px, so tile (2,1), centred on device column
+    // 24, reads columns 19 to 28, one past its own pixels at each end. The centre rows are 13 and
+    // 14, and the tick covers columns 20 to 27. Ink on the centre row in column 28 is the next
+    // tile's: a corner draws its tread there, a straight doesn't.
+    const at = { camera: { x: 0, y: 0, scale: 0.3 }, nodes: [] };
+    const withEnd = (end: CaptureBelt['tiles'][number]): CaptureBelt => ({ id: 6, tiles: [straight(2, 1), end], docks: [], collars: [] });
+    const corner: CaptureBelt['tiles'][number] = { cell_x: 3, cell_y: 1, kind: { Corner: { from: 3, to: 0 } } };
+    const img = blank(64);
+    fillRect(img, 0, 0, 63, 30, BAND_INK);
+    paint(img, 28, 14, TREAD_INK);
+    const beside = (end: CaptureBelt['tiles'][number]) => {
+      const belt = withEnd(end);
+      return measureBeltBand(img, facts({ ...at, belts: [belt] }), belt).find((r) => r.tile === 0)?.band;
+    };
+    expect(beside(corner)).toMatchObject({ measured: true, offPx: 0 });
+    expect(beside(straight(3, 1))).toMatchObject({ measured: true, offPx: 1, offColours: '0xb0bacb x 1' });
+  });
 });
 
 /** NODE's 3 px outline plus a two-tile belt on cells (1,3) and (2,3): rails on rows 102 and 121. */
