@@ -11,9 +11,10 @@
 //      point comes from `artBoardGeometry.ts`. That was true of the printed TEXT and
 //      false of the DRAWING - the module carried a duplicate `polar()`, an inline copy
 //      of the arc-length-to-angle mapping and a second tread loop (review CR-02).
-//   2. `art-board.spec.ts`'s lane block said "it is the source grep that catches" a
-//      hardcoded dash figure, "recorded in 57-08-SUMMARY.md's mutation table rather than
-//      papered over with a weaker assertion here". No such source grep was in the tree:
+//   2. The art board browser spec's lane block (since cut) said "it is the source grep
+//      that catches" a hardcoded dash figure, "recorded in 57-08-SUMMARY.md's mutation
+//      table rather than papered over with a weaker assertion here". No such source grep
+//      was in the tree:
 //      `artBoardGeometry.test.ts` scans `artBoardGeometry.ts` only, and no spec anywhere
 //      read `artBoardLanes.ts` (review WR-09). A literal `'3.750'` substituted into
 //      `renderNumbersCell` went green in CI, because the e2e reads the rendered text

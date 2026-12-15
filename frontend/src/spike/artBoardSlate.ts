@@ -341,7 +341,8 @@ export function textLine(text: string, size: 11 | 13, weight: 400 | 600, colour:
  * exactly that. It also contradicted NOTE_H's own docblock, which reserves 96px on the
  * stated basis that the longest note "wraps to five lines". Re-declaring it here (as
  * `renderSlateErrorCell` and the lane strip already do) confines `nowrap` to the row
- * that needs it. Gated by the text-extent assertion in `e2e/art-board.spec.ts`.
+ * that needs it. The browser check that measured painted text extents was cut when the
+ * art board spec was trimmed to four checks, so nothing gates this declaration now.
  */
 function noteStrip(lines: readonly string[]): HTMLDivElement {
   const strip = document.createElement('div');

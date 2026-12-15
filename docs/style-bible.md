@@ -808,6 +808,12 @@ only and said so, and the art lock's section 1 records that as an answer rather 
 Retiring the instrument before its own verdict is complete would remove the only thing that can
 re-render the comparison.
 
+**What its spec checks while it stays live.** `frontend/e2e/art-board.spec.ts` keeps four checks:
+the tracer cell renders end to end, a second load reproduces the slate's geometry and its sampled
+pixels, nothing on the board hides anything, and the neutrality tokens (no advocacy word in the
+rendered text, with the board's own chrome achromatic by saturation as a step). The board's other
+layout checks were cut, because a reader sees that layout whenever the page is open.
+
 **What retirement removes, when it happens:** `frontend/art-board.html` (the page itself - there
 is no guard block to unwire, which is what makes this retirement a delete rather than an edit),
 `frontend/src/spike/` (the board modules, `artBoardGeometry.ts`, the slate, the channel panel and
