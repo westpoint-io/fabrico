@@ -30,7 +30,12 @@ import {
 //
 // The positive control is the same resync with the handles unchanged: the latch must still
 // hold across it (73-12: a lag resync is not evidence the edit folded), which is also what
-// shows this spec can see a held latch at all.
+// shows this spec can see a held latch at all. It runs as the first step of the test it
+// protects, on the same boot, so the handle-handoff check that follows can only pass on a
+// page that has just shown a held latch.
+//
+// Two tests: the handle handoff with its positive control as the first step, and the reset
+// arriving as a restructure.
 
 /** The catalog Factory on handle 1 at (10,8): In W, one Out E, Fault S. */
 const FACTORY_A_ON_1: InjectNode = {
@@ -99,9 +104,9 @@ const addPorts = (h: Harness): number => h.sent.filter((f) => f[0] === CMD.AddPo
  * RENDER HEALTH on the mock socket: the Pixi ticker is still running. `frame()` is the
  * render clock quantized, and the clock only moves inside the ticker toward the latest sim
  * tick, so each poll injects one more idle diff tick and the frame index must take three
- * distinct values.
+ * distinct values. Returns the last tick it injected.
  */
-async function expectRenderAlive(page: Page, h: Harness, fromTick: number, context: string): Promise<void> {
+async function expectRenderAlive(page: Page, h: Harness, fromTick: number, context: string): Promise<number> {
   const seen = new Set<number>();
   let tick = fromTick;
   await expect
@@ -119,6 +124,7 @@ async function expectRenderAlive(page: Page, h: Harness, fromTick: number, conte
       { message: `the Pixi render loop is still advancing ${context}`, timeout: 15_000 },
     )
     .toBeGreaterThanOrEqual(3);
+  return tick;
 }
 
 /**
@@ -153,67 +159,75 @@ async function bootAndLatchA(page: Page, errors: string[]): Promise<Harness> {
 }
 
 /**
- * Inject a keyframe carrying `nodes`, and wait for the deselect it causes. A lag resync by
- * default; `resync: false` is the keyframe a lag that spanned a reset arrives as.
+ * Inject a keyframe carrying `nodes` at `tick`, and wait for the deselect it causes. A lag
+ * resync by default; `resync: false` is the keyframe a lag that spanned a reset arrives as.
  */
-async function resyncWith(page: Page, h: Harness, nodes: InjectNode[], resync = true): Promise<void> {
-  h.inject(buildPacket({ tick: 2, full: true, resync, nodes }));
+async function resyncWith(
+  page: Page,
+  h: Harness,
+  nodes: InjectNode[],
+  resync = true,
+  tick = 2,
+): Promise<void> {
+  h.inject(buildPacket({ tick, full: true, resync, nodes }));
   await expect.poll(() => selectedNode(page), { message: 'PRECONDITION: the keyframe deselected' }).toBeNull();
   await expect(page.getByRole('heading', { name: 'Factory' })).toHaveCount(0);
 }
 
 test.describe('a port-edit latch across a lag resync that reminted its handle (plan 76-19, F2)', () => {
-  test('positive control: a resync that keeps the handles keeps the latch on the same Factory', async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    const h = await bootAndLatchA(page, errors);
-
-    await resyncWith(page, h, [FACTORY_A_ON_1, factoryB(2)]);
-    await clickCell(page, 11, 9);
-    await expect.poll(() => selectedNode(page)).toBe(1);
-    await expect(page.getByRole('heading', { name: 'Factory' })).toBeVisible();
-    await page.waitForTimeout(300);
-    await expect(
-      addButton(page),
-      'POSITIVE CONTROL: Factory A on handle 1 is still latched after a resync that changed no handle',
-    ).toBeDisabled();
-    expect(addPorts(h), 'nothing more was sent').toBe(1);
-    await expectRenderAlive(page, h, 2, 'after the resync');
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
-
   test('a resync that hands the latched handle to another Factory does not latch that Factory', async ({
     page,
   }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
     const errors: string[] = [];
     const h = await bootAndLatchA(page, errors);
+    let tick = 2;
 
-    // The lag spanned a reset: handle 1 now names Factory B at (20,8), A moved to handle 2.
-    await resyncWith(page, h, [factoryB(1), factoryA(2)]);
-    await clickCell(page, 21, 9);
-    await expect.poll(() => selectedNode(page), {
-      message: 'PRECONDITION: clicking Factory B selects handle 1',
-    }).toBe(1);
-    await expect(page.getByRole('heading', { name: 'Factory' })).toBeVisible();
-    expect(
-      await page.evaluate(() => {
-        const hook = (window as unknown as {
-          __fabrico: { scene(): { nodes: { id: number; kind: number; cells: [number, number][] }[] } };
-        }).__fabrico;
-        const n = hook.scene().nodes.find((x) => x.id === 1);
-        return n ? { kind: n.kind, origin: n.cells[0] } : null;
-      }),
-      'PRECONDITION: handle 1 now names Factory B, whose body starts at (20,8)',
-    ).toEqual({ kind: 2, origin: [20, 8] });
-    await page.waitForTimeout(300);
-    await expect(
-      addButton(page),
-      'LATCH: Factory B, now on the handle Factory A was latched on, offers Add output',
-    ).toBeEnabled();
-    expect(addPorts(h), 'nothing more was sent').toBe(1);
-    await expectRenderAlive(page, h, 2, 'after the resync');
-    expect(errors, 'no uncaught page error').toEqual([]);
+    await test.step('positive control: a resync that keeps the handles keeps the latch on the same Factory', async () => {
+      await resyncWith(page, h, [FACTORY_A_ON_1, factoryB(2)]);
+      await clickCell(page, 11, 9);
+      await expect.poll(() => selectedNode(page)).toBe(1);
+      await expect(page.getByRole('heading', { name: 'Factory' })).toBeVisible();
+      await page.waitForTimeout(300);
+      await expect(
+        addButton(page),
+        'POSITIVE CONTROL: Factory A on handle 1 is still latched after a resync that changed no handle',
+      ).toBeDisabled();
+      expect(addPorts(h), 'nothing more was sent').toBe(1);
+      tick = await expectRenderAlive(page, h, 2, 'after the resync');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
+
+    await test.step('a resync that hands the latched handle to another Factory does not latch that Factory', async () => {
+      // The lag spanned a reset: handle 1 now names Factory B at (20,8), A moved to handle 2.
+      // Factory A is selected and still latched from the step above, so this keyframe hands a
+      // latch the control has just shown holding.
+      await resyncWith(page, h, [factoryB(1), factoryA(2)], true, tick + 1);
+      await clickCell(page, 21, 9);
+      await expect.poll(() => selectedNode(page), {
+        message: 'PRECONDITION: clicking Factory B selects handle 1',
+      }).toBe(1);
+      await expect(page.getByRole('heading', { name: 'Factory' })).toBeVisible();
+      expect(
+        await page.evaluate(() => {
+          const hook = (window as unknown as {
+            __fabrico: { scene(): { nodes: { id: number; kind: number; cells: [number, number][] }[] } };
+          }).__fabrico;
+          const n = hook.scene().nodes.find((x) => x.id === 1);
+          return n ? { kind: n.kind, origin: n.cells[0] } : null;
+        }),
+        'PRECONDITION: handle 1 now names Factory B, whose body starts at (20,8)',
+      ).toEqual({ kind: 2, origin: [20, 8] });
+      await page.waitForTimeout(300);
+      await expect(
+        addButton(page),
+        'LATCH: Factory B, now on the handle Factory A was latched on, offers Add output',
+      ).toBeEnabled();
+      expect(addPorts(h), 'nothing more was sent').toBe(1);
+      await expectRenderAlive(page, h, tick + 1, 'after the resync');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
   });
 
   test('a lag across a reset arrives as a restructure, and the same handle, cell, kind and ports release the latch', async ({
