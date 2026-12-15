@@ -40,7 +40,9 @@ import {
   GEN_KEY_OF,
   LOD_MIN_MACHINE_PX,
   SUBJECT_OF,
+  labelStrokeWidth,
 } from './machines.ts';
+import { SIZE_TABLE } from '../sizeTable.ts';
 import {
   CHASSIS_INSET_U,
   U_PER_CELL,
@@ -1984,6 +1986,14 @@ describe('the label box (phase 76)', () => {
       stroke: { color: SAND, alpha: 1, width: 4 },
       rect: RECT,
     });
+  });
+
+  it("draws the border at the size table's labelBorder width for the locked skin (WR-03)", () => {
+    for (const dpr of [1, 1.181793212890625, 2]) {
+      for (const zoom of [0.25, 0.5, 1, 1.3027, 4]) {
+        expect(Math.round(labelStrokeWidth(LOCKED_SKIN, zoom * dpr) * zoom * dpr), `zoom ${zoom}, ratio ${dpr}`).toBe(SIZE_TABLE.labelBorder.device(zoom, dpr));
+      }
+    }
   });
 
   it('draws the border as four rects with whole device edges at quanta where its width is odd, and keeps the fill rect', () => {

@@ -54,7 +54,6 @@ import {
   NUB_FAULT_RING_R,
   NUB_R,
   NUB_STEM,
-  NUB_STROKE,
   type NubSpec,
   PORT_ROLE,
 } from '../../protocol/ports';
@@ -63,7 +62,7 @@ import { makeEndpointPresenceBlock, makeLodBlocks } from './lodTints';
 import { SynthTextureCache, cacheKey, matrixToTexture, type MakeTexture } from '../synth/textureCache';
 import { GlyphContextCache, getAssetBox, getGlyphContext, type AssetName } from '../svgAssets';
 import { CHASSIS_INSET_U, drawChassis, uToPx } from './machineChassis';
-import { LOD_MIN_MACHINE_PX, curvedW, quantumOf, snapToDevicePixel, strokeCentre, W } from '../sizeTable';
+import { LOD_MIN_MACHINE_PX, SIZE_TABLE, curvedW, quantumOf, snapToDevicePixel, strokeCentre, W } from '../sizeTable';
 import { glyphFit } from './glyphFit';
 import {
   alertRingAlpha,
@@ -364,8 +363,8 @@ export function nubColor(role: number, state: number, skin: Skin): number {
  * idle and faulted states (the shape does not disappear when the fill dims).
  *
  * THE DEVICE QUANTUM `q` (device px per world px). Given one, the Out stem strokes at the size
- * table's nub width, `W(NUB_STROKE, q) / q` world px, and the fault ring at the curved-stroke
- * width, `curvedW(NUB_STROKE, q) / q` (never under 1.5 device px: a one-pixel ring rasterised
+ * table's nub width, `W(SIZE_TABLE.nubStroke.native, q) / q` world px, and the fault ring at the curved-stroke
+ * width, `curvedW(SIZE_TABLE.nubStroke.native, q) / q` (never under 1.5 device px: a one-pixel ring rasterised
  * without antialiasing breaks up into gaps at zoom 0.75), so neither drops under one device pixel
  * at any zoom. The ring and core centre and the stem's two ends are snapped to whole device
  * pixels in the frame `g` is drawn in (the machine root, which sits on one), and the stem's
@@ -377,8 +376,9 @@ export function nubColor(role: number, state: number, skin: Skin): number {
 export function drawRoleNub(g: Graphics, spec: NubSpec, state: number, skin: Skin, q?: number): void {
   const color = nubColor(spec.role, state, skin);
   const qq = q === undefined ? undefined : quantumOf(q);
-  const strokeWidth = qq === undefined ? NUB_STROKE : W(NUB_STROKE, qq) / qq;
-  const ringWidth = qq === undefined ? NUB_STROKE : curvedW(NUB_STROKE, qq) / qq;
+  const nub = SIZE_TABLE.nubStroke.native;
+  const strokeWidth = qq === undefined ? nub : W(nub, qq) / qq;
+  const ringWidth = qq === undefined ? nub : curvedW(nub, qq) / qq;
   const snap = (v: number): number => (qq === undefined ? v : snapToDevicePixel(v, qq));
   // The MEDIUM axis. It applies to the BODY of roles 0 and 1 only: role 2's annulus is
   // a ROLE cue ("output leaves here when this machine faults") and stays an annulus at
@@ -408,7 +408,7 @@ export function drawRoleNub(g: Graphics, spec: NubSpec, state: number, skin: Ski
     // width. Its two ends snap to whole device pixels along the run, and its centreline across
     // the run sits where both edges land on whole device pixels (a half pixel for an odd width,
     // which a snapped centre would leave on pixel centres).
-    const across = (c: number): number => (qq === undefined ? c : strokeCentre(c, W(NUB_STROKE, qq), qq));
+    const across = (c: number): number => (qq === undefined ? c : strokeCentre(c, W(nub, qq), qq));
     const sx = spec.nx === 0 ? across(spec.x) : undefined;
     const sy = spec.ny === 0 ? across(spec.y) : undefined;
     g.moveTo(sx ?? snap(spec.x + spec.nx * NUB_R), sy ?? snap(spec.y + spec.ny * NUB_R))

@@ -120,7 +120,7 @@ export interface Band {
 export function hoverBand(q: number): Band {
   const qq = quantumOf(q);
   const inner = chassisBand(qq).outer;
-  return { outer: inner - W(1, qq), inner };
+  return { outer: inner - W(SIZE_TABLE.hoverRing.native, qq), inner };
 }
 
 /**
@@ -131,7 +131,7 @@ export function hoverBand(q: number): Band {
 export function selectionBand(q: number): Band {
   const qq = quantumOf(q);
   const outer = Math.round((INSET - 1) * qq);
-  return { outer, inner: outer + W(2, qq) };
+  return { outer, inner: outer + W(SIZE_TABLE.selection.native, qq) };
 }
 
 /**
@@ -257,7 +257,7 @@ export const LOD_MIN_MACHINE_PX = 16;
  * a cable never outweighs the outlines it connects.
  */
 export function chassisOutlineW(q: number): number {
-  return W(CHASSIS_STROKE_U * U_TO_PX, q);
+  return W(SIZE_TABLE.chassisOutline.native, q);
 }
 
 /**
@@ -333,9 +333,12 @@ function marker(native: number): SizeEntry {
 /**
  * Every drawn size the board uses, one named entry each.
  *
- * Some native numbers are still held by the layer that draws them as well (the overlay's ring
- * widths); those layers move to reading this table entry by entry, and until then the two must
- * agree.
+ * The drawers read their entry here: the hover ring, the selection outline, the nub strokes, the
+ * collar ring, the tread band and the plug stem. The chassis outline, glyph strokes, the label border
+ * and the alert ring are drawn at the skin's own stroke weights, so a test skin can draw them at
+ * another width; their entries are the locked skin's, and `sizeTable.test.ts` holds each to the
+ * width its drawer gives for the locked skin. The lane is drawn from `railBandAt`'s `d`, held to its
+ * entry the same way.
  */
 export const SIZE_TABLE = {
   /** The machine chassis outline: the skin's 3u structural stroke. */
@@ -434,7 +437,7 @@ export function collarRingRadius(zoom: number): number {
 /** The junction collar's ring stroke in world px at quantum `q`: `NUB_RING_STROKE` on the curved-stroke rule. */
 export function collarRingStroke(q: number): number {
   const qq = quantumOf(q);
-  return curvedW(NUB_RING_STROKE, qq) / qq;
+  return curvedW(SIZE_TABLE.collarRing.native, qq) / qq;
 }
 
 /** The plug stem's width in world px at quantum `q`: its 8 px native on the outline rule, whole device px and at least 1. */

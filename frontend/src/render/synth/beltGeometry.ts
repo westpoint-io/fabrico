@@ -54,7 +54,7 @@
 // device-pixel boundary rather than half-covering two of them.
 
 import { BELT_DASH_PERIOD, BELT_GEOM, CELL } from '../../../shared/geometry';
-import { curvedW, guide, quantumOf, W } from '../sizeTable';
+import { curvedW, guide, quantumOf, SIZE_TABLE, W } from '../sizeTable';
 
 /**
  * What one emitted path is FOR, so the painter can ink it.
@@ -327,7 +327,7 @@ export interface TreadBand {
  */
 export function treadBandAt(quantum: number): TreadBand {
   const q = quantumOf(quantum);
-  const wd = W(BELT_GEOM.band, q);
+  const wd = W(SIZE_TABLE.treadBand.native, q);
   const near = Math.floor(wd / 2);
   // `0 - near` rather than `-near`: at W 1 `near` is 0, and `-0` would put a negative
   // zero into the emitted points, which hashes differently from 0 in a digest.
@@ -976,7 +976,7 @@ export function cornerBandCommands(
  */
 function cornerTreadHalf(quantum: number): number {
   const q = quantumOf(quantum);
-  return curvedW(BELT_GEOM.band, q) / q / 2;
+  return curvedW(SIZE_TABLE.treadBand.native, q) / q / 2;
 }
 
 /**

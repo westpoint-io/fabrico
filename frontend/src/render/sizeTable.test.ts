@@ -19,6 +19,8 @@ import {
   selectionBand,
 } from './sizeTable.ts';
 import { NUB_STROKE } from '../protocol/ports.ts';
+import { LOCKED_SKIN } from './synth/skins/locked.ts';
+import { railBandAt, treadBandAt } from './synth/beltGeometry.ts';
 
 // sizeTable.test.ts - the size table's rules, driven with plain numbers.
 //
@@ -191,6 +193,36 @@ describe('the size table at zoom 0.25, 1 and 4', () => {
   it('the fault-exit cap is 3.5 / 14.0 / 56.0 and 7.0 / 28.0 / 112.0 across', () => {
     expect(at('faultCap', 1)).toEqual([3.5, 14, 56]);
     expect(at('faultCap', 2)).toEqual([7, 28, 112]);
+  });
+});
+
+describe('every entry is the width its drawer draws (WR-03)', () => {
+  // The table's numbers mean nothing if a drawer draws something else. Each case reads the drawer's
+  // own function at the locked skin and compares it with the entry, across ratio 1, 1.18 and 2 and
+  // the zooms from the floor to 4, so a drawer changed to another width fails here.
+  const cases: [string, (q: number) => number][] = [
+    ['chassisOutline', (q) => chassisBand(q, LOCKED_SKIN.strokeStructural).inner - chassisBand(q, LOCKED_SKIN.strokeStructural).outer],
+    ['alertRing', (q) => alertRingBand(q, LOCKED_SKIN.strokeDetail).inner - alertRingBand(q, LOCKED_SKIN.strokeDetail).outer],
+    ['hoverRing', (q) => hoverBand(q).inner - hoverBand(q).outer],
+    ['selection', (q) => selectionBand(q).inner - selectionBand(q).outer],
+    ['treadBand', (q) => Math.round((treadBandAt(q).hi - treadBandAt(q).lo) * q)],
+    ['plugStem', (q) => Math.round(plugStemWidth(q) * q)],
+    ['lane', (q) => 2 * railBandAt(q).d],
+  ];
+  for (const [name, drawn] of cases) {
+    it(`${name}`, () => {
+      for (const dpr of [1, 1.181793212890625, 2]) {
+        for (const zoom of [0.25, 0.5, 0.75, 1, 1.3027, 2, 4]) {
+          expect(drawn(zoom * dpr), `${name} at zoom ${zoom}, ratio ${dpr}`).toBe(SIZE_TABLE[name as keyof typeof SIZE_TABLE].device(zoom, dpr));
+        }
+      }
+    });
+  }
+  it('collarRing and nubStroke, curved strokes on their entries', () => {
+    for (const q of [0.25, 0.59, 1, 2.36, 4]) {
+      expect(collarRingStroke(q) * q, `q ${q}`).toBeCloseTo(curvedW(SIZE_TABLE.collarRing.native, q), 9);
+      expect(SIZE_TABLE.nubStroke.native).toBe(NUB_STROKE);
+    }
   });
 });
 
