@@ -24,8 +24,9 @@ import { CONFIG_NOT_APPLIED_MARKER } from '../src/chrome/configCopy';
 //
 // AND A PASTE HUNG APPLY. A pasted `Infinity` or `1e400` was kept as `Infinity`, and Apply's
 // encode (`PostcardWriter.varintU`) looped forever on it until the renderer ran out of memory.
-// The paste cases read the Configure frame Apply sent within 5 s (a hung encoder sends none),
-// then ask the page to run one line of script.
+// The paste case reads the Configure frame Apply sent within 5 s (a hung encoder sends none),
+// then asks the page to run one line of script. It pastes `Infinity`; the unit test reads
+// `1e400` and thirty nines through the same clamp.
 //
 // Every case keeps the field's shown text and the frame Apply sends in one read: the field shows
 // what was typed while it has focus, the sanitized figure once it is left, and Apply sends that
@@ -161,7 +162,9 @@ test.describe('the timer and At byte fields keep what is typed, one key at a tim
 });
 
 test.describe('a pasted Infinity or 1e400 cannot hang Apply (CR-B-01, T-91-24, UF-91-02)', () => {
-  for (const pasted of ['Infinity', '1e400', '9'.repeat(30)]) {
+  // One paste: `1e400` and thirty nines go through the same clamp (`sanitizeTimerInterval`,
+  // where `SourceConfigBody.test.tsx` reads all three).
+  for (const pasted of ['Infinity']) {
     test(`pasting ${pasted.length > 12 ? 'thirty nines' : pasted} shows the cap once the field is left, and Apply sends it`, async ({ page }) => {
       test.setTimeout(30_000);
       const h = await select(page, SOURCE, TIMER_CONFIG, '#fab-timer-interval', [15, 5]);

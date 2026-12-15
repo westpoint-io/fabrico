@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { test, expect, type Page } from './support/mockTest';
 import AxeBuilder from '@axe-core/playwright';
 import { CONFIG_NOT_APPLIED_MARKER } from '../src/chrome/configCopy';
@@ -27,6 +25,13 @@ import {
 // It is the leg that can see UI-SPEC FINDING 1: the host DTO used to serialize a
 // FLAT `{offset, expect, port}` array while the TS type and the shipped postcard
 // encoder both use PAIRS, so a Router read-back fed `undefined` into `varintU`.
+//
+// The cases left: the rule targets the first Out in packet order, the Default group
+// and its fallthrough line, a two-rule table surviving Apply and a reopen, focus
+// after a move and after a delete, a refused and an accepted Configure (host
+// verdicts the mock forges), and a scoped axe scan of the Router arm with contrast
+// measured. Typing a rule, applying it and watching items split runs on the real
+// host in the live board walk.
 
 /**
  * THE CONFIG REPLY, COPIED FROM THE RUST TEST LITERAL.
@@ -48,15 +53,10 @@ import {
  * shape, renders it correctly. It cannot prove anything about the host, because
  * it is a hand-copied literal with no link to Rust - so a host DTO regression
  * cannot reach it, and the pressed-segment assertion below would stay green
- * through one. An earlier revision of this docblock claimed the opposite, which
- * is the promise-a-guarantee-the-code-does-not-provide mistake this codebase has
- * been bitten by repeatedly. The link is now REAL, and it is the last test in
- * this file: `routesShape` reads the Rust literal out of `config_view.rs` and
- * compares its structure to this fixture's, so a regression that re-blessed the
- * Rust assertion to the flat shape reddens here rather than shipping.
+ * through one. The host side of the shape is pinned by that Rust test, and the
+ * live board walk applies a typed rule to a real Router.
  *
- * Two VALUES differ from the Rust literal, and only values, which is why the
- * weld compares STRUCTURE and not bytes:
+ * Two VALUES differ from the Rust literal, and only values:
  *  - one rule, targeting routing key 0, so the assertion below can tell a
  *    packet-order editor from one that numbers outputs top to bottom;
  *  - `default: null`, because port 7 does not exist on a 3-Out node and
@@ -283,22 +283,6 @@ function arm(page: Page) {
 }
 
 test.describe('Router rules editor (ROUTE-01/ROUTE-03)', () => {
-  test('a selected Router opens a config arm carrying the read-back table', async ({ page }) => {
-    await selectMachine(page, ROUTER, ROUTER_BODY, ROUTER_CONFIG);
-
-    // Heading first: a failure here points at the selection/query bridge, not at
-    // the rules editor (the factory-editor-height.spec.ts diagnosis discipline).
-    await expect(page.getByRole('heading', { name: 'Router' })).toBeVisible({ timeout: 10_000 });
-    await expect(arm(page)).toBeVisible();
-
-    await expect(page.getByRole('heading', { name: 'Rules' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Default' })).toBeVisible();
-
-    // The rule read back off the host reply, in the pair shape. `expect` is
-    // [97,98] = "ab", and the offset is 0.
-    await expect(arm(page).locator('#fab-route-expect-0')).toHaveValue('ab');
-    await expect(arm(page).locator('#fab-route-offset-0')).toHaveValue('0');
-  });
 
   test('the rule targets the FIRST Out in PACKET order, Output 1, whatever row its nub sits on', async ({ page }) => {
     await selectMachine(page, ROUTER, ROUTER_BODY, ROUTER_CONFIG);
@@ -352,55 +336,6 @@ test.describe('Router rules editor (ROUTE-01/ROUTE-03)', () => {
     await expect(page.locator('#fab-route-fallthrough')).toHaveText(
       'Items matching no rule leave on the fault port. Draw a belt from it to catch them.',
     );
-  });
-
-  test('appending a rule and choosing a target makes the panel dirty and Apply live', async ({
-    page,
-  }) => {
-    // An EMPTY table: the state a hand-placed Router actually starts in.
-    await selectMachine(page, ROUTER, ROUTER_BODY, {
-      kind: 'Router',
-      routes: [],
-      default: null,
-    });
-    await expect(arm(page)).toBeVisible();
-
-    await expect(arm(page).getByText('No rules yet.')).toBeVisible();
-    const apply = page.getByRole('button', { name: 'Apply' });
-    await expect(apply).toBeDisabled();
-
-    await page.locator('#fab-route-add').click();
-
-    // One rule block appears, targeting the first segment shown, Output 1 (phase 91).
-    const target = page.getByRole('group', { name: 'Send to, rule 1' });
-    await expect(target).toBeVisible();
-    await expect(target.locator('button[aria-pressed="true"]')).toHaveText(FIRST_OUT_LABEL);
-
-    // Re-target it at Output 2, then type a pattern.
-    await target.getByRole('button', { name: TOP_OUT_LABEL, exact: true }).click();
-    await expect(target.locator('button[aria-pressed="true"]')).toHaveText(TOP_OUT_LABEL);
-
-    await arm(page).locator('#fab-route-expect-0').fill('ab');
-    await expect(arm(page).locator('#fab-route-expect-0')).toHaveValue('ab');
-
-    // The buffer is dirty, so the panel's own Apply / Revert are live. Their
-    // guard was never changed: a Router now answers machine_config with a
-    // config, which is all it took.
-    await expect(page.getByText(CONFIG_NOT_APPLIED_MARKER)).toBeVisible();
-    await expect(apply).toBeEnabled();
-    await expect(page.getByRole('button', { name: 'Revert' })).toBeEnabled();
-  });
-
-  test('choosing a default rewrites the fallthrough line to name that output', async ({ page }) => {
-    await selectMachine(page, ROUTER, ROUTER_BODY, ROUTER_CONFIG);
-    await expect(arm(page)).toBeVisible();
-
-    const def = page.getByRole('group', { name: 'Default' });
-    await def.getByRole('button', { name: TOP_OUT_LABEL, exact: true }).click();
-
-    // A literal on purpose (this spec restates what the panel says): no target, so
-    // the output is named by its number alone (UI-SPEC 8.6).
-    await expect(page.locator('#fab-route-fallthrough')).toHaveText('Items matching no rule go to Output 2.');
   });
 });
 
@@ -476,6 +411,8 @@ test.describe('Router rules editor in a real browser (65-03)', () => {
   test('focus follows a moved rule to its new position, and never falls out of the panel', async ({
     page,
   }) => {
+    // Two parts, 30 s each by default: focus after a move, then after a delete.
+    test.setTimeout(60_000);
     // A VITEST CANNOT MAKE THIS ASSERTION AT ALL. `vitest.config.ts` runs
     // `environment: 'node'`: there is no DOM, therefore no `document`, therefore
     // no `activeElement`. A unit test written for this would be vacuously green
@@ -518,6 +455,56 @@ test.describe('Router rules editor in a real browser (65-03)', () => {
     // disabled button is a silent no-op, so the user is left holding a control
     // that belongs to a rule they did not move.
     expect(await activeId()).toBe('fab-route-move-down-0');
+
+    await test.step('focus stays inside the panel after a rule is DELETED, at every list length', async () => {
+      // The DOM half of the delete focus restore. A vitest cannot make this
+      // assertion at all: `vitest.config.ts` runs `environment: 'node'`, so there
+      // is no `document` and no `activeElement`. The unit suite goes as far as it
+      // can - it asserts WHICH controls are named, through the `onDeleted` seam -
+      // and this asserts focus actually lands on one of them.
+      //
+      // A delete is HARDER than a move, which is why it needs its own leg: a move
+      // leaves the pressed button mounted and merely disabled, while a delete
+      // UNMOUNTS it. Focus then falls to `document.body` and the next Tab restarts
+      // at the top of the document, throwing the user out of the panel mid-edit.
+      // A fresh panel on the same Router: the moves above were never applied, so the
+      // reopened panel reads THREE_RULE_CONFIG back in its first order.
+      await reopenPanel(page, ROUTER_BODY);
+      await expect(arm(page)).toBeVisible();
+      await expect(page.getByRole('group', { name: 'Send to, rule 3' })).toBeVisible();
+      await expect(arm(page).locator('#fab-route-expect-2')).toHaveValue('ef');
+
+      // Focus + Enter, not a mouse click: this is the reported flow ("Tab to
+      // Delete rule 3, press Enter"), and a click would set focus itself and so
+      // could pass with no restore at all.
+      //
+      // MUTATION-PROVED. Dropping the `onDeleted` wiring from
+      // `RouterConfigSection`, so nothing is named after a delete, reddens this
+      // line with the observed message
+      // `Expected: "fab-route-delete-1" / Received: ""` - and that empty string is
+      // the whole defect: `document.body` has no id because focus is on the
+      // document, outside the panel entirely.
+      await page.locator('#fab-route-delete-2').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('group', { name: 'Send to, rule 3' })).toHaveCount(0);
+      expect(await activeId()).toBe('fab-route-delete-1');
+
+      // The rule really went: the survivors are rules 1 and 2's patterns.
+      await expect(arm(page).locator('#fab-route-expect-0')).toHaveValue('ab');
+      await expect(arm(page).locator('#fab-route-expect-1')).toHaveValue('cd');
+
+      // Press again WITHOUT re-aiming, which is what a second Enter does. Rule 2
+      // was the last, so nothing slides into its slot and focus moves up.
+      await page.keyboard.press('Enter');
+      await expect(arm(page).locator('#fab-route-expect-1')).toHaveCount(0);
+      expect(await activeId()).toBe('fab-route-delete-0');
+
+      // The LAST rule: the list empties, no delete control survives, and the chain
+      // falls through to the append control. Still inside the panel.
+      await page.keyboard.press('Enter');
+      await expect(arm(page).getByText('No rules yet.')).toBeVisible();
+      expect(await activeId()).toBe('fab-route-add');
+    });
   });
 
   test('a REFUSED Configure leaves the buffer dirty and uncommitted, and the panel claims NOTHING (65-REVIEW CR-02)', async ({
@@ -671,58 +658,6 @@ test.describe('Router rules editor in a real browser (65-03)', () => {
     await expect(arm(page).locator('#fab-route-expect-0')).toHaveValue('zz');
   });
 
-  test('focus stays inside the panel after a rule is DELETED, at every list length', async ({
-    page,
-  }) => {
-    // The DOM half of the delete focus restore. A vitest cannot make this
-    // assertion at all: `vitest.config.ts` runs `environment: 'node'`, so there
-    // is no `document` and no `activeElement`. The unit suite goes as far as it
-    // can - it asserts WHICH controls are named, through the `onDeleted` seam -
-    // and this asserts focus actually lands on one of them.
-    //
-    // A delete is HARDER than a move, which is why it needs its own leg: a move
-    // leaves the pressed button mounted and merely disabled, while a delete
-    // UNMOUNTS it. Focus then falls to `document.body` and the next Tab restarts
-    // at the top of the document, throwing the user out of the panel mid-edit.
-    await selectMachine(page, ROUTER, ROUTER_BODY, THREE_RULE_CONFIG);
-    await expect(arm(page)).toBeVisible();
-    await expect(page.getByRole('group', { name: 'Send to, rule 3' })).toBeVisible();
-
-    const activeId = (): Promise<string> =>
-      page.evaluate(() => document.activeElement?.id ?? '');
-
-    // Focus + Enter, not a mouse click: this is the reported flow ("Tab to
-    // Delete rule 3, press Enter"), and a click would set focus itself and so
-    // could pass with no restore at all.
-    //
-    // MUTATION-PROVED. Dropping the `onDeleted` wiring from
-    // `RouterConfigSection`, so nothing is named after a delete, reddens this
-    // line with the observed message
-    // `Expected: "fab-route-delete-1" / Received: ""` - and that empty string is
-    // the whole defect: `document.body` has no id because focus is on the
-    // document, outside the panel entirely.
-    await page.locator('#fab-route-delete-2').focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('group', { name: 'Send to, rule 3' })).toHaveCount(0);
-    expect(await activeId()).toBe('fab-route-delete-1');
-
-    // The rule really went: the survivors are rules 1 and 2's patterns.
-    await expect(arm(page).locator('#fab-route-expect-0')).toHaveValue('ab');
-    await expect(arm(page).locator('#fab-route-expect-1')).toHaveValue('cd');
-
-    // Press again WITHOUT re-aiming, which is what a second Enter does. Rule 2
-    // was the last, so nothing slides into its slot and focus moves up.
-    await page.keyboard.press('Enter');
-    await expect(arm(page).locator('#fab-route-expect-1')).toHaveCount(0);
-    expect(await activeId()).toBe('fab-route-delete-0');
-
-    // The LAST rule: the list empties, no delete control survives, and the chain
-    // falls through to the append control. Still inside the panel.
-    await page.keyboard.press('Enter');
-    await expect(arm(page).getByText('No rules yet.')).toBeVisible();
-    expect(await activeId()).toBe('fab-route-add');
-  });
-
   test('the rendered arm passes a scoped axe scan, with contrast really measured', async ({
     page,
   }) => {
@@ -777,104 +712,4 @@ test.describe('Router rules editor in a real browser (65-03)', () => {
       expect(target).toMatch(/^#fab-route-move-(up|down)-\d+$/);
     }
   });
-});
-
-// ───────────────── The weld between this fixture and the host DTO ────────────
-// The one leg in this file that opens no browser. It exists because the fixture
-// above is a hand copy, and a hand copy is a claim about Rust that nothing
-// checks. This is the check, built the way the codebase already welds its two
-// languages together: `command_error_view.rs` `include_str!`s `transport.ts` and
-// parses the tag table out of it, so a rename on one side fails on the other.
-// This is that link pointed the other way.
-
-/** The Rust file whose test literal pins the `ConfigView::Router` JSON shape. */
-const CONFIG_VIEW_RS = fileURLToPath(
-  new URL('../../crates/fabrico-host/src/config_view.rs', import.meta.url),
-);
-
-/**
- * Read the `serde_json::json!({...})` literal that
- * `config_view_renders_belt_and_router_configs` asserts the Router ConfigView
- * against, straight out of the Rust source, and parse it as JSON.
- *
- * The parser is deliberately BRITTLE and THROWS on anything it does not
- * recognise (the `command_error_view.rs` strict-line-parser discipline): a
- * silent return would turn this weld into a green that measured nothing, which
- * is the failure mode the whole leg exists to remove. Rust's `json!` body is
- * literal JSON here, so brace matching plus `JSON.parse` is the entire job.
- */
-function rustRouterConfigView(): unknown {
-  const src = readFileSync(CONFIG_VIEW_RS, 'utf-8');
-  const marker = '"kind": "Router",';
-  const at = src.indexOf(marker);
-  if (at === -1) {
-    throw new Error(
-      `the Router ConfigView literal is gone from ${CONFIG_VIEW_RS}: this weld cannot be silently skipped`,
-    );
-  }
-  const open = src.lastIndexOf('{', at);
-  if (open === -1) throw new Error('no opening brace before the Router literal');
-  let depth = 0;
-  for (let i = open; i < src.length; i++) {
-    if (src[i] === '{') depth++;
-    else if (src[i] === '}') {
-      depth--;
-      if (depth === 0) return JSON.parse(src.slice(open, i + 1));
-    }
-  }
-  throw new Error('the Router literal never closed');
-}
-
-/**
- * The structural fingerprint of a Router config's `routes` value, reduced to one
- * word: the exact thing that regressed in UI-SPEC FINDING 1.
- *
- * `pairs` is `[[{offset, expect}, port], ...]`, which the TS type and the
- * shipped postcard encoder both destructure as `const [key, port]`. The flat
- * `[{offset, expect, port}, ...]` shape fed `undefined` into `varintU` and wrote
- * garbage bytes into a certified `Configure`.
- */
-function routesShape(config: unknown): string {
-  const routes = (config as { routes?: unknown }).routes;
-  if (!Array.isArray(routes)) return 'absent';
-  if (routes.length === 0) return 'empty';
-  const isPair = (r: unknown): boolean =>
-    Array.isArray(r) &&
-    r.length === 2 &&
-    typeof r[1] === 'number' &&
-    typeof r[0] === 'object' &&
-    r[0] !== null &&
-    'offset' in (r[0] as object) &&
-    'expect' in (r[0] as object);
-  return routes.every(isPair) ? 'pairs' : 'flat-or-other';
-}
-
-test('the fixtures in this file are WELDED to the host DTO, not merely copied from it', () => {
-  const rust = rustRouterConfigView();
-
-  // ANTI-VACUITY FIRST. A parser that found nothing would report every shape
-  // check below as trivially satisfied, so pin what was actually read.
-  expect(rust, 'the Rust literal really was read').toMatchObject({ kind: 'Router' });
-  expect((rust as { routes: unknown[] }).routes.length, 'and it carries rules').toBe(2);
-
-  // THE WELD. A host DTO regression to the flat objects has to change this Rust
-  // literal with it - the Rust test asserts the serialization against it - so a
-  // re-blessed literal is caught HERE, which is the hole the old docblock
-  // claimed was covered and was not.
-  //
-  // MUTATION-PROVED. Flattening the Rust literal to
-  // `[{"offset": 0, "expect": [97, 98], "port": 1}, ...]`, which is exactly the
-  // shipped defect, reddens this line with the observed message:
-  //
-  //   Error: the Rust literal still pins the PAIR shape
-  //   expect(received).toBe(expected) // Object.is equality
-  //   Expected: "pairs"
-  //   Received: "flat-or-other"
-  expect(routesShape(rust), 'the Rust literal still pins the PAIR shape').toBe('pairs');
-
-  // And every fixture this file serves the panel is that same shape, so the
-  // browser legs above are exercising the host's real reply shape rather than
-  // one this spec invented.
-  expect(routesShape(ROUTER_CONFIG), 'ROUTER_CONFIG matches it').toBe('pairs');
-  expect(routesShape(THREE_RULE_CONFIG), 'THREE_RULE_CONFIG matches it').toBe('pairs');
 });

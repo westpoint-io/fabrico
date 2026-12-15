@@ -19,7 +19,9 @@ import {
 // chromium suite - the coverage gap that let F4 ship. It pins the Fork E
 // contract (D-01): the host has a DEFINITE height of clamp(180px, 40vh, 480px),
 // the editor fills it (fabTheme '&' height 100%), and long sources scroll
-// INSIDE it (.cm-scroller overflow auto). Asserting >= 180 (the clamp floor) is
+// INSIDE it (.cm-scroller overflow auto). Both tests open the panel through
+// `openFactoryPanel`, which waits for the Factory heading first, so a hang there
+// points at the machine_config bridge. Asserting >= 180 (the clamp floor) is
 // strictly stronger than > 0 and viewport-safe: Desktop Chrome's 720px viewport
 // yields 40vh = 288, so clamp resolves to 288 there and never below 180.
 //
@@ -74,11 +76,6 @@ async function openFactoryPanel(page: Page): Promise<void> {
 }
 
 test.describe('Factory editor renders at a definite height (FEEL-01 / F4)', () => {
-  test('selecting a Factory node mounts the ConfigPanel with the Factory heading (the answered machine_config bridge)', async ({
-    page,
-  }) => {
-    await openFactoryPanel(page);
-  });
 
   test('the CodeMirror editor renders at the clamp floor: boundingBox height >= 180', async ({
     page,

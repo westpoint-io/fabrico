@@ -28,6 +28,13 @@ import { PORT_STATUS } from '../src/chrome/configCopy';
 // in the packet: items at slots behind an empty head slot (`moving`), items packed
 // from the head slot with the head on open floor (`backed up`), no items (`idle`).
 // On the wire `arrival_tick` IS the slot index, slot 0 the head.
+//
+// The cases left: backed up, not connected and idle, each with its glyph tint; a
+// later packet changing only the items updating the word, with the remove control
+// holding its column through every word as a step; an unresolvable dock reading
+// not connected; and each role's glyph. A flowing belt reading moving is read on the
+// real host by the live inspector-words spec. The glyph tint is picked by flow state
+// alone (`portFlowVisual` takes no role), so the idle case covers an idle Fault exit.
 
 /** A FACTORY (kind 2, 3x3) at (10,8): In (10,9) W, Out (12,9) E, Fault (11,10) S.
  *  The same fixture geometry as panel-io.spec.ts / port-gestures.spec.ts. */
@@ -73,17 +80,6 @@ const outBelt = (itemCount: number): InjectBelt => ({
 const jammedOutBelt = (itemCount: number): InjectBelt => ({
   ...outBelt(0),
   itemSlots: Array.from({ length: itemCount }, (_, i) => i),
-});
-
-/** A belt draining the Factory's FAULT nub - addressed by the 65535 sentinel. */
-const faultBelt = (itemCount: number): InjectBelt => ({
-  id: 101,
-  tiles: [
-    [11, 11],
-    [11, 12],
-  ],
-  itemSlots: Array.from({ length: itemCount }, (_, i) => SLOTS - itemCount + i),
-  docks: [{ end: 'Tail', node: FACTORY.id, port: 65535 }],
 });
 
 /**
@@ -149,24 +145,6 @@ async function tokenColor(page: Page, token: string): Promise<string> {
 }
 
 test.describe('Config panel live per-port flow (PANEL-04)', () => {
-  test('a docked Out belt carrying items behind an empty head slot reads "moving" in the item accent, with no count', async ({
-    page,
-  }) => {
-    await selectFactory(page, [outBelt(3)]);
-
-    const out = row(page, 'Output - Item');
-    // The word is the load-bearing cue - text first, colour second.
-    await expect(out).toContainText(PORT_STATUS.moving);
-    // ...and it is the row's ACCESSIBLE NAME too, so a screen reader hears the
-    // flow without ever reaching the (aria-hidden) glyph.
-    await expect(out).toHaveAttribute('aria-label', `Output - Item, ${PORT_STATUS.moving}`);
-    // No count anywhere in the row: three items are on the belt, and no digit is shown.
-    expect(await out.innerText()).not.toMatch(/\d/);
-
-    expect(await colorOf(indicator(out))).toBe(await tokenColor(page, '--fab-accent-item'));
-    // The word itself is ink (UI-SPEC 8.5); only the glyph carries the accent.
-    expect(await colorOf(out.getByText(PORT_STATUS.moving, { exact: true }))).toBe(await tokenColor(page, '--fab-ink'));
-  });
 
   test('a belt packed from its head slot with its head on open floor reads "backed up", never moving', async ({
     page,
@@ -206,28 +184,11 @@ test.describe('Config panel live per-port flow (PANEL-04)', () => {
     expect(await colorOf(indicator(out))).toBe(await tokenColor(page, '--fab-ink'));
   });
 
-  test('an idle Fault exit is never the destructive colour (RENDER-04)', async ({ page }) => {
-    // Both flavours of idle fault: docked-but-empty AND unconnected. Neither may
-    // read as a live alarm - `--fab-destructive` belongs to the error row alone.
-    await selectFactory(page, [faultBelt(0)]);
-
-    const destructive = await tokenColor(page, '--fab-destructive');
-    const fault = row(page, 'Fault - Item');
-    await expect(fault).toContainText(PORT_STATUS.idle);
-    expect(await colorOf(indicator(fault))).toBe(await tokenColor(page, '--fab-ink'));
-    expect(await colorOf(indicator(fault))).not.toBe(destructive);
-
-    // ...and the SAME row with no belt at all.
-    await page.reload();
-    await selectFactory(page);
-    const bare = row(page, 'Fault - Item');
-    await expect(bare).toContainText(PORT_STATUS.notConnected);
-    expect(await colorOf(indicator(bare))).not.toBe(destructive);
-  });
-
   test('a later packet that changes ONLY the items updates the status word: moving, backed up, idle', async ({
     page,
   }) => {
+    // Two parts, 30 s each by default: the status word, then the remove control's column.
+    test.setTimeout(60_000);
     const h = await selectFactory(page, [outBelt(1)]);
     const out = row(page, 'Output - Item');
     await expect(out).toHaveAttribute('aria-label', `Output - Item, ${PORT_STATUS.moving}`);
@@ -250,6 +211,58 @@ test.describe('Config panel live per-port flow (PANEL-04)', () => {
     // The port TOPOLOGY never changed across all three packets: the list is
     // still the same three rows in the same order (no full-section churn).
     await expect(portsSection(page).getByRole('listitem')).toHaveCount(3);
+
+    await test.step('the remove control holds its COLUMN as the flow status changes underneath it', async () => {
+      // 51-UI-REVIEW fix 1. The remove button was the control line's last child
+      // with no `justify-content`, so its x was `indicator + label + status` - and
+      // the status is the one span in the row whose width MOVES. It re-derives at
+      // ~10Hz and swaps between `idle` (4 chars), `moving` (6), `backed up` (9) and
+      // `not connected` (13), so a DESTRUCTIVE control would slide ~70px between
+      // states. (Until phase 91 the count word also twitched by a character every
+      // time a running belt crossed ten items.)
+      //
+      // The whole state space is driven here on ONE page through live diff packets
+      // - the same path the poll really takes - and the button must not move by a
+      // single pixel across any of it.
+      // Its own fresh page and board: the packets below restart at tick 2.
+      await page.reload();
+      const h = await selectFactory(page, [outBelt(3)]);
+      const out = row(page, 'Output - Item');
+      const btn = portsSection(page).getByRole('button', { name: 'Remove output 1' });
+
+      /** The button's x once the row is showing `status`. */
+      const xAt = async (status: string): Promise<number> => {
+        await expect(out).toHaveAttribute('aria-label', `Output - Item, ${status}`);
+        return (await btn.boundingBox())!.x;
+      };
+
+      const atMoving = await xAt(PORT_STATUS.moving);
+      h.inject(buildPacket({ tick: 2, full: false, belts: [jammedOutBelt(8)] }));
+      const atBacked = await xAt(PORT_STATUS.backedUp);
+      // The slide: the belt drains, then detaches entirely (same belt id, no docks) -
+      // `idle` and `not connected` are the extremes of the range.
+      h.inject(buildPacket({ tick: 3, full: false, belts: [outBelt(0)] }));
+      const atIdle = await xAt(PORT_STATUS.idle);
+      h.inject(
+        buildPacket({
+          tick: 4,
+          full: false,
+          belts: [{ ...outBelt(0), docks: [] }],
+        }),
+      );
+      const atUnconnected = await xAt(PORT_STATUS.notConnected);
+
+      expect(
+        [atBacked, atIdle, atUnconnected],
+        'the destructive control never moves as the status re-derives',
+      ).toEqual([atMoving, atMoving, atMoving]);
+
+      // ...and it is pinned to the row's RIGHT edge, which is what makes that
+      // column independent of every string to its left.
+      const rowBox = (await out.boundingBox())!;
+      const btnBox = (await btn.boundingBox())!;
+      expect(btnBox.x + btnBox.width).toBeCloseTo(rowBox.x + rowBox.width, 0);
+    });
   });
 
   test('an unresolvable dock value degrades to "not connected" instead of throwing', async ({
@@ -277,58 +290,6 @@ test.describe('Config panel live per-port flow (PANEL-04)', () => {
     await expect(out).toContainText(PORT_STATUS.notConnected);
     expect(await colorOf(indicator(out))).toBe(await tokenColor(page, '--fab-outline'));
     expect(errors, 'a hostile dock value must never throw into the renderer').toEqual([]);
-  });
-
-  test('the remove control holds its COLUMN as the flow status changes underneath it', async ({
-    page,
-  }) => {
-    // 51-UI-REVIEW fix 1. The remove button was the control line's last child
-    // with no `justify-content`, so its x was `indicator + label + status` - and
-    // the status is the one span in the row whose width MOVES. It re-derives at
-    // ~10Hz and swaps between `idle` (4 chars), `moving` (6), `backed up` (9) and
-    // `not connected` (13), so a DESTRUCTIVE control would slide ~70px between
-    // states. (Until phase 91 the count word also twitched by a character every
-    // time a running belt crossed ten items.)
-    //
-    // The whole state space is driven here on ONE page through live diff packets
-    // - the same path the poll really takes - and the button must not move by a
-    // single pixel across any of it.
-    const h = await selectFactory(page, [outBelt(3)]);
-    const out = row(page, 'Output - Item');
-    const btn = portsSection(page).getByRole('button', { name: 'Remove output 1' });
-
-    /** The button's x once the row is showing `status`. */
-    const xAt = async (status: string): Promise<number> => {
-      await expect(out).toHaveAttribute('aria-label', `Output - Item, ${status}`);
-      return (await btn.boundingBox())!.x;
-    };
-
-    const atMoving = await xAt(PORT_STATUS.moving);
-    h.inject(buildPacket({ tick: 2, full: false, belts: [jammedOutBelt(8)] }));
-    const atBacked = await xAt(PORT_STATUS.backedUp);
-    // The slide: the belt drains, then detaches entirely (same belt id, no docks) -
-    // `idle` and `not connected` are the extremes of the range.
-    h.inject(buildPacket({ tick: 3, full: false, belts: [outBelt(0)] }));
-    const atIdle = await xAt(PORT_STATUS.idle);
-    h.inject(
-      buildPacket({
-        tick: 4,
-        full: false,
-        belts: [{ ...outBelt(0), docks: [] }],
-      }),
-    );
-    const atUnconnected = await xAt(PORT_STATUS.notConnected);
-
-    expect(
-      [atBacked, atIdle, atUnconnected],
-      'the destructive control never moves as the status re-derives',
-    ).toEqual([atMoving, atMoving, atMoving]);
-
-    // ...and it is pinned to the row's RIGHT edge, which is what makes that
-    // column independent of every string to its left.
-    const rowBox = (await out.boundingBox())!;
-    const btnBox = (await btn.boundingBox())!;
-    expect(btnBox.x + btnBox.width).toBeCloseTo(rowBox.x + rowBox.width, 0);
   });
 
   test('each role keeps its own silhouette, and the glyph is hidden from the a11y tree', async ({

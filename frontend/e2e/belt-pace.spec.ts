@@ -24,11 +24,18 @@ import {
 // through a frame naming the wrong belt or carrying the wrong pace, which are the
 // two things this route can most easily get wrong.
 //
+// The cases left: the run count read from both ends of a three-belt run, one Apply
+// on that run sending one frame naming all three belts in flow order, the pace group
+// measured at the 992px minimum, a scoped axe scan of the belt arm, and, at
+// 1024 x 560, the panel a belt press opens (one pace pressed, two port rows) and its
+// Apply row whole while the column scrolls. Apply on a single belt runs on the real
+// host in the live board walk and the live belt-pace spec.
+//
 // ---------------------------------------------------------------------------
 // WHAT THIS FIXTURE PROVES ON ITS OWN, AND WHAT IT DOES NOT (plan 68-06)
 // ---------------------------------------------------------------------------
 //
-// Written in the register `router-panel.spec.ts:44-55` uses for its own
+// Written in the register `router-panel.spec.ts`'s ROUTER_CONFIG docblock uses for its own
 // self-criticism, because the same limitation applies here and an unqualified
 // green would be read as covering more than it does.
 //
@@ -166,77 +173,6 @@ async function selectBelt(page: Page): Promise<Harness> {
   await expect(page.locator('#fab-belt-config')).toBeVisible({ timeout: 10_000 });
   return h;
 }
-
-test.describe('a belt tile press opens the pace panel and Apply lands ONE run frame', () => {
-  test('the panel opens on BELT with exactly one pace pressed, and its two port rows', async ({
-    page,
-  }) => {
-    await selectBelt(page);
-
-    await expect(page.getByRole('heading', { name: 'Belt' })).toBeVisible();
-
-    const group = page.getByRole('group', { name: 'Belt pace' });
-    await expect(group).toBeVisible();
-    await expect(group.getByRole('button')).toHaveCount(5);
-    // EXACTLY ONE pressed, and it is the one the read-back named (ticks 4 -> 125).
-    await expect(group.locator('button[aria-pressed="true"]')).toHaveCount(1);
-    await expect(group.locator('button[aria-pressed="true"]')).toHaveText('125');
-
-    // 74-UI-SPEC 4.1 (LINK-09), INVERTED IN PLACE from the assertion that stood
-    // here: this case used to require NO ports section on a belt, on the 68-UI-SPEC
-    // 3.4 reason that with no `Port` records the section would read
-    // "Inputs / None / Outputs / None" - a false statement about a belt with ends
-    // rather than ports. This phase made that reason false at both ends. A belt
-    // declares two ports (74-02), the section states them, and the artefact that
-    // recorded the old rule is the artefact that proves the new one (74-04's
-    // precedent), on the same board and the same click.
-    await expect(page.getByRole('heading', { name: 'Inputs' })).toHaveCount(1);
-    await expect(page.getByRole('heading', { name: 'Outputs' })).toHaveCount(1);
-    // Two rows, both read through the shipped `portRowLabel`, and NO `None` row -
-    // D-06 gives every belt both records, so the empty-group path is unreachable
-    // here by construction rather than by luck.
-    const ports = page.getByRole('region', { name: 'Ports' });
-    await expect(ports.getByRole('listitem', { name: /^Input - Item,/ })).toHaveCount(1);
-    await expect(ports.getByRole('listitem', { name: /^Output - Item,/ })).toHaveCount(1);
-    await expect(ports.getByRole('listitem', { name: 'None' })).toHaveCount(0);
-    // This belt is docked at NEITHER end, so no Disconnect is offered - which is
-    // also what stops this case passing merely because a section rendered.
-    await expect(ports.getByRole('button', { name: /^Disconnect/ })).toHaveCount(0);
-    // A belt cannot grow a third port through the panel: the core forbids one and
-    // the trust gate rejects one on load.
-    await expect(ports.getByRole('button', { name: '+ Add output' })).toHaveCount(0);
-    await expect(ports.getByRole('button', { name: /^Remove output/ })).toHaveCount(0);
-  });
-
-  test('Apply emits exactly ONE 0xFE frame carrying the belt and the chosen pace', async ({
-    page,
-  }) => {
-    const h = await selectBelt(page);
-
-    const group = page.getByRole('group', { name: 'Belt pace' });
-    // `exact` matters: `250 px per second` CONTAINS `50 px per second`, so a
-    // substring match resolves two segments and Playwright's strict mode fails.
-    await group
-      .getByRole('button', { name: `${PRESSED_LABEL} px per second`, exact: true })
-      .click();
-    // The buffer is dirty, so Apply is live (its guard is `!loading && config`).
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
-
-    await expect.poll(() => h.sent.length).toBe(1);
-    // Settle: `expect.poll(...).toBe(1)` resolves the instant the count first
-    // reaches 1 and would NOT catch a LATE duplicate - which is exactly the shape
-    // an N-frames-per-run implementation produces.
-    await page.waitForTimeout(200);
-    expect(h.sent, 'ONE Apply must emit ONE frame, never one per belt').toHaveLength(1);
-
-    const decoded = decodeRunPace(h.sent[0]);
-    // ALL THREE PARTS, not just the lead byte. A lead-byte-only assertion is green
-    // over a frame naming the wrong belt or the wrong pace.
-    expect(decoded.belts, 'the frame names the clicked belt, and only it').toEqual([BELT_ID]);
-    expect(decoded.ticksPerSlot, 'the frame carries the PRESSED pace').toBe(PRESSED_TICKS);
-    expect(decoded.consumed, 'the frame carries no trailing bytes').toBe(h.sent[0].length);
-  });
-});
 
 // ===========================================================================
 // PLAN 68-06 - the readings only a browser can take
@@ -781,7 +717,7 @@ test.describe('the belt arm passes a scoped axe scan, with contrast really measu
     // (`expect(incomplete).toEqual(anything)` or simply not looking) is an
     // assertion that measures nothing and would silently absorb a future element
     // that goes unjudged for a completely different cause. The phase-65
-    // discipline (`router-panel.spec.ts:695-728`) is to pin the node set AND
+    // discipline (`router-panel.spec.ts`, its scoped axe scan) is to pin the node set AND
     // axe's own reason for each, so a new abstention has to come back here.
     //
     // THE ONE ABSTENTION, AND WHY IT IS SAFE TO ABSTAIN ON IT. axe declines to
@@ -819,10 +755,52 @@ test.describe('the belt arm passes a scoped axe scan, with contrast really measu
 // a rendering fault. The row is sticky at the column's bottom now. Graded on geometry: both
 // buttons sit whole inside the column's visible box, at a height where the column scrolls.
 test.describe('the Apply row stays whole when the panel scrolls (89 review UI-06)', () => {
-  for (const height of [640, 560]) {
-    test(`at 1024 x ${height} the Apply and Revert buttons sit whole inside the panel's visible column`, async ({ page }) => {
-      await page.setViewportSize({ width: 1024, height });
-      await selectBelt(page);
+  // The shorter of the two windows this was measured at (1024 x 640 is the other): the
+  // column scrolls more.
+  const height = 560;
+  test(`at 1024 x ${height} the Apply and Revert buttons sit whole inside the panel's visible column`, async ({ page }) => {
+    // Two parts, 30 s each by default: the panel a belt press opens, then its Apply row.
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 1024, height });
+    await selectBelt(page);
+
+    await test.step('the panel opens on BELT with exactly one pace pressed, and its two port rows', async () => {
+      await expect(page.getByRole('heading', { name: 'Belt' })).toBeVisible();
+
+      const group = page.getByRole('group', { name: 'Belt pace' });
+      await expect(group).toBeVisible();
+      await expect(group.getByRole('button')).toHaveCount(5);
+      // EXACTLY ONE pressed, and it is the one the read-back named (ticks 4 -> 125).
+      await expect(group.locator('button[aria-pressed="true"]')).toHaveCount(1);
+      await expect(group.locator('button[aria-pressed="true"]')).toHaveText('125');
+
+      // 74-UI-SPEC 4.1 (LINK-09), INVERTED IN PLACE from the assertion that stood
+      // here: this case used to require NO ports section on a belt, on the 68-UI-SPEC
+      // 3.4 reason that with no `Port` records the section would read
+      // "Inputs / None / Outputs / None" - a false statement about a belt with ends
+      // rather than ports. This phase made that reason false at both ends. A belt
+      // declares two ports (74-02), the section states them, and the artefact that
+      // recorded the old rule is the artefact that proves the new one (74-04's
+      // precedent), on the same board and the same click.
+      await expect(page.getByRole('heading', { name: 'Inputs' })).toHaveCount(1);
+      await expect(page.getByRole('heading', { name: 'Outputs' })).toHaveCount(1);
+      // Two rows, both read through the shipped `portRowLabel`, and NO `None` row -
+      // D-06 gives every belt both records, so the empty-group path is unreachable
+      // here by construction rather than by luck.
+      const ports = page.getByRole('region', { name: 'Ports' });
+      await expect(ports.getByRole('listitem', { name: /^Input - Item,/ })).toHaveCount(1);
+      await expect(ports.getByRole('listitem', { name: /^Output - Item,/ })).toHaveCount(1);
+      await expect(ports.getByRole('listitem', { name: 'None' })).toHaveCount(0);
+      // This belt is docked at NEITHER end, so no Disconnect is offered - which is
+      // also what stops this case passing merely because a section rendered.
+      await expect(ports.getByRole('button', { name: /^Disconnect/ })).toHaveCount(0);
+      // A belt cannot grow a third port through the panel: the core forbids one and
+      // the trust gate rejects one on load.
+      await expect(ports.getByRole('button', { name: '+ Add output' })).toHaveCount(0);
+      await expect(ports.getByRole('button', { name: /^Remove output/ })).toHaveCount(0);
+    });
+
+    await test.step(`at 1024 x ${height} the Apply and Revert buttons sit whole inside the panel's visible column`, async () => {
       const col = page.locator('#fab-belt-config').locator('xpath=ancestor::*[@data-fab-panel-scroll]');
       const fit = await col.evaluate((el) => {
         const r = el.getBoundingClientRect();
@@ -843,5 +821,5 @@ test.describe('the Apply row stays whole when the panel scrolls (89 review UI-06
         expect(b.bottom, `the button's bottom is inside the column, not cut at the fold (${line})`).toBeLessThanOrEqual(fit.bottom + 0.5);
       }
     });
-  }
+  });
 });

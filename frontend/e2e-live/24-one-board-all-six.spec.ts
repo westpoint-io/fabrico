@@ -443,12 +443,10 @@ const RUN_SINGLE_COPY = 'This run is one belt.';
  * difference is not cosmetic. `69-LIVE-MEASUREMENT.md` section 3 enumerates every
  * button name inside the running `Ports` region and records this one verbatim.
  * `PortsSection.tsx:753` composes the name as `` `${DISCONNECT_LABEL} ${portRowLabel(port)}` ``,
- * so it follows the ROW's own name, which follows the port's ROLE and MEDIUM. The
- * only other proof of this control anywhere - `frontend/e2e/panel-disconnect.spec.ts:223-246`,
- * in the MOCK suite - reads `Disconnect Output - Item`, because its injected
- * fixture docks an OUTPUT. Leg 4 disconnects a belt from a machine's INPUT, so the
- * live name is `Disconnect Input - Item` and the mock string would have MISSED, on
- * the one leg whose entire point is that this control has never had live coverage.
+ * so it follows the ROW's own name, which follows the port's ROLE and MEDIUM. On a
+ * docked OUTPUT row it reads `Disconnect Output - Item`. Leg 4 disconnects a belt
+ * from a machine's INPUT, so the live name is `Disconnect Input - Item`, and the
+ * Output string would have MISSED here.
  */
 const DISCONNECT_CONTROL_NAME = 'Disconnect Input - Item';
 
@@ -1215,14 +1213,10 @@ test.describe('the walk: the done-test on ONE board, from EMPTY', () => {
   // =========================================================================
   //
   // WHAT THIS LEG PROVES THAT NOTHING ELSE IN THE LIVE SUITE DOES. The panel
-  // `Disconnect` control (CONNECT-01) has never been exercised against the real
-  // host. Its only proof anywhere is `frontend/e2e/panel-disconnect.spec.ts:223-246`,
-  // in the MOCK suite, against an injected packet, and what that spec asserts is the
-  // DECODED FRAME the click emits. Live there is no frame to decode - the oracle
-  // reads the model - so this leg makes the claim on the MODEL instead: the specific
-  // dock entry disappears from `SceneFacts.belts[].docks` and then comes back. The
-  // mock assertion is not substituted for and is not weakened; it is a different
-  // claim on a different surface, and both are wanted.
+  // `Disconnect` control (CONNECT-01) had never been exercised against the real
+  // host. Live there is no frame to decode - the oracle reads the model - so this
+  // leg makes the claim on the MODEL: the specific dock entry disappears from
+  // `SceneFacts.belts[].docks` and then comes back.
   //
   // WHY THIS LEG NEVER TOUCHES THE STRANDED-DOCK ALERT RING, said here rather than
   // left to be inferred from an absence. `22-stranded-reconnect.spec.ts` severs its
