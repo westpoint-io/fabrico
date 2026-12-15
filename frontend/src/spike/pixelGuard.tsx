@@ -93,7 +93,8 @@
 //       ONE Pixi Application, RESIZED per drawing - not one per drawing. A browser caps
 //       live WebGL contexts (Chromium at around 16) and silently loses the oldest past
 //       the cap; 36 Applications here corrupted surfaces (a), (c) and (d) and flipped
-//       `data-antialias` to "1". Found by running the suite.
+//       the `data-antialias` readout, since a lost context can't be read. Found by
+//       running the suite.
 //
 //       It commits NO baseline image. Its gate
 //       (`e2e/belt-rail-continuity.spec.ts`) reads pixels back through Pixi's own
@@ -118,12 +119,15 @@
 //       Both walks on the real binary saw a moved cable at 25% show little or none of its
 //       mark: a 2 world px stroke is half a screen pixel there, and with antialias off half
 //       a pixel covers a pixel centre at one origin and none at the origin half a pixel
-//       over. So the surface sweeps origins rather than trusting one camera.
+//       over. So the surface sweeps origins rather than trusting one camera. The canvas
+//       now ships antialiased, where the same half-pixel strip dims to half a pixel's
+//       worth of colour instead of dropping out, so the read is an effective width.
 //
 //       NUMBERS, NOT A PICTURE, for the reason (e) gives: "every position along the run
-//       carries ink" is a count, and a blessed PNG of a vanished line would pass. Per run
-//       it publishes how many device positions along the line (one cell skipped at each
-//       end) carry no ink within 2 device px across of it, as `data-cable-min-zoom` on the
+//       is at least a pixel wide" is a count, and a blessed PNG of a vanished line would
+//       pass. Per run it publishes how many device positions along the line (one cell
+//       skipped at each end) read an effective width under one device pixel within 2
+//       device px across of it, and the least width read, as `data-cable-min-zoom` on the
 //       readout. Its gate is `e2e/cable-min-zoom.spec.ts`; it commits no baseline image.
 //
 //       IT CARRIES ITS OWN FAILING CONTROL IN THE SAME RUN (the (e) precedent). Every
@@ -408,9 +412,10 @@ const RAIL_SCALES: readonly number[] = [0.75, 0.8, 0.85, 0.9, 0.95, 1];
  *
  * Probed once, outside the six gate scales, for the low-zoom tread: at DPR 1 this quantum
  * makes the 2 world px tread band half a device pixel, which with antialiasing off covers
- * no pixel centre. The tread now floors its band at one device pixel
- * (`beltGeometry.ts treadBandAt`), and this probe is where that is measured. Below the
- * LOD cut it is the bold tick's band, which is what a player actually sees at that zoom.
+ * no pixel centre and with it on dims to half a pixel. The tread now floors its band at
+ * one device pixel (`beltGeometry.ts treadBandAt`), and this probe is where that is
+ * measured. Below the LOD cut it is the bold tick's band, which is what a player actually
+ * sees at that zoom.
  */
 const RAIL_MIN_ZOOM_CLAMP = 0.25;
 
@@ -425,18 +430,28 @@ const RAIL_MIN_ZOOM_CLAMP = 0.25;
  */
 const RAIL_TILES = 10;
 
-/** One rail band's continuity, as counts. No image, no threshold, no eyeball. */
+/**
+ * One rail band's continuity, as counts. No image, no eyeball.
+ *
+ * Read from COVERAGE, because the canvas is antialiased: a band thinner than a device
+ * pixel no longer drops out, it reads as a partly covered row. Each device column's
+ * EFFECTIVE width is the sum, over the band's rows, of each pixel's coverage between the
+ * lane fill and the rail ink (see {@link coverageOf}). A column is FULL when that sum is
+ * at least one device pixel, less {@link BLEND_ROUNDING}; the defect is a column under it.
+ */
 interface RailBandReport {
-  /** Whether the band was drawn ANYWHERE across the run. */
+  /** Whether any pixel of the band carries coverage of at least {@link FRINGE_MIN}. */
   readonly present: boolean;
-  /** The device rows the band actually occupies. */
+  /** The device rows holding a pixel with coverage of at least {@link FRINGE_MIN}. */
   readonly rows: readonly number[];
-  /** How many device columns carry the band. */
+  /** How many device columns are FULL: effective width at least one device pixel. */
   readonly columns: number;
   /** The canvas width in device columns, so `columns` reads as a fraction. */
   readonly total: number;
-  /** Uncovered columns strictly BETWEEN the first and last covered one. */
+  /** Columns that are not full, strictly BETWEEN the first and last full one. */
   readonly gaps: number;
+  /** The least effective width over every column of the canvas, in device px. */
+  readonly minWidth: number;
 }
 
 /**
@@ -447,8 +462,9 @@ interface RailBandReport {
  * canvas. Through a bend the rails are ARCS, so most columns of a corner cell carry no
  * ink on the straight's rows by construction and a whole-canvas count would report a
  * gap that is not one. The defect being gated is a SEAM defect, so the probe is the
- * seam: a three-device-pixel window centred on each join, on each lane, which must be
- * fully inked. The corner-to-corner join is the hard case - no straight neighbour
+ * seam: a three-device-pixel window centred on each join, on each lane, where every
+ * position must read an effective width of at least one device pixel. The
+ * corner-to-corner join is the hard case - no straight neighbour
  * overhangs it - and it is exactly what the swept-extension term exists for.
  */
 interface SeamReport {
@@ -456,10 +472,14 @@ interface SeamReport {
   readonly index: number;
   /** Which axis flow runs along at this join. */
   readonly flow: 'x' | 'y';
-  /** Inked device pixels of the 3-wide window, on the negative-normal lane. */
+  /** FULL positions of the 3-wide window (effective width at least 1), negative-normal lane. */
   readonly laneA: number;
-  /** Inked device pixels of the 3-wide window, on the positive-normal lane. */
+  /** FULL positions of the 3-wide window (effective width at least 1), positive-normal lane. */
   readonly laneB: number;
+  /** The least effective width across the window on lane A, in device px. */
+  readonly laneAMin: number;
+  /** The least effective width across the window on lane B, in device px. */
+  readonly laneBMin: number;
   /** The window size, so `laneA === window` reads as full coverage. */
   readonly window: number;
 }
@@ -567,38 +587,82 @@ function beltScene(tiles: TileView[]): ReturnType<typeof createSceneState> {
   return scene;
 }
 
-/** How far each channel of a pixel may sit from the rail ink and still count as ink. */
-const RAIL_INK_TOLERANCE = 24;
-const RAIL_INK = [
-  (LOCKED_SKIN.palette.ramp[4] >> 16) & 0xff,
-  (LOCKED_SKIN.palette.ramp[4] >> 8) & 0xff,
-  LOCKED_SKIN.palette.ramp[4] & 0xff,
-] as const;
+type Rgb = readonly [number, number, number];
+
+/** The RGB bytes of a 0xRRGGBB colour. */
+const rgbOf = (c: number): Rgb => [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
 
 /**
- * True when the pixel at byte offset `i` is rail or tread ink: opaque and within
- * {@link RAIL_INK_TOLERANCE} of `ramp[4]` on every channel. Alpha alone no longer
- * separates them, because the lane between the rails is filled (`ramp[1]`) and every
- * lane pixel is opaque; the fill differs from the ink by far more than the tolerance.
+ * Coverage at or above this marks a pixel as part of a band when listing its rows. The
+ * capture set's fringe threshold (`e2e-live/support/boardMeasure.ts FRINGE_MIN`).
  */
-function isRailInk(pixels: Uint8ClampedArray, i: number): boolean {
-  return (
-    pixels[i + 3] > 0 &&
-    Math.abs(pixels[i] - RAIL_INK[0]) <= RAIL_INK_TOLERANCE &&
-    Math.abs(pixels[i + 1] - RAIL_INK[1]) <= RAIL_INK_TOLERANCE &&
-    Math.abs(pixels[i + 2] - RAIL_INK[2]) <= RAIL_INK_TOLERANCE
-  );
+const FRINGE_MIN = 0.1;
+
+/**
+ * How far under one device pixel an effective width may read and still count as one.
+ * Each blended channel is rounded to 8 bits, so a band exactly one pixel wide that
+ * straddles two rows can sum to a hair under 1. The capture set allows the same 0.02
+ * for its antialiased alert ring (`boardMeasure.ts ALERT_BLEND_ROUNDING`).
+ */
+const BLEND_ROUNDING = 0.02;
+
+/**
+ * How far off the floor-to-ink blend (RGB distance) a pixel may sit and still be read as
+ * that blend. Rounding moves a true blend by a unit or two; a pixel of some third colour
+ * (the resting cable under a missing re-route mark, say) sits much further off and reads
+ * as no coverage at all, so it cannot stand in for the ink being measured.
+ */
+const OFF_BLEND_MAX = 12;
+
+/**
+ * The read-back pixel at byte offset `i`, composited over the opaque colour `under`.
+ * Pixi's extract returns PREMULTIPLIED bytes and leaves the canvas background out, so an
+ * untouched pixel reads (0, 0, 0, 0) and composites to `under`.
+ */
+function over(pixels: Uint8ClampedArray, i: number, under: Rgb): Rgb {
+  const k = 1 - pixels[i + 3] / 255;
+  return [pixels[i] + k * under[0], pixels[i + 1] + k * under[1], pixels[i + 2] + k * under[2]];
+}
+
+/**
+ * How far `pixel` sits from `floor` towards `ink`, clamped to [0, 1]; 0 when it sits more
+ * than {@link OFF_BLEND_MAX} off that blend. The capture set's `coverageOf` reading, with
+ * the off-blend check added (that module reads files, so a browser page can't import it).
+ */
+function coverageOf(pixel: Rgb, floor: Rgb, ink: Rgb): number {
+  const d = [ink[0] - floor[0], ink[1] - floor[1], ink[2] - floor[2]];
+  const p = [pixel[0] - floor[0], pixel[1] - floor[1], pixel[2] - floor[2]];
+  const len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+  if (len2 === 0) return 0;
+  const t = Math.min(1, Math.max(0, (p[0] * d[0] + p[1] * d[1] + p[2] * d[2]) / len2));
+  const off = Math.hypot(p[0] - t * d[0], p[1] - t * d[1], p[2] - t * d[2]);
+  return off > OFF_BLEND_MAX ? 0 : t;
+}
+
+/** An effective width, rounded to 3 places so the published numbers read cleanly. */
+const widthOf = (sum: number): number => Math.round(sum * 1000) / 1000;
+
+/** True when an effective width counts as one whole device pixel. */
+const isFull = (width: number): boolean => width >= 1 - BLEND_ROUNDING;
+
+/** The lane fill under the rails, and the rail and tread ink (both `ramp[4]`). */
+const RAIL_FLOOR = rgbOf(LOCKED_SKIN.palette.ramp[1]);
+const RAIL_INK = rgbOf(LOCKED_SKIN.palette.ramp[4]);
+
+/** A pixel's rail coverage: from the lane fill towards the rail ink. */
+function railCoverage(pixels: Uint8ClampedArray, i: number): number {
+  return coverageOf(over(pixels, i, RAIL_FLOOR), RAIL_FLOOR, RAIL_INK);
 }
 
 /**
  * Measure one rail band's continuity from raw RGBA device pixels.
  *
- * A pixel counts as INKED when it reads the rail ink (`isRailInk`), which tells a rail
- * from the lane fill under it. The rail and the tread resolve to the SAME ramp step
- * (`BELT_INK.railRamp` and `.inkRamp` are both 4), so colour cannot separate those two
- * and the separation is by ROW instead: the tread band is a 2 world px strip on the tile
- * centreline, so the rows within `q` device px of the snapped centre are excluded and
- * everything above / below that is the band being measured.
+ * Each column's effective width is the sum of {@link railCoverage} over the band's rows,
+ * which tells a rail from the lane fill under it. The rail and the tread resolve to the
+ * SAME ramp step (`BELT_INK.railRamp` and `.inkRamp` are both 4), so colour cannot
+ * separate those two and the separation is by ROW instead: the tread band is a 2 world px
+ * strip on the tile centreline, so the rows within `q` device px of the snapped centre are
+ * excluded and everything above / below that is the band being measured.
  */
 function measureRailBand(
   pixels: Uint8ClampedArray,
@@ -606,25 +670,33 @@ function measureRailBand(
   height: number,
   rowsOf: (y: number) => boolean,
 ): RailBandReport {
-  const covered: boolean[] = new Array(width).fill(false);
+  const sums: number[] = new Array(width).fill(0);
   const rows: number[] = [];
   for (let y = 0; y < height; y++) {
     if (!rowsOf(y)) continue;
     let any = false;
     for (let x = 0; x < width; x++) {
-      if (isRailInk(pixels, (y * width + x) * 4)) {
-        covered[x] = true;
-        any = true;
-      }
+      const c = railCoverage(pixels, (y * width + x) * 4);
+      sums[x] += c;
+      if (c >= FRINGE_MIN) any = true;
     }
     if (any) rows.push(y);
   }
-  const columns = covered.filter(Boolean).length;
-  const first = covered.indexOf(true);
-  const last = covered.lastIndexOf(true);
+  const widths = sums.map(widthOf);
+  const full = widths.map(isFull);
+  const columns = full.filter(Boolean).length;
+  const first = full.indexOf(true);
+  const last = full.lastIndexOf(true);
   let gaps = 0;
-  if (first >= 0) for (let x = first; x <= last; x++) if (!covered[x]) gaps++;
-  return { present: columns > 0, rows, columns, total: width, gaps };
+  if (first >= 0) for (let x = first; x <= last; x++) if (!full[x]) gaps++;
+  return {
+    present: rows.length > 0,
+    rows,
+    columns,
+    total: width,
+    gaps,
+    minWidth: widths.length > 0 ? Math.min(...widths) : 0,
+  };
 }
 
 /**
@@ -644,7 +716,9 @@ function measureRailBand(
  * scales, so it can reach neither the tread band nor the other rail.
  *
  * The window is THREE device pixels centred on the join, so the probe fails on a gap
- * that is only one pixel wide - which is exactly the size the measured gaps were.
+ * that is only one pixel wide - which is exactly the size the measured gaps were. Each
+ * window position's effective width is the sum of {@link railCoverage} across the search
+ * band; the position is FULL when that is at least one device pixel.
  */
 function measureSeams(
   pixels: Uint8ClampedArray,
@@ -656,8 +730,8 @@ function measureSeams(
   t: number,
 ): SeamReport[] {
   const SEARCH = 2;
-  const inked = (x: number, y: number): boolean =>
-    x >= 0 && y >= 0 && x < width && y < height && isRailInk(pixels, (y * width + x) * 4);
+  const cover = (x: number, y: number): number =>
+    x >= 0 && y >= 0 && x < width && y < height ? railCoverage(pixels, (y * width + x) * 4) : 0;
   // The SNAPPED device centre of a tile - `belts.ts` runs every tile position through
   // `snapToDevicePixel` at this quantum, so this is where the tile actually is.
   const centre = (tile: TileView): { x: number; y: number } => ({
@@ -672,20 +746,33 @@ function measureSeams(
     const flow: 'x' | 'y' = a.x !== b.x ? 'x' : 'y';
     const along = flow === 'x' ? Math.round((a.x + b.x) / 2) : Math.round((a.y + b.y) / 2);
     const across = flow === 'x' ? a.y : a.x;
-    const count = (offset: number): number => {
-      let n = 0;
+    const lane = (offset: number): { full: number; min: number } => {
+      let full = 0;
+      let min = Infinity;
       for (let k = -(WINDOW >> 1); k <= WINDOW >> 1; k++) {
-        let hit = false;
-        for (let s = -SEARCH; s <= SEARCH && !hit; s++) {
+        let sum = 0;
+        for (let s = -SEARCH; s <= SEARCH; s++) {
           const x = flow === 'x' ? along + k : across + offset + s;
           const y = flow === 'x' ? across + offset + s : along + k;
-          if (inked(x, y)) hit = true;
+          sum += cover(x, y);
         }
-        if (hit) n++;
+        const w = widthOf(sum);
+        if (isFull(w)) full++;
+        min = Math.min(min, w);
       }
-      return n;
+      return { full, min };
     };
-    out.push({ index: i, flow, laneA: count(-d), laneB: count(d - t), window: WINDOW });
+    const laneA = lane(-d);
+    const laneB = lane(d - t);
+    out.push({
+      index: i,
+      flow,
+      laneA: laneA.full,
+      laneB: laneB.full,
+      laneAMin: laneA.min,
+      laneBMin: laneB.min,
+      window: WINDOW,
+    });
   }
   return out;
 }
@@ -759,10 +846,9 @@ const CABLE_SCENE_CELLS_W = 9;
 const CABLE_SCENE_CELLS_H = 8;
 
 /**
- * How far either side of the cable's line, in device px, a pixel still counts as the
- * cable's ink. Wide enough to absorb any rasteriser's choice of which pixel a centred
- * one-pixel strip lands on, far narrower than a cell (8 device px at 0.25), so it can
- * reach no other run.
+ * How far either side of the cable's line, in device px, a pixel still counts towards the
+ * cable's effective width. Wide enough to take in every pixel a one-pixel strip can blend
+ * into, far narrower than a cell (8 device px at 0.25), so it can reach no other run.
  */
 const CABLE_SEARCH = 2;
 
@@ -772,8 +858,13 @@ interface CableRunReport {
   readonly axis: 'x' | 'y';
   /** Device positions walked along the run (one cell skipped at each end). */
   readonly positions: number;
-  /** Positions with no ink within CABLE_SEARCH device px across of the line. */
+  /**
+   * Positions whose effective width across the line is under one device pixel: the sum,
+   * over the pixels within CABLE_SEARCH device px of the line, of each one's coverage.
+   */
   readonly gaps: number;
+  /** The least effective width over the run's positions, in device px. */
+  readonly minWidth: number;
 }
 
 /** One drawing of surface (f): one origin, one variant, one state. */
@@ -872,14 +963,16 @@ function cableRuns(
 }
 
 /**
- * Walk one straight run in device px and count the positions with no ink near its line.
+ * Walk one straight run in device px and count the positions under one device pixel wide.
  *
  * One whole cell is skipped at each end of the run, so a corner, a round cap, a nub or a
  * prong can never stand in for the cable. At every device pixel along the run whose
- * centre lies in what is left, the pixels within {@link CABLE_SEARCH} device px across of
- * the line (the world line scaled by the zoom and shifted by the camera origin) are read;
- * none inked is a gap. `inked` reads the RGBA read-back at a byte offset; it carries the
- * state's colour rule (any coverage at rest, the build accent when marked).
+ * centre lies in what is left, the coverage of the pixels within {@link CABLE_SEARCH}
+ * device px across of the line (the world line scaled by the zoom and shifted by the
+ * camera origin) is summed; a sum under one device pixel is a gap. That is the walk's
+ * defect as it shows with antialiasing on: a cable too thin to cover a pixel no longer
+ * drops out, it dims. `cover` reads the RGBA read-back at a byte offset and carries the
+ * state's colour rule (the resting cable at rest, the build accent when marked).
  */
 function measureCableRun(
   width: number,
@@ -887,7 +980,7 @@ function measureCableRun(
   run: { axis: 'x' | 'y'; across: number; lo: number; hi: number },
   ox: number,
   oy: number,
-  inked: (i: number) => boolean,
+  cover: (i: number) => number,
 ): CableRunReport {
   const z = CABLE_MIN_ZOOM;
   const oAlong = run.axis === 'x' ? ox : oy;
@@ -897,20 +990,23 @@ function measureCableRun(
   const line = run.across * z + oAcross;
   let positions = 0;
   let gaps = 0;
+  let minWidth = Infinity;
   for (let t = Math.floor(from); t <= Math.ceil(to); t++) {
     if (t + 0.5 < from || t + 0.5 > to) continue;
     positions++;
-    let hit = false;
-    for (let c = Math.floor(line - CABLE_SEARCH); c <= Math.ceil(line + CABLE_SEARCH) && !hit; c++) {
+    let sum = 0;
+    for (let c = Math.floor(line - CABLE_SEARCH); c <= Math.ceil(line + CABLE_SEARCH); c++) {
       if (Math.abs(c + 0.5 - line) > CABLE_SEARCH) continue;
       const x = run.axis === 'x' ? t : c;
       const y = run.axis === 'x' ? c : t;
       if (x < 0 || y < 0 || x >= width || y >= height) continue;
-      if (inked((y * width + x) * 4)) hit = true;
+      sum += cover((y * width + x) * 4);
     }
-    if (!hit) gaps++;
+    const w = widthOf(sum);
+    if (!isFull(w)) gaps++;
+    minWidth = Math.min(minWidth, w);
   }
-  return { axis: run.axis, positions, gaps };
+  return { axis: run.axis, positions, gaps, minWidth: positions > 0 ? minWidth : 0 };
 }
 
 // --- Surface (g): every machine kind, a faulted Factory and Sink, a working Factory ---
@@ -1137,7 +1233,7 @@ async function boot(): Promise<void> {
   // NAMED RISK, so it is diagnosed rather than discovered. `pixelGuard.tsx` already
   // records (surface (e)) that a browser caps live WebGL contexts - Chromium at around
   // 16 - and SILENTLY LOSES the oldest past the cap, and that building 36 of them
-  // corrupted the other four surfaces and flipped `data-antialias` to "1". This is the
+  // corrupted the other four surfaces and flipped the `data-antialias` readout. This is the
   // SIXTH Application on the page, well inside the cap, but the failure mode corrupts
   // OTHER surfaces: if `operator`, `comet`, `belt-corner` or `pilot` goes red on the
   // commit that added this surface, look HERE first, not at the layer split.
@@ -1365,7 +1461,7 @@ async function boot(): Promise<void> {
   //
   // **THIS IS NOT A TIDINESS CHOICE.** A browser caps live WebGL contexts - Chromium at
   // around 16 - and silently LOSES the oldest ones past the cap. Building 36 here
-  // corrupted the other four pixel-guard surfaces and flipped `data-antialias` to "1",
+  // corrupted the other four pixel-guard surfaces and flipped the `data-antialias` readout,
   // reddening the operator, comet and pilot baselines that this plan does not touch.
   // Found by running the suite, not by reasoning about it. One context, reused.
   const railApp = new Application();
@@ -1508,7 +1604,9 @@ async function boot(): Promise<void> {
     autoStart: false,
   });
   cableBox.appendChild(cableApp.canvas);
-  const buildRgb = LOCKED_SKIN.palette.accents.build;
+  const boardRgb = rgbOf(LOCKED_SKIN.palette.ramp[0]);
+  const cableRgb = rgbOf(LOCKED_SKIN.palette.cable);
+  const buildRgb = rgbOf(LOCKED_SKIN.palette.accents.build);
 
   for (const oy of CABLE_ORIGINS) {
     for (const ox of CABLE_ORIGINS) {
@@ -1538,26 +1636,22 @@ async function boot(): Promise<void> {
             frame: new Rectangle(0, 0, cableW, cableH),
             resolution: 1,
           });
-          // REST: any coverage at all is ink. The extract target is the stage, whose
-          // background is not drawn into the read-back, so an untouched pixel reads alpha
-          // 0 and anything the cable touched differs from the `ramp[0]` substrate.
-          // MARKED: only a pixel that IS the build accent, opaque, counts, so the resting
-          // stroke under the mark cannot stand in for the mark.
-          const inked =
-            state === 'rest'
-              ? (i: number): boolean => pixels[i + 3] > 0
-              : (i: number): boolean =>
-                  pixels[i + 3] === 255 &&
-                  pixels[i] === ((buildRgb >> 16) & 0xff) &&
-                  pixels[i + 1] === ((buildRgb >> 8) & 0xff) &&
-                  pixels[i + 2] === (buildRgb & 0xff);
+          // Each pixel is composited over the `ramp[0]` board the real canvas paints (the
+          // read-back leaves the background out) and read as coverage from the board.
+          // REST: towards the resting cable colour. MARKED: towards the build accent. The
+          // mark is stroked on the cable's own line at the cable's width in the same
+          // Graphics, so a covered sample takes the accent outright; a pixel that is the
+          // resting cable with no mark over it sits off the board-to-accent blend and reads
+          // as no coverage, so the resting stroke cannot stand in for the mark.
+          const ink = state === 'rest' ? cableRgb : buildRgb;
+          const cover = (i: number): number => coverageOf(over(pixels, i, boardRgb), boardRgb, ink);
           cableReports.push({
             ox,
             oy,
             variant,
             state,
             runs: cableRuns(scene).map((run) =>
-              measureCableRun(cableW, cableH, run, ox, oy, inked),
+              measureCableRun(cableW, cableH, run, ox, oy, cover),
             ),
           });
           cableApp.canvas.setAttribute('data-cable-origin', `${ox},${oy}`);
