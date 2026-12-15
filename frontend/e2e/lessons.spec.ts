@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from './support/mockTest';
 import type { HintRect, TutorialProbe } from '../src/chrome/tutorial/TutorialLayer';
 import { EMPTY_FLOOR_HEADING } from '../src/chrome/configCopy';
 import { SHORTCUTS } from '../src/input/shortcuts';

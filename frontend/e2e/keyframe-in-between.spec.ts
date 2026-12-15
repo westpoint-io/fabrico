@@ -1,4 +1,4 @@
-import { test, expect, type ElementHandle, type Page } from '@playwright/test';
+import { test, expect, type ElementHandle, type Page } from './support/mockTest';
 import {
   buildPacket,
   gestureSubject,

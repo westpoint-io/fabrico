@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { buildPacket, mockRenderSocket, waitForBoard, waitForChrome, type InjectNode } from './support/wire';
 
 // chrome-removals.spec.ts (phase 91, plan 91-03): the leftovers the user could see are gone.

@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { nubAnchor } from '../shared/geometry';
 import type { TutorialProbe } from '../src/chrome/tutorial/TutorialLayer';
 import { BELTS_THAT_JOIN } from '../src/tutorial/lessons/beltsThatJoin';

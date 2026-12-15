@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { buildPacket, mockRenderSocket, waitForChrome, waitForBoard } from './support/wire';
 
 // introspection.spec.ts (REND-02, Phase 14-08; re-based on the CURRENT wire in

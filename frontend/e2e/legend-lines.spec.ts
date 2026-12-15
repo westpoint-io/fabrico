@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { buildPacket, mockRenderSocket, screenCellCentre, waitForBoard, waitForChrome, type InjectNode } from './support/wire';
 // The PNG decoder Playwright already bundles (pngjs), the reach palette-grouping.spec uses.
 import { PNG } from 'playwright-core/lib/utilsBundle';

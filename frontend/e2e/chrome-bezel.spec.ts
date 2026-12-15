@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/mockTest';
 // The PNG decoder Playwright already bundles (pngjs) - same reach dpr-crispness.spec
 // uses; no new dependency is added this phase.
 import { PNG } from 'playwright-core/lib/utilsBundle';

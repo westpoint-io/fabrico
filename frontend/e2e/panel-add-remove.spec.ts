@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from './support/mockTest';
 import { PORT_NOTE_NARROWEST_COLS } from '../src/chrome/portNoteWrap';
 import { startFrameSampler, waitForFrames } from './support/frameSampler';
 import {

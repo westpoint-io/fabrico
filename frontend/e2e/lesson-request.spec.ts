@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { ANSWER_A_WEB_REQUEST } from '../src/tutorial/lessons/answerAWebRequest';
 import { phrasePlain } from '../src/tutorial/phrase';
 import { wireNubHitRadiusWorld } from '../src/protocol/ports';

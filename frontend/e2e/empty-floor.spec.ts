@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/mockTest';
 import { buildPacket, mockRenderSocket, waitForBoard, waitForChrome, type InjectBelt, type InjectNode } from './support/wire';
 import { EMPTY_FLOOR_BODY, EMPTY_FLOOR_HEADING } from '../src/chrome/configCopy';
 

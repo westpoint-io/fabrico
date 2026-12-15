@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import type { HintRect } from '../src/chrome/tutorial/TutorialLayer';
 import { CONFIG_NOT_APPLIED_MARKER, CONFIG_NOT_APPLIED_SUFFIX } from '../src/chrome/configCopy';
 import { FACTORY_EDITOR_LABELS } from '../src/chrome/FactoryConfigBody';

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { buildPacket, mockRenderSocket, waitForBoard, waitForChrome, type InjectNode } from './support/wire';
 
 // delete-control-under-chrome.spec.ts (phase 92 review WR-B-04, UI review priority fix 1) - the

@@ -1,4 +1,4 @@
-import { test, expect, type Browser, type Page } from '@playwright/test';
+import { test, expect, type Browser, type Page } from './support/mockTest';
 
 // art-board.spec.ts (BOARD-01, plan 57-01) - the gate on the art board's tracer cell.
 //

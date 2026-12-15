@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/mockTest';
 import { mockRenderSocket, screenCellCentre, waitForChrome } from './support/wire';
 
 // chrome-icons.spec.ts (CHROME-01 / CHROME-02) - the chrome icon proof at the UI edge.

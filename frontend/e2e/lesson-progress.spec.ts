@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from './support/mockTest';
 import { LESSONS } from '../src/tutorial/lessons/index';
 import { YOUR_FIRST_LINE } from '../src/tutorial/lessons/yourFirstLine';
 import { buildPacket, waitForBoard, type Harness, type InjectBelt } from './support/wire';

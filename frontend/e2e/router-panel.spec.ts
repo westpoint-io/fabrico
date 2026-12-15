@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import AxeBuilder from '@axe-core/playwright';
 import { CONFIG_NOT_APPLIED_MARKER } from '../src/chrome/configCopy';
 import {

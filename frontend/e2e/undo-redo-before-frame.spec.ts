@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/mockTest';
 import { CMD, buildPacket, mockRenderSocket, waitForChrome } from './support/wire';
 
 // ---------------------------------------------------------------------------

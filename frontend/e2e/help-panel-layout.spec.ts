@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { buildPacket, mockRenderSocket, waitForBoard, waitForChrome } from './support/wire';
 
 // help-panel-layout.spec.ts (phase 91, plan 91-06, CHROME-11, D-11, UI-SPEC 8.3 and 7.3, walk

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { BELTS_THAT_JOIN } from '../src/tutorial/lessons/beltsThatJoin';
 import { LESSONS } from '../src/tutorial/lessons/index';
 import { noteTokens, type LessonNote } from '../src/tutorial/machine';

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { mockRenderSocket, screenCellCentre, waitForChrome } from './support/wire';
 
 // context-menu.spec.ts (Phase 30-03, IX-08) — the canvas suppresses the native

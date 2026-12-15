@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { CMD, mockRenderSocket, screenCellCentre, waitForChrome } from './support/wire';
 
 // armed-state.spec.ts (Phase 30-03, IX-01/03/06) — the persistent arm-then-act

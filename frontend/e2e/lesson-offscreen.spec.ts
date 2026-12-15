@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import type { HintRect, TutorialProbe } from '../src/chrome/tutorial/TutorialLayer';
 import { MIN_ZOOM } from '../src/render/camera';
 import { CELL, buildPacket, cameraOf, type CameraSnapshot, type Harness } from './support/wire';

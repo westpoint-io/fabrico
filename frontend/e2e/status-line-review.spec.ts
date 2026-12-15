@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import { buildPacket, mockRenderSocket, screenCellCentre, waitForChrome, type InjectNode } from './support/wire';
 
 // status-line-review.spec.ts (phase 90 review fix pass 2) - the page's half of five review findings,

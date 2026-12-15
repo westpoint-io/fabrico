@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import type { HintRect } from '../src/chrome/tutorial/TutorialLayer';
 import { EMPTY_FLOOR_HEADING } from '../src/chrome/configCopy';
 import { DELETE_AND_UNDO } from '../src/tutorial/lessons/deleteAndUndo';

@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page } from './support/mockTest';
 import type { HintRect, TutorialProbe } from '../src/chrome/tutorial/TutorialLayer';
 import { nubAnchor } from '../shared/geometry';
 import { doorstepCell, dropHitRadiusWorld } from '../src/protocol/ports';
