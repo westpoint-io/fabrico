@@ -22,25 +22,26 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 //     The non-emptiness assertion below is worth nothing without the alpha one.
 //   - at least 1% of pixels differ from the substrate, so a cell that tessellated to
 //     nothing fails instead of reporting the cleanest result on the board.
-//   - EVERY pixel is one of LOCKED_SKIN's five named ramp values. This assertion was
+//   - EVERY pixel is one of LOCKED_SKIN's five named ramp values, or a blend of two of
+//     them (see `outsidePalette` below). This assertion was
 //     ADDED after mutation-testing (plan 57-01 task 2, mutation M3) found a real hole:
 //     replacing the draft's paths with a single `fill="none" stroke="none"` path does
 //     NOT produce a blank cell - Pixi's renderChildren sets `noStyle -> fillStyle =
 //     { color: 0 }` and silently paints a SOLID BLACK SQUARE. The ink-ratio assertion
 //     above dutifully counted 576 black pixels as "real artwork" and the whole gate
-//     went green over a cell carrying no artwork at all. A colour allowlist closes it,
-//     and closes two more things for free: a blank cell (ratio 0) and any antialiased
-//     edge, since a blended pixel is by definition not a named ramp value.
-//   - antialias is off, read from the LIVE GL context rather than from the option
+//     went green over a cell carrying no artwork at all. A colour allowlist closes it.
+//     The board is antialiased like the shipped canvas, so a curve's edge pixel is a
+//     blend of the two colours either side of it; the rule accepts that blend and
+//     nothing else. Black is no blend of any two palette colours, since every palette
+//     colour has every channel at 27 or above, so the black square still fails.
+//   - antialias is on, read from the LIVE GL context rather than from the option
 //     Pixi was handed.
 //
 // TWO CONTRACT NOTES, both about how this file is (and is not) gated:
 //
-//   1. `npx tsc --noEmit` typechecks ZERO e2e specs. frontend/tsconfig.json includes
-//      ["scripts","src","shared",...] and NOT "e2e", and Playwright strips types via
-//      babel. The Playwright run is the ONLY gate for this file - do not cite tsc for
-//      it, and do not assume a rename or a bad type here would be caught by the unit
-//      job.
+//   1. `npx tsc --noEmit` typechecks this file's types (frontend/tsconfig.json includes
+//      "e2e"), but Playwright strips types without checking them, and tsc cannot judge a
+//      pixel or a selector. The Playwright run is the gate for what this file reads.
 //   2. Under this harness Playwright's own webServer block is unusable (it spawns
 //      Vite in a detached process group that trips a signal-16 kill). Start Vite
 //      externally on :5173 and run with --config=playwright.mock.reuse.config.ts.
@@ -74,6 +75,55 @@ const RAMP_RGB: readonly string[] = [
   '176,186,203', // ramp[4] #b0bacb - highlight
 ];
 
+/** One distinct `r,g,b` value read off a canvas, and how many pixels carry it. */
+type ColourCount = readonly [string, number];
+
+/**
+ * How far a channel may sit off the blend of two palette colours and still count as that
+ * blend: the 8-bit rounding of the antialiasing resolve.
+ */
+const BLEND_ROUNDING = 1;
+
+/**
+ * THE PALETTE RULE, ONE HELPER FOR ALL FIVE PALETTE TESTS. Counts the pixels whose colour
+ * is not a blend of two colours in `allowed` (a named colour counts as its own blend).
+ *
+ * The board is antialiased like the shipped canvas, so where a curve or a diagonal crosses
+ * a pixel, that pixel takes a mix of the colours either side of it. A pixel passes when
+ * its RGB lies on the straight segment between two allowed colours, within
+ * {@link BLEND_ROUNDING} on every channel. The rule exists to catch Pixi's `noStyle`
+ * black fill being counted as artwork, and it still does: every allowed colour has every
+ * channel at 27 or above (`ramp[0]` is `#1b1f27`), so every blend of two of them does too,
+ * and black (0,0,0) is more than 1 below that on every channel.
+ */
+function outsidePalette(colours: readonly ColourCount[], allowed: readonly string[]): number {
+  const named = allowed.map((k) => k.split(',').map(Number));
+  const onSegment = (p: readonly number[], a: readonly number[], b: readonly number[]): boolean => {
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    const t =
+      len2 === 0
+        ? 0
+        : Math.min(
+            1,
+            Math.max(0, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / len2),
+          );
+    return [0, 1, 2].every((k) => Math.abs(p[k] - (a[k] + t * d[k])) <= BLEND_ROUNDING);
+  };
+  let outside = 0;
+  for (const [key, n] of colours) {
+    const p = key.split(',').map(Number);
+    let blend = false;
+    for (let i = 0; i < named.length && !blend; i++) {
+      for (let j = i; j < named.length && !blend; j++) {
+        if (onSegment(p, named[i], named[j])) blend = true;
+      }
+    }
+    if (!blend) outside += n;
+  }
+  return outside;
+}
+
 /** A cell that is at least this fraction non-substrate is carrying real artwork. */
 const MIN_INK_RATIO = 0.01;
 
@@ -84,8 +134,8 @@ interface CellReadout {
   readonly translucent: number;
   /** Pixels differing from the substrate in any of R, G, B. */
   readonly ink: number;
-  /** Pixels whose RGB is not a named LOCKED_SKIN ramp value. Must be zero. */
-  readonly foreign: number;
+  /** Every distinct `r,g,b` value and its pixel count, for `outsidePalette`. */
+  readonly colours: readonly ColourCount[];
   /** The distinct `r,g,b` values present, most-frequent first - the failure diagnostic. */
   readonly palette: readonly string[];
   /** Total pixels. */
@@ -105,16 +155,14 @@ interface CellReadout {
  */
 async function readTracerCell(page: Page): Promise<CellReadout> {
   await page.locator('#art-board-readout[data-board-ready="1"]').waitFor({ state: 'attached' });
-  return page.locator(TRACER_CELL).evaluate((el, { substrate, ramp }) => {
+  return page.locator(TRACER_CELL).evaluate((el, { substrate }) => {
     const canvas = el as HTMLCanvasElement;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (ctx === null) throw new Error('tracer cell canvas has no 2d context');
     const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const allowed = new Set(ramp);
     const counts = new Map<string, number>();
     let translucent = 0;
     let ink = 0;
-    let foreign = 0;
     let hash = 0x811c9dc5;
     for (let p = 0; p < data.length; p += 4) {
       if (data[p + 3] !== 255) translucent++;
@@ -126,7 +174,6 @@ async function readTracerCell(page: Page): Promise<CellReadout> {
         ink++;
       }
       const key = `${data[p]},${data[p + 1]},${data[p + 2]}`;
-      if (!allowed.has(key)) foreign++;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     for (let i = 0; i < data.length; i++) {
@@ -138,12 +185,12 @@ async function readTracerCell(page: Page): Promise<CellReadout> {
       height: canvas.height,
       translucent,
       ink,
-      foreign,
+      colours: [...counts.entries()],
       palette: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k),
       total: data.length / 4,
       digest: hash.toString(16).padStart(8, '0'),
     };
-  }, { substrate: SUBSTRATE_RGB as unknown as number[], ramp: RAMP_RGB as unknown as string[] });
+  }, { substrate: SUBSTRATE_RGB as unknown as number[] });
 }
 
 test('art board: the SOURCE@1.00 direction-A cell renders end to end', async ({ browser }) => {
@@ -173,16 +220,16 @@ test('art board: the SOURCE@1.00 direction-A cell renders end to end', async ({ 
     ).toBeGreaterThanOrEqual(MIN_INK_RATIO);
 
     expect(
-      { foreign: cell.foreign, palette: cell.palette },
-      "every pixel is a named LOCKED_SKIN ramp value - this is what stops a silent black " +
-        "fill (Pixi's noStyle fallback) from being counted as artwork by the ink ratio above, " +
-        'and it fails on any antialiased edge, since a blended pixel is not a ramp value',
-    ).toEqual({ foreign: 0, palette: cell.palette });
+      { outside: outsidePalette(cell.colours, RAMP_RGB), palette: cell.palette },
+      'every pixel is a LOCKED_SKIN ramp value or a blend of two of them - this is what stops ' +
+        "a silent black fill (Pixi's noStyle fallback) from being counted as artwork by the " +
+        'ink ratio above, while an antialiased edge between two ramp values passes',
+    ).toEqual({ outside: 0, palette: cell.palette });
 
     expect(
       await page.locator('#art-board-readout').getAttribute('data-antialias'),
-      "the board's live WebGL context reports antialias off",
-    ).toBe('0');
+      "the board's live WebGL context reports antialiasing on",
+    ).toBe('1');
 
     expect(
       await page.locator('#art-board-readout').getAttribute('data-context-lost'),
@@ -325,8 +372,8 @@ interface SlateCell {
   readonly translucent: number;
   /** Fraction of pixels differing from the substrate. Must be >= 1%. */
   readonly inkRatio: number;
-  /** Pixels whose RGB is not a named LOCKED_SKIN value. Must be zero. */
-  readonly foreign: number;
+  /** Every distinct `r,g,b` value and its pixel count, for `outsidePalette`. */
+  readonly colours: readonly ColourCount[];
   /** The distinct `r,g,b` values present, most-frequent first - the failure diagnostic. */
   readonly palette: readonly string[];
   /** The measured backing store, as `WxH`. */
@@ -374,8 +421,8 @@ interface SlateReadout {
  * artwork. That trap has now bitten three separate gates in this phase (57-01 M3,
  * 57-04 M4, and 57-06 M2 below, where the whole ten-test board suite went green over a
  * TEE cell carrying a black square instead of a drawing). The allowlist is the only
- * assertion that catches it, and it catches a blank cell and any antialiased edge for
- * free, since a blended pixel is by definition not a named value.
+ * assertion that catches it, and it catches a blank cell for free. The board is
+ * antialiased, so `outsidePalette` accepts a blend of two allowed colours and nothing else.
  *
  * WIDENED DELIBERATELY, ONCE, WITH THE REASON RECORDED - 57-01's carried concern asked
  * for exactly this rather than for the assertion to be dropped when TODAY arrived.
@@ -384,8 +431,8 @@ interface SlateReadout {
  * therefore the only honest thing the TODAY x ENDPOINT cell can draw. MEASURED on the
  * clean tree, the entire 135-cell board uses exactly these six values and nothing else:
  * ramp[2] `59,66,80` appears in TODAY only (the baked chassis fill) and electric in the
- * three endpoint cells only. Zero blended pixels anywhere - that is what antialias-off
- * looks like at the byte level, across every cell rather than across one.
+ * three endpoint cells only. That count was taken with antialiasing off, when no pixel
+ * was a blend; with it on, edge pixels are blends of these six.
  *
  * Mirrored as literals, never imported: this spec is not typechecked (see the header),
  * and an assertion that read the board's own module would agree with a broken board by
@@ -416,12 +463,11 @@ const DIGEST_SAMPLES: readonly string[] = [
 async function readSlate(page: Page): Promise<SlateReadout> {
   await page.locator('#art-board-readout[data-board-ready="1"]').waitFor({ state: 'attached' });
   return page.evaluate(
-    ({ substrate, footprints, unit, samples, allowed }) => {
+    ({ substrate, footprints, unit, samples }) => {
       const cellEls = [...document.querySelectorAll('[data-slate-row] [data-cell]')];
       const idOf = (el: Element): string =>
         `${el.getAttribute('data-subject')}@${el.getAttribute('data-zoom')}/${el.getAttribute('data-direction')}`;
 
-      const allowedSet = new Set(allowed);
       const perDirection: Record<string, number> = {};
       const cells: SlateCell[] = [];
       const digests: Record<string, string> = {};
@@ -439,7 +485,7 @@ async function readSlate(page: Page): Promise<SlateReadout> {
         const canvas = el.querySelector('canvas');
         let translucent = 0;
         let inkRatio = 0;
-        let foreign = 0;
+        let colours: Array<[string, number]> = [];
         let palette: string[] = [];
         let size = 'none';
         if (canvas !== null) {
@@ -460,12 +506,12 @@ async function readSlate(page: Page): Promise<SlateReadout> {
               differing++;
             }
             const rgb = `${data[p]},${data[p + 1]},${data[p + 2]}`;
-            if (!allowedSet.has(rgb)) foreign++;
             counts.set(rgb, (counts.get(rgb) ?? 0) + 1);
           }
           inkRatio = differing / (data.length / 4);
+          colours = [...counts.entries()];
           // The observed palette is carried on EVERY cell, not only on a failing one:
-          // a foreign-pixel failure is undiagnosable without it, and a second run to
+          // an off-palette failure is undiagnosable without it, and a second run to
           // collect it is a second chance for the board to render differently.
           palette = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
           if (samples.includes(id)) {
@@ -489,7 +535,7 @@ async function readSlate(page: Page): Promise<SlateReadout> {
           text: (el as HTMLElement).innerText.trim(),
           translucent,
           inkRatio,
-          foreign,
+          colours,
           palette,
           canvas: size,
           expected,
@@ -568,7 +614,6 @@ async function readSlate(page: Page): Promise<SlateReadout> {
       footprints: SUBJECT_FOOTPRINT as unknown as Record<string, number[]>,
       unit: CELL_UNITS,
       samples: DIGEST_SAMPLES as unknown as string[],
-      allowed: ALLOWED_RGB as unknown as string[],
     },
   );
 }
@@ -669,11 +714,14 @@ test('art board: every slate cell is opaque and non-empty', async ({ browser }) 
     // this line the entire suite passes over a cell carrying no drawing at all.
     expect(
       slate.cells
-        .filter((c) => c.hasCanvas && c.foreign > 0)
-        .map((c) => `${c.id}: ${c.foreign}px outside the palette, observed ${c.palette.join(' ')}`),
-      'every pixel on the board is a named LOCKED_SKIN value - this is what stops a silent black ' +
-        "fill (Pixi's noStyle fallback) being counted as artwork, and it fails on any antialiased " +
-        'edge, since a blended pixel is not a named value',
+        .filter((c) => c.hasCanvas && outsidePalette(c.colours, ALLOWED_RGB) > 0)
+        .map(
+          (c) =>
+            `${c.id}: ${outsidePalette(c.colours, ALLOWED_RGB)}px outside the palette, observed ${c.palette.join(' ')}`,
+        ),
+      'every pixel on the board is a named LOCKED_SKIN value or a blend of two - this is what ' +
+        "stops a silent black fill (Pixi's noStyle fallback) being counted as artwork, while an " +
+        'antialiased edge between two palette colours passes',
     ).toEqual([]);
 
     // A cell with no canvas is only legitimate if it SAYS why, in words a reader can
@@ -1088,8 +1136,8 @@ interface ChannelCell {
   readonly inkRatio: number;
   /** Fraction differing from `#1b1f27`. Only meaningful on the untransformed row. */
   readonly inkRatioVsSubstrate: number;
-  /** Pixels whose RGB is not a named LOCKED_SKIN value. Only checked on `colour`. */
-  readonly foreign: number;
+  /** Every distinct `r,g,b` value and its pixel count, for `outsidePalette`. Only checked on `colour`. */
+  readonly colours: readonly ColourCount[];
   /** The distinct `r,g,b` values present, most-frequent first - the diagnostic. */
   readonly palette: readonly string[];
 }
@@ -1129,9 +1177,8 @@ interface PanelReadout {
 async function readPanel(page: Page): Promise<PanelReadout> {
   await page.locator('#art-board-readout[data-board-ready="1"]').waitFor({ state: 'attached' });
   return page.evaluate(
-    ({ substrate, allowed, channels, directions }) => {
+    ({ substrate, channels, directions }) => {
       const cellEls = [...document.querySelectorAll('[data-channel-cell]')];
-      const allowedSet = new Set(allowed);
       const perDirection: Record<string, number> = {};
       const perChannel: Record<string, number> = {};
       const cells: ChannelCell[] = [];
@@ -1156,7 +1203,7 @@ async function readPanel(page: Page): Promise<PanelReadout> {
         let achromatic = 0;
         let inkRatio = 0;
         let inkRatioVsSubstrate = 0;
-        let foreign = 0;
+        let colours: Array<[string, number]> = [];
         let palette: string[] = [];
         let size = 'none';
         if (canvas !== null) {
@@ -1178,10 +1225,10 @@ async function readPanel(page: Page): Promise<PanelReadout> {
               differing++;
             }
             const rgb = `${data[p]},${data[p + 1]},${data[p + 2]}`;
-            if (!allowedSet.has(rgb)) foreign++;
             counts.set(rgb, (counts.get(rgb) ?? 0) + 1);
           }
           const total = data.length / 4;
+          colours = [...counts.entries()];
           palette = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
           achromatic = achro / total;
           inkRatioVsSubstrate = differing / total;
@@ -1209,7 +1256,7 @@ async function readPanel(page: Page): Promise<PanelReadout> {
           achromatic,
           inkRatio,
           inkRatioVsSubstrate,
-          foreign,
+          colours,
           palette,
         });
       }
@@ -1277,7 +1324,6 @@ async function readPanel(page: Page): Promise<PanelReadout> {
     },
     {
       substrate: SUBSTRATE_RGB as unknown as number[],
-      allowed: ALLOWED_RGB as unknown as string[],
       channels: CHANNEL_ORDER as unknown as string[],
       directions: ['TODAY', 'A', 'B', 'C', 'D'],
     },
@@ -1395,11 +1441,14 @@ test('art board: every channel cell is opaque and non-empty', async ({ browser }
     // colour cell first, by construction.
     expect(
       panel.cells
-        .filter((c) => c.channel === 'colour' && c.foreign > 0)
-        .map((c) => `${c.id}: ${c.foreign}px outside the palette, observed ${c.palette.join(' ')}`),
-      'every pixel of the untransformed row is a named LOCKED_SKIN value - the transformed rows ' +
-        "are derived from these bytes, so this is what stops Pixi's silent black fill from " +
-        'being counted as artwork anywhere on the panel',
+        .filter((c) => c.channel === 'colour' && outsidePalette(c.colours, ALLOWED_RGB) > 0)
+        .map(
+          (c) =>
+            `${c.id}: ${outsidePalette(c.colours, ALLOWED_RGB)}px outside the palette, observed ${c.palette.join(' ')}`,
+        ),
+      'every pixel of the untransformed row is a named LOCKED_SKIN value or a blend of two - the ' +
+        "transformed rows are derived from these bytes, so this is what stops Pixi's silent " +
+        'black fill from being counted as artwork anywhere on the panel',
     ).toEqual([]);
 
     // A cell with no artwork must SAY why, in words. Falling through to the
@@ -1643,7 +1692,7 @@ interface LaneCell {
   readonly canvas: string;
   readonly translucent: number;
   readonly inkRatio: number;
-  readonly foreign: number;
+  readonly colours: readonly ColourCount[];
   readonly palette: readonly string[];
 }
 
@@ -1665,7 +1714,7 @@ interface LaneInset {
   readonly canvas: string;
   readonly translucent: number;
   readonly inkRatio: number;
-  readonly foreign: number;
+  readonly colours: readonly ColourCount[];
   readonly palette: readonly string[];
   /** FNV-1a over the whole RGBA buffer. Four identical insets is a FAILURE, not a pass. */
   readonly digest: string;
@@ -1696,8 +1745,7 @@ interface LaneReadout {
 async function readLanes(page: Page): Promise<LaneReadout> {
   await page.locator('#art-board-readout[data-board-ready="1"]').waitFor({ state: 'attached' });
   return page.evaluate(
-    ({ substrate, allowed }) => {
-      const allowedSet = new Set(allowed);
+    ({ substrate }) => {
 
       /**
        * ONE pixel walk, for the artwork cells AND for the magnified insets (WR-02).
@@ -1713,7 +1761,7 @@ async function readLanes(page: Page): Promise<LaneReadout> {
         size: string;
         translucent: number;
         inkRatio: number;
-        foreign: number;
+        colours: Array<[string, number]>;
         palette: string[];
         digest: string;
       } => {
@@ -1723,7 +1771,6 @@ async function readLanes(page: Page): Promise<LaneReadout> {
         const counts = new Map<string, number>();
         let translucent = 0;
         let differing = 0;
-        let foreign = 0;
         // FNV-1a over every byte, alpha included. `Math.imul` keeps the multiply in
         // 32-bit so the digest is stable across engines.
         let hash = 0x811c9dc5;
@@ -1737,7 +1784,6 @@ async function readLanes(page: Page): Promise<LaneReadout> {
             differing++;
           }
           const rgb = `${data[p]},${data[p + 1]},${data[p + 2]}`;
-          if (!allowedSet.has(rgb)) foreign++;
           counts.set(rgb, (counts.get(rgb) ?? 0) + 1);
         }
         for (let i = 0; i < data.length; i++) {
@@ -1748,7 +1794,7 @@ async function readLanes(page: Page): Promise<LaneReadout> {
           size: `${canvas.width}x${canvas.height}`,
           translucent,
           inkRatio: differing / (data.length / 4),
-          foreign,
+          colours: [...counts.entries()],
           palette: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k),
           digest: hash.toString(16),
         };
@@ -1776,7 +1822,7 @@ async function readLanes(page: Page): Promise<LaneReadout> {
           canvas: m?.size ?? 'none',
           translucent: m?.translucent ?? 0,
           inkRatio: m?.inkRatio ?? 0,
-          foreign: m?.foreign ?? 0,
+          colours: m?.colours ?? [],
           palette: m?.palette ?? [],
         });
       }
@@ -1818,7 +1864,7 @@ async function readLanes(page: Page): Promise<LaneReadout> {
             canvas: m.size,
             translucent: m.translucent,
             inkRatio: m.inkRatio,
-            foreign: m.foreign,
+            colours: m.colours,
             palette: m.palette,
             digest: m.digest,
           };
@@ -1844,7 +1890,6 @@ async function readLanes(page: Page): Promise<LaneReadout> {
     },
     {
       substrate: SUBSTRATE_RGB as unknown as number[],
-      allowed: ALLOWED_RGB as unknown as string[],
     },
   );
 }
@@ -1920,12 +1965,15 @@ test('art board: every lane artwork cell is opaque and non-empty', async ({ brow
     // THE BLACK-SQUARE GATE. `fill="none" stroke="none"` does not blank a path - Pixi
     // paints a SOLID BLACK SQUARE that every ink-ratio assertion counts as artwork.
     // That trap has bitten four gates in this milestone; the allowlist is the only
-    // assertion that catches it, and it catches any antialiased edge for free.
+    // assertion that catches it. An antialiased edge between two palette colours passes.
     expect(
       lanes.cells
-        .filter((c) => c.hasCanvas && c.foreign > 0)
-        .map((c) => `${c.id}: ${c.foreign}px outside the palette, observed ${c.palette.join(' ')}`),
-      'every pixel of every lane cell is a named LOCKED_SKIN value',
+        .filter((c) => c.hasCanvas && outsidePalette(c.colours, ALLOWED_RGB) > 0)
+        .map(
+          (c) =>
+            `${c.id}: ${outsidePalette(c.colours, ALLOWED_RGB)}px outside the palette, observed ${c.palette.join(' ')}`,
+        ),
+      'every pixel of every lane cell is a named LOCKED_SKIN value or a blend of two',
     ).toEqual([]);
   } finally {
     await close();
@@ -2071,9 +2119,12 @@ test('art board: every lane inset is opaque, in-palette, non-empty and DIFFERENT
     // artefact.
     expect(
       insets
-        .filter((i) => i.foreign > 0)
-        .map((i) => `${i.lane}: ${i.foreign}px outside the palette, observed ${i.palette.join(' ')}`),
-      'every pixel of every inset is a named LOCKED_SKIN value',
+        .filter((i) => outsidePalette(i.colours, ALLOWED_RGB) > 0)
+        .map(
+          (i) =>
+            `${i.lane}: ${outsidePalette(i.colours, ALLOWED_RGB)}px outside the palette, observed ${i.palette.join(' ')}`,
+        ),
+      'every pixel of every inset is a named LOCKED_SKIN value or a blend of two',
     ).toEqual([]);
 
     // THE ASSERTION THE COLUMN ACTUALLY EXISTS FOR. Four identical insets is the
