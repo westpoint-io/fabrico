@@ -1,19 +1,23 @@
 import { test, expect, type Page } from './support/mockTest';
 import { buildPacket, mockRenderSocket, screenCellCentre, waitForChrome, type InjectNode } from './support/wire';
 
-// status-line-review.spec.ts (phase 90 review fix pass 2) - the page's half of five review findings,
+// status-line-review.spec.ts (phase 90 review fix pass 2) - the page's half of four review findings,
 // driven through the real App against the mock render socket, where the host's timing is built by
-// hand: the packets a playing host streams, the silence while it swaps or writes, its refusal.
+// hand: the packets a playing host streams, the silence while it swaps or writes, its refusal, a
+// host that never speaks again.
 //
-//   WR-B-02  (walk todo 2026-10-24, a Load on a running board flashes Disconnected): while a Load, a
-//            Save, a New or an example the host is working on is in flight, the stall watchdog does
-//            not write `Disconnected - live view frozen` over the silence. A host that never answers
-//            again is still named: a Load by its own cut-off (`Load failed`, then `Disconnected`), a
-//            Save or New after the settle window.
+//   WR-B-02  (walk todo 2026-10-24, a Load on a running board flashes Disconnected): while a Load or
+//            a New the host is working on is in flight, the stall watchdog does not write
+//            `Disconnected - live view frozen` over the silence; a stall after an example's swap is
+//            named at once. A host that never answers again is still named: a Save after the settle
+//            window, a Load by its own cut-off (`Load failed`, then `Disconnected`), as one test.
 //   WR-B-03  (walk todo 2026-10-24, New before Play drops a paused Apply): an edit queued on a paused
-//            board is work the guards ask about, and the guard says the queued edits will be lost.
+//            board is work New and quit ask about, and the guard says the queued edits will be lost.
 //   WR-B-06  a refused Open keeps the `Demo scene` badge (the badge moves on the swap, D-02).
 //   IN-B-04  `.` then Space in one task sends `step` then `resume` (the glyph ref follows at once).
+//
+// The live save and load specs walk a Save on a running board and a paused Open asking first on the
+// real host.
 //
 // The silence is the host's: the mock stops sending packets, exactly what the sim thread does while
 // `load_swap` builds the new board or `do_save` writes the file (the walk measured 1.4 s on the debug
@@ -92,6 +96,7 @@ async function readout(page: Page): Promise<string> {
 
 test.describe('the stall watchdog stands down while the host works on a request (WR-B-02)', () => {
   test('LOAD-SILENCE: a Load on a running board reads Loading through the swap silence, then Loaded', async ({ page }) => {
+    test.setTimeout(60_000);
     const { h, stream } = await bootPlaying(page);
     try {
       await recordReadout(page);
@@ -109,49 +114,24 @@ test.describe('the stall watchdog stands down while the host works on a request 
       const texts = await seen(page);
       console.log(`REVIEW-90 load-silence seen=${JSON.stringify(texts)}`);
       expect(texts.filter((t) => t.includes(DISCONNECTED)), `never Disconnected (${JSON.stringify(texts)})`).toEqual([]);
-    } finally {
-      stream.stop();
-    }
-  });
 
-  test('SAVE-SILENCE: a Save on a running board never reads Disconnected through the write', async ({ page }) => {
-    const { h, stream } = await bootPlaying(page);
-    try {
-      await recordReadout(page);
-      page.once('dialog', (d) => void d.accept('/tmp/review-90-save.fab'));
-      await page.getByTitle('Save (Ctrl+S) - Shift for Save As').click();
-      await expect.poll(() => h.controls.some((c) => c.startsWith('save')), { message: 'the Save went on the wire' }).toBe(true);
-      // The host drains (a packet a tick) until just before `Save requested` fades, then writes
-      // in silence across that fade: the strip must not read the fade as a dropped stream.
-      await page.waitForTimeout(AUTOCLEAR_MS - 1_500);
-      stream.silence();
-      // The stall is seen 800 ms in, before the fade at 4 s; the host speaks again after it.
-      await page.waitForTimeout(2_000);
-      stream.speak();
-      await page.waitForTimeout(500);
-      const texts = await seen(page);
-      console.log(`REVIEW-90 save-silence seen=${JSON.stringify(texts)}`);
-      expect(texts.filter((t) => t.includes(DISCONNECTED)), `never Disconnected (${JSON.stringify(texts)})`).toEqual([]);
-      expect(await page.locator('[data-fab-disconnected-dim]').count(), 'no stall dim after the write').toBe(0);
-    } finally {
-      stream.stop();
-    }
-  });
-
-  test('NEW-SILENCE: a New on a running board never reads Disconnected through the swap', async ({ page }) => {
-    const { h, stream } = await bootPlaying(page);
-    try {
-      await recordReadout(page);
-      await page.getByRole('button', { name: 'New' }).click();
-      await expect.poll(() => h.controls.includes('new'), { message: 'New went on the wire' }).toBe(true);
-      stream.silence();
-      await page.waitForTimeout(SWAP_SILENCE_MS);
-      h.inject(buildPacket({ tick: 1, full: true, generation: 1, swapFloor: 1 }));
-      stream.speak();
-      await page.waitForTimeout(500);
-      const texts = await seen(page);
-      console.log(`REVIEW-90 new-silence seen=${JSON.stringify(texts)}`);
-      expect(texts.filter((t) => t.includes(DISCONNECTED)), `never Disconnected (${JSON.stringify(texts)})`).toEqual([]);
+      // New stands the watchdog down from its own call site, not the Load's cut-off.
+      await test.step('NEW-SILENCE: a New on a running board never reads Disconnected through the swap', async () => {
+        // The loaded board plays on, long enough for the watchdog to arm again.
+        stream.speak();
+        await page.waitForTimeout(200);
+        await recordReadout(page);
+        await page.getByRole('button', { name: 'New' }).click();
+        await expect.poll(() => h.controls.includes('new'), { message: 'New went on the wire' }).toBe(true);
+        stream.silence();
+        await page.waitForTimeout(SWAP_SILENCE_MS);
+        h.inject(buildPacket({ tick: 1, full: true, generation: 2, swapFloor: 2 }));
+        stream.speak();
+        await page.waitForTimeout(500);
+        const newTexts = await seen(page);
+        console.log(`REVIEW-90 new-silence seen=${JSON.stringify(newTexts)}`);
+        expect(newTexts.filter((t) => t.includes(DISCONNECTED)), `never Disconnected (${JSON.stringify(newTexts)})`).toEqual([]);
+      });
     } finally {
       stream.stop();
     }
@@ -183,7 +163,7 @@ test.describe('the stall watchdog stands down while the host works on a request 
   });
 
   test('DEAD-HOST-SAVE: a Save to a host that never speaks again reads Disconnected after the settle window', async ({ page }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(120_000);
     const { h, stream } = await bootPlaying(page);
     try {
       page.once('dialog', (d) => void d.accept('/tmp/review-90-dead-save.fab'));
@@ -197,30 +177,30 @@ test.describe('the stall watchdog stands down while the host works on a request 
         .poll(() => readout(page), { timeout: SETTLE_WINDOW_MS + 5_000, intervals: [250], message: 'a dead host is still named' })
         .toBe(DISCONNECTED);
       console.log(`REVIEW-90 dead-save named_after_ms=${Date.now() - silentAt}`);
-    } finally {
-      stream.stop();
-    }
-  });
 
-  test('DEAD-HOST-LOAD: a Load to a host that never speaks again reads Load failed, then Disconnected', async ({ page }) => {
-    test.setTimeout(60_000);
-    const { h, stream } = await bootPlaying(page);
-    try {
-      await recordReadout(page);
-      page.once('dialog', (d) => void d.accept('/tmp/review-90-dead-load.fab'));
-      await page.getByTitle('Load a saved factory').click();
-      await expect.poll(() => h.controls.some((c) => c.startsWith('load')), { message: 'the Load went on the wire' }).toBe(true);
-      stream.silence();
-      await expect
-        .poll(() => readout(page), {
-          timeout: SETTLE_WINDOW_MS + AUTOCLEAR_MS + 5_000,
-          intervals: [250],
-          message: 'the Load cut-off, then the stream named down',
-        })
-        .toBe(DISCONNECTED);
-      const texts = (await seen(page)).filter((t) => t !== '');
-      console.log(`REVIEW-90 dead-load seen=${JSON.stringify(texts)}`);
-      expect(texts, 'Loading, then Load failed, then Disconnected').toEqual(['Loading…', 'Load failed', DISCONNECTED]);
+      await test.step('DEAD-HOST-LOAD: a Load to a host that never speaks again reads Load failed, then Disconnected', async () => {
+        // The host speaks again first, so the Load starts from a live stream, as a fresh boot does.
+        stream.speak();
+        await expect
+          .poll(() => readout(page), { message: 'the stream is back, so Disconnected clears' })
+          .not.toBe(DISCONNECTED);
+        await page.waitForTimeout(200);
+        await recordReadout(page);
+        page.once('dialog', (d) => void d.accept('/tmp/review-90-dead-load.fab'));
+        await page.getByTitle('Load a saved factory').click();
+        await expect.poll(() => h.controls.some((c) => c.startsWith('load')), { message: 'the Load went on the wire' }).toBe(true);
+        stream.silence();
+        await expect
+          .poll(() => readout(page), {
+            timeout: SETTLE_WINDOW_MS + AUTOCLEAR_MS + 5_000,
+            intervals: [250],
+            message: 'the Load cut-off, then the stream named down',
+          })
+          .toBe(DISCONNECTED);
+        const texts = (await seen(page)).filter((t) => t !== '');
+        console.log(`REVIEW-90 dead-load seen=${JSON.stringify(texts)}`);
+        expect(texts, 'Loading, then Load failed, then Disconnected').toEqual(['Loading…', 'Load failed', DISCONNECTED]);
+      });
     } finally {
       stream.stop();
     }
@@ -284,19 +264,6 @@ test.describe('an edit queued on a paused board is work the guards ask about (WR
 
   for (const [label, open, heading] of [
     ['New', (p: Page) => p.getByRole('button', { name: 'New' }).click(), 'Start a new board?'],
-    [
-      'Open',
-      (p: Page) => p.getByTitle('Load a saved factory').click(),
-      'Open another board?',
-    ],
-    [
-      'an example',
-      async (p: Page) => {
-        await p.getByRole('button', { name: 'Examples' }).click();
-        await p.getByRole('button', { name: 'Load order processing' }).click();
-      },
-      'Load an example?',
-    ],
   ] as const) {
     test(`QUEUED-GUARD: paused, a Place queued, ${label} asks first and names the queued edits`, async ({ page }) => {
       const { h, stream } = await bootPlaying(page);

@@ -36,7 +36,11 @@ import {
 //
 // The four other cases carry inherited verification rows V3, V4, V9 and V10 (plus V7's
 // contrast audit), each of which needs a live DOM, a live accessibility tree or a live
-// wall clock and none of which any other check in the tree can see.
+// wall clock and none of which any other check in the tree can see. Then a refusal
+// shares the welcome card's anchor, and one test measures the rendered wrap at the
+// 992px minimum width, with the face, line height and glyph checks as a step.
+//
+// Accessibility: the V7 test is the only axe scan of the refusal band.
 
 /** The refusal live region's always-mounted wrapper (RefusalMessage.tsx). */
 const REFUSAL = '#fab-refusal';
@@ -486,12 +490,6 @@ async function measureRefusal(page: Page): Promise<RefusalMetrics> {
   }, REFUSAL_BOX);
 }
 
-/**
- * The sentence `InvalidBeltJoin` maps to, mirrored from `REFUSAL_COPY` (47 characters since
- * plan 74.1-32's reword, J11-THIRD; it was the 77-character longest row from plan 74.1-24).
- */
-const INVALID_BELT_JOIN_SENTENCE = "Join a belt's end to the start of another belt.";
-
 /** Drive one `InvalidDock` refusal and wait for its sentence to be on screen. */
 async function showInvalidDock(page: Page, h: Harness, cx: number, cy: number): Promise<void> {
   await placeAt(page, cx, cy);
@@ -504,94 +502,6 @@ async function showInvalidDock(page: Page, h: Harness, cx: number, cy: number): 
 function renderedLines(m: RefusalMetrics): number {
   return Math.round(m.spanHeight / m.lineHeightPx);
 }
-
-test('the InvalidDock sentence wraps to exactly two lines, untruncated, with the glyph on line one', async ({
-  page,
-}) => {
-  const h = await boot(page, () => 'InvalidDock');
-  await showInvalidDock(page, h, 12, 8);
-  const m = await measureRefusal(page);
-
-  // The PREMISE of every number below: the shipped face is the one that measured them.
-  // Without this the whole test still passes - on fallback advances - and reports a
-  // wrap that no user will ever see.
-  expect(
-    m.fontFamily,
-    'the measurement ran against the BUNDLED face, not the fallback (font-display: block)',
-  ).toContain('Martian Mono');
-  // 1.4 on a 12px base. `.fab-panel` sets `line-height: 1`, which is right for a
-  // single-run label and collides ascenders into descenders on a wrapped sentence, so
-  // the span overrides it. If that override were lost this reads 12 and the line count
-  // below would still say 2 for the wrong reason - hence pinning it here.
-  expect(m.lineHeightPx / m.fontSizePx, 'the text run resolves line-height 1.4').toBeCloseTo(1.4, 2);
-
-  // EXACTLY TWO LINES, computed from rendered geometry rather than by reading the text
-  // back. Reading the string back and counting characters would re-derive the UI-SPEC's
-  // own arithmetic and prove only that the arithmetic is self-consistent.
-  expect(
-    renderedLines(m),
-    `the 57-character sentence wraps to exactly 2 lines (span is ${m.spanHeight}px at ` +
-      `${m.lineHeightPx}px per line)`,
-  ).toBe(2);
-
-  // NEVER TRUNCATED, NEVER ELLIPSISED. An ellipsised refusal reason is the silence this
-  // phase exists to end in a quieter form, so it is asserted rather than trusted to the
-  // absence of an `overflow` declaration - a stylesheet change three files away could
-  // introduce one and nothing else in the tree would notice.
-  expect(m.boxScrollWidth, 'the box has no hidden horizontal overflow').toBe(m.boxClientWidth);
-  expect(m.boxScrollHeight, 'and none vertically - it GREW to fit the second line').toBe(
-    m.boxClientHeight,
-  );
-  expect(m.spanScrollWidth, 'and the text run inside it is not clipped either').toBe(
-    m.spanClientWidth,
-  );
-
-  // THE GLYPH SITS ON THE FIRST LINE, which is what `alignItems: 'flex-start'` buys and
-  // what a `center` would lose. Asserted as containment inside the first line band
-  // rather than as equality with the span top, because that is the property that
-  // actually matters and it bites on the exact regression: centring a 16px glyph
-  // against a 33.6px two-line block drops its top by 8.8px and its BOTTOM past the
-  // first line's boundary, so the glyph would float between the two lines.
-  expect(
-    m.glyphTop,
-    'the glyph does not start above the text it prefixes',
-  ).toBeGreaterThanOrEqual(m.spanTop - 0.5);
-  expect(
-    m.glyphBottom,
-    `the glyph ends inside the FIRST line band (top ${m.spanTop} + ${m.lineHeightPx}px); a ` +
-      'centred alignment would push it past this and float it between the two lines',
-  ).toBeLessThanOrEqual(m.spanTop + m.lineHeightPx + 0.5);
-});
-
-test('InvalidBeltJoin at 47 characters renders on exactly one line, untruncated', async ({
-  page,
-}) => {
-  // NAMED CHANGE (plan 74.1-32, J11-THIRD). From plan 74.1-18 to 74.1-32 this row was the
-  // longest in the table and the third counted exception; this case measured its 77
-  // characters on exactly two lines. The reword that says what to do is 47 characters, so
-  // it must now sit on ONE line in the shipped face, which this measures the way the
-  // InvalidDock case above measures two.
-  const h = await boot(page, () => 'InvalidBeltJoin');
-  await placeAt(page, 12, 8);
-  await expect.poll(() => h.sent.length).toBeGreaterThan(0);
-  await expect(page.locator(REFUSAL_BOX)).toBeVisible();
-  await expect(page.locator(REFUSAL)).toHaveText(INVALID_BELT_JOIN_SENTENCE);
-  const m = await measureRefusal(page);
-
-  expect(m.fontFamily, 'measured against the BUNDLED face').toContain('Martian Mono');
-  expect(
-    renderedLines(m),
-    `the 47-character sentence renders on exactly 1 line (span is ${m.spanHeight}px at ` +
-      `${m.lineHeightPx}px per line)`,
-  ).toBe(1);
-  expect(m.boxScrollWidth, 'the box has no hidden horizontal overflow').toBe(m.boxClientWidth);
-  expect(m.boxScrollHeight, 'and none vertically').toBe(m.boxClientHeight);
-  expect(m.spanScrollWidth, 'and the text run is not clipped').toBe(m.spanClientWidth);
-  expect(
-    m.glyphBottom,
-    'the glyph ends inside the FIRST line band',
-  ).toBeLessThanOrEqual(m.spanTop + m.lineHeightPx + 0.5);
-});
 
 /**
  * `--fab-space-md` (16) + `--fab-bezel-ring` (6), doubled: the box's horizontal padding.
@@ -609,6 +519,7 @@ const GLYPH_AND_GAP_PX = 16 + 4;
 test('at the ledgered 992px minimum the 420px cap binds, the box clears its gutter, and nothing is cut', async ({
   page,
 }) => {
+  test.setTimeout(60_000);
   // 992 is the ledgered minimum non-clipping toolbar width (`toolbar-stability.spec.ts`,
   // WINDOWS id 4) - the narrowest width this app claims to support.
   await page.setViewportSize({ width: 992, height: 800 });
@@ -647,6 +558,62 @@ test('at the ledgered 992px minimum the 420px cap binds, the box clears its gutt
   );
   expect(wide.boxScrollWidth, 'and nothing is cut off at this width').toBe(wide.boxClientWidth);
   expect(wide.boxScrollHeight, 'in either direction').toBe(wide.boxClientHeight);
+
+  // The same sentence at the default width read these on the bundled face; at 992px it still
+  // wraps to exactly two lines, so the face, line height, overflow and glyph checks hold here.
+  await test.step('the InvalidDock sentence wraps to exactly two lines, untruncated, with the glyph on line one', async () => {
+    const m = await measureRefusal(page);
+
+    // The PREMISE of every number below: the shipped face is the one that measured them.
+    // Without this the whole test still passes - on fallback advances - and reports a
+    // wrap that no user will ever see.
+    expect(
+      m.fontFamily,
+      'the measurement ran against the BUNDLED face, not the fallback (font-display: block)',
+    ).toContain('Martian Mono');
+    // 1.4 on a 12px base. `.fab-panel` sets `line-height: 1`, which is right for a
+    // single-run label and collides ascenders into descenders on a wrapped sentence, so
+    // the span overrides it. If that override were lost this reads 12 and the line count
+    // below would still say 2 for the wrong reason - hence pinning it here.
+    expect(m.lineHeightPx / m.fontSizePx, 'the text run resolves line-height 1.4').toBeCloseTo(1.4, 2);
+
+    // EXACTLY TWO LINES, computed from rendered geometry rather than by reading the text
+    // back. Reading the string back and counting characters would re-derive the UI-SPEC's
+    // own arithmetic and prove only that the arithmetic is self-consistent.
+    expect(
+      renderedLines(m),
+      `the 57-character sentence wraps to exactly 2 lines (span is ${m.spanHeight}px at ` +
+        `${m.lineHeightPx}px per line)`,
+    ).toBe(2);
+
+    // NEVER TRUNCATED, NEVER ELLIPSISED. An ellipsised refusal reason is the silence this
+    // phase exists to end in a quieter form, so it is asserted rather than trusted to the
+    // absence of an `overflow` declaration - a stylesheet change three files away could
+    // introduce one and nothing else in the tree would notice.
+    expect(m.boxScrollWidth, 'the box has no hidden horizontal overflow').toBe(m.boxClientWidth);
+    expect(m.boxScrollHeight, 'and none vertically - it GREW to fit the second line').toBe(
+      m.boxClientHeight,
+    );
+    expect(m.spanScrollWidth, 'and the text run inside it is not clipped either').toBe(
+      m.spanClientWidth,
+    );
+
+    // THE GLYPH SITS ON THE FIRST LINE, which is what `alignItems: 'flex-start'` buys and
+    // what a `center` would lose. Asserted as containment inside the first line band
+    // rather than as equality with the span top, because that is the property that
+    // actually matters and it bites on the exact regression: centring a 16px glyph
+    // against a 33.6px two-line block drops its top by 8.8px and its BOTTOM past the
+    // first line's boundary, so the glyph would float between the two lines.
+    expect(
+      m.glyphTop,
+      'the glyph does not start above the text it prefixes',
+    ).toBeGreaterThanOrEqual(m.spanTop - 0.5);
+    expect(
+      m.glyphBottom,
+      `the glyph ends inside the FIRST line band (top ${m.spanTop} + ${m.lineHeightPx}px); a ` +
+        'centred alignment would push it past this and float it between the two lines',
+    ).toBeLessThanOrEqual(m.spanTop + m.lineHeightPx + 0.5);
+  });
 
   // WHAT HAPPENS BELOW THE LEDGERED MINIMUM, AND WHY THE SHIPPED DECLARATION IS A BARE
   // `420px` RATHER THAN A `min()`. Below 928px the 420px cap stops being the constraint

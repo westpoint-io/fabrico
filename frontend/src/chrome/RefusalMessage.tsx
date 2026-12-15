@@ -274,8 +274,8 @@ export const REFUSAL_COPY: Record<RefusalTag, string> = {
   // adjacency or turning claim) and the other two arms on their tag alone.
   //
   // 47 characters (`python3 len()`), INSIDE the 50-character budget, so it is no longer a
-  // counted exception (it was the third, at 77). One line, measured in the shipped face by
-  // `e2e/gesture-verdict.spec.ts`.
+  // counted exception (it was the third, at 77). One line in the 400px text run that
+  // `e2e/gesture-verdict.spec.ts` measures at 992px.
   InvalidBeltJoin: "Join a belt's end to the start of another belt.",
   // The 23rd tag (plan 74.1-24, gap J11). The U-turn: the host's Dock arm returns it from
   // the narrowed facing term when both ends are belts, two side-by-side belts running

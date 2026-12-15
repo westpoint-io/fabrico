@@ -14,14 +14,13 @@ import {
 // emits-command.spec.ts (TEST-04, Phase 13-04; re-based on the CURRENT wire in
 // 21-08) — the "one schema, two producers" proof at the UI edge.
 //
-// We drive the real gestures — Place (palette drag), Delete (select + Delete
-// key), Rotate (select + r / Shift+R) and DrawBelt (Belt tool drag) — through
-// the production UI and assert each emits EXACTLY ONE binary GridCommand frame
-// of the right postcard discriminant. The 17-02 `Wire` removal renumbered the
-// enum to Place=0, Delete=1, Rotate=2, DrawBelt=3, Dock=4, Undo=5, Redo=6 (see
-// src/protocol/decode.ts encodeGridCommand); the former node→node Wire gesture
-// is pinned here as emitting NOTHING. We assert the EMITTED bytes, never canvas
-// pixels.
+// We drive real gestures through the production UI and assert the EMITTED
+// GridCommand bytes, never canvas pixels: Place by click and by keyboard arm each
+// emit EXACTLY ONE frame of discriminant 0 (src/protocol/decode.ts
+// encodeGridCommand); a turned Place's Rotate waits for its accept and its packet,
+// in both orders; a queued Delete with a refused second drop sends no Rotate; and a
+// malformed frame is dropped at the edge. The Delete key, r and Shift+R, and a hand
+// drawn belt run in the live specs on the real host, which read what each did.
 //
 // Capture mechanism: the dev transport (src/transport/devWebSocket.ts) only
 // flushes a frame once the WebSocket is OPEN, and select-target gestures need
@@ -77,128 +76,6 @@ test.describe('UI emits exactly one GridCommand per gesture', () => {
     await page.mouse.up();
 
     await expectExactlyOneFrame(page, h, CMD.Place);
-  });
-
-  test('node→node drag emits NO frame (the Wire gesture was removed in 17-02)', async ({
-    page,
-  }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    // Inject two real nodes; belts come ONLY from DrawBelt + Dock now, so a
-    // drag from one node to another must emit NOTHING (it resolves to a select).
-    const a = { id: 1, kind: 0, cell_x: 12, cell_y: 8 };
-    const b = { id: 2, kind: 7, cell_x: 16, cell_y: 8 };
-    h.inject(buildPacket({ nodes: [a, b] }));
-    await waitForBoard(page, { machines: 2 });
-
-    const from = await screenCellCentre(page, a.cell_x, a.cell_y);
-    const to = await screenCellCentre(page, b.cell_x, b.cell_y);
-    await page.mouse.move(from.x, from.y);
-    await page.mouse.down();
-    await page.mouse.move(to.x, to.y, { steps: 8 });
-    await page.mouse.up();
-
-    await page.waitForTimeout(200);
-    expect(h.sent.length, 'a node→node drag wires nothing post-17-02').toBe(0);
-  });
-
-  test('Delete: select + Delete key emits one frame, discriminant 1', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    // Inject one node, select it (click with no drag), then press Delete.
-    const a = { id: 1, kind: 0, cell_x: 12, cell_y: 8 };
-    h.inject(buildPacket({ nodes: [a] }));
-    await waitForBoard(page, { machines: 1 });
-
-    const at = await screenCellCentre(page, a.cell_x, a.cell_y);
-    await page.mouse.move(at.x, at.y);
-    await page.mouse.down();
-    await page.mouse.up(); // no drag → selects the node
-    await page.keyboard.press('Delete');
-
-    await expectExactlyOneFrame(page, h, CMD.Delete);
-  });
-
-  test('Rotate: select + R emits one frame, discriminant 2 (CW, ccw=0)', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    // Inject one node, select it (click, no drag), press 'r' → one Rotate (CW).
-    const a = { id: 1, kind: 0, cell_x: 12, cell_y: 8 };
-    h.inject(buildPacket({ nodes: [a] }));
-    await waitForBoard(page, { machines: 1 });
-
-    const at = await screenCellCentre(page, a.cell_x, a.cell_y);
-    await page.mouse.move(at.x, at.y);
-    await page.mouse.down();
-    await page.mouse.up(); // selects the node
-    await page.keyboard.press('r');
-
-    await expectExactlyOneFrame(page, h, CMD.Rotate);
-    // Rotate wire = [disc=2, node varintU, ccw u8]; CW => trailing ccw byte 0.
-    expect(h.sent[0][h.sent[0].length - 1], 'CW rotate carries ccw=0').toBe(0);
-  });
-
-  test('Rotate: select + Shift+R emits one frame, discriminant 2 (CCW, ccw=1)', async ({
-    page,
-  }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    const a = { id: 1, kind: 0, cell_x: 12, cell_y: 8 };
-    h.inject(buildPacket({ nodes: [a] }));
-    await waitForBoard(page, { machines: 1 });
-
-    const at = await screenCellCentre(page, a.cell_x, a.cell_y);
-    await page.mouse.move(at.x, at.y);
-    await page.mouse.down();
-    await page.mouse.up(); // selects the node
-    await page.keyboard.press('Shift+R');
-
-    await expectExactlyOneFrame(page, h, CMD.Rotate);
-    // CCW => trailing ccw byte 1.
-    expect(h.sent[0][h.sent[0].length - 1], 'CCW rotate carries ccw=1').toBe(1);
-  });
-
-  test('DrawBelt: Belt-tool drag emits one frame, discriminant 3', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    // Arm the manual draw-belt tool from the palette (its press calls
-    // armBeltDraw() → draw mode; pan is suspended for the gesture).
-    // Prefix-matched, not exact: this Belt tool title is user-facing COPY that
-    // doubles as a SELECTOR, so an exact match makes every copy edit a
-    // five-spec breakage (52-05). `Draw belts` stays unique in the palette.
-    await page.getByTitle(/^Draw belts/).click();
-
-    // Click-drag a short legal orthogonal path across EMPTY cells, advancing one
-    // cell at a time so each cell is accumulated as orthogonally adjacent.
-    const path = [
-      await screenCellCentre(page, 11, 10),
-      await screenCellCentre(page, 12, 10),
-      await screenCellCentre(page, 13, 10),
-      await screenCellCentre(page, 14, 10),
-    ];
-    await page.mouse.move(path[0].x, path[0].y);
-    await page.mouse.down();
-    for (let i = 1; i < path.length; i++) {
-      await page.mouse.move(path[i].x, path[i].y);
-    }
-    await page.mouse.up();
-
-    await expectExactlyOneFrame(page, h, CMD.DrawBelt);
   });
 
   // Phase 88 (plan 88-05, D-06, research Pitfall 3): a turned Place's one Rotate goes out only

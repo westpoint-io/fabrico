@@ -266,7 +266,7 @@ describe('REFUSAL_COPY - the closed, exhaustive refusal copy table (ERR-02)', ()
     // Formerly exception 3 (plan 74.1-18, gap N4c; reworded by plan 74.1-24 to 77 characters,
     // gap J11). Plan 74.1-32 (J11-THIRD) reworded it to say what to do: measured 47 with
     // `python3 len()` in the plan, now ONE line, inside the budget and checked by the loop
-    // above as well. Its rendered single line is measured in `e2e/gesture-verdict.spec.ts`.
+    // above as well.
     expect(REFUSAL_COPY.InvalidBeltJoin.length, 'InvalidBeltJoin is one line since plan 74.1-32').toBe(47);
     // Plan 74.1-32 (HEAD-WORDS): a taken belt end, measured 48 with `python3 len()`.
     expect(REFUSAL_COPY.BeltEndTaken.length, 'BeltEndTaken is one line').toBe(48);

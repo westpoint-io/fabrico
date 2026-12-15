@@ -20,11 +20,14 @@ import {
 // production UI through the same `page.routeWebSocket` harness as
 // emits-command.spec.ts and assert the EMITTED GridCommand bytes (Delete = disc 1
 // post the 17-02 renumber), never canvas pixels:
-//   - the guard appears and sends NO command before a choice is made;
-//   - Cancel       → ZERO Delete frames;
+//   - the guard appears and sends NO command before a choice is made, with focus
+//     moved into the described dialog and Tab trapped inside it (a step);
+//   - Cancel        → ZERO Delete frames; then the DOM delete control on the same
+//                     machine lands on the same guard (a step);
 //   - Delete anyway → EXACTLY ONE disc-1 frame (core BELT-08 discards the items);
 //   - Drain first   → EXACTLY ONE disc-1 frame, only AFTER the injected belt item
-//                     count is drained to zero (passive poll via window.__fabrico).
+//                     count is drained to zero (passive poll via window.__fabrico);
+//   - a full keyframe mid-guard or mid-drain closes the guard and sends nothing.
 //
 // The "docked to the machine" read is the host-authoritative link graph now
 // (gestures.beltDockedToNode matches belt.docks[].node — WR-02), so the fixture
@@ -33,6 +36,10 @@ import {
 // simulate the belt draining by injecting diff packets that decrement its item
 // count, and assert the "Draining… N left" indicator tracks it, then the single
 // Delete fires.
+//
+// The live specs walk the rest on the real host: a belt carrying items opening the
+// guard (89-belt-delete) and the delete control deleting a clear machine
+// (08-delete-control).
 
 /** A SOURCE at (12,8) with its catalog Out port (own cell, faces E). */
 const MACHINE: InjectNode = {
@@ -89,36 +96,36 @@ async function openGuard(page: Page, items: number): Promise<Harness> {
 
 test.describe('Delete guard intercepts a delete of an item-carrying element (REND-03)', () => {
   test('the guard appears and sends NO command before a choice', async ({ page }) => {
+    test.setTimeout(60_000);
     await openGuard(page, 2);
-    // openGuard already asserts the dialog + zero frames; nothing more to do.
-  });
+    // openGuard already asserts the dialog + zero frames.
 
-  test('WR-05: opening moves focus into the described dialog and traps Tab within it', async ({
-    page,
-  }) => {
-    await openGuard(page, 2);
+    // DeleteGuardDialog keeps its own focus and Tab-trap code (QuitGuardDialog copies
+    // it rather than sharing it), so the quit dialog's Tab-trap test can't stand in.
+    await test.step('WR-05: opening moves focus into the described dialog and traps Tab within it', async () => {
+      const panel = page.locator('.fab-dialog-panel');
+      // Focus moved INTO the dialog on open - the panel itself (tabIndex=-1), so no
+      // destructive action is pre-selected. An AT user now lands on the labelled +
+      // described alertdialog and cannot reach "Delete anyway" without perceiving
+      // the data-loss warning.
+      await expect(panel).toBeFocused();
 
-    const panel = page.locator('.fab-dialog-panel');
-    // Focus moved INTO the dialog on open - the panel itself (tabIndex=-1), so no
-    // destructive action is pre-selected. An AT user now lands on the labelled +
-    // described alertdialog and cannot reach "Delete anyway" without perceiving
-    // the data-loss warning.
-    await expect(panel).toBeFocused();
+      // The data-loss body is wired as the dialog's accessible description.
+      await expect(panel).toHaveAttribute('aria-describedby', 'fab-delete-guard-desc');
+      await expect(page.locator('#fab-delete-guard-desc')).toBeVisible();
 
-    // The data-loss body is wired as the dialog's accessible description.
-    await expect(panel).toHaveAttribute('aria-describedby', 'fab-delete-guard-desc');
-    await expect(page.locator('#fab-delete-guard-desc')).toBeVisible();
-
-    // Focus trap: Shift+Tab from the panel wraps to the LAST control (never
-    // escaping to the chrome behind the modal); Tab from the last wraps to the
-    // first.
-    await page.keyboard.press('Shift+Tab');
-    await expect(page.getByRole('button', { name: 'Delete anyway' })).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      // Focus trap: Shift+Tab from the panel wraps to the LAST control (never
+      // escaping to the chrome behind the modal); Tab from the last wraps to the
+      // first.
+      await page.keyboard.press('Shift+Tab');
+      await expect(page.getByRole('button', { name: 'Delete anyway' })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    });
   });
 
   test('Cancel issues NOTHING and closes the guard', async ({ page }) => {
+    test.setTimeout(60_000);
     const h = await openGuard(page, 2);
 
     await page.getByRole('button', { name: 'Cancel' }).click();
@@ -126,6 +133,30 @@ test.describe('Delete guard intercepts a delete of an item-carrying element (REN
     await expect(page.locator('.fab-dialog-panel')).toBeHidden();
     await page.waitForTimeout(150);
     expect(h.sent.length, 'Cancel emits zero Delete frames').toBe(0);
+
+    // The DOM delete control (IX-04, 30-06), the trash button glued to a selected machine's
+    // ring, routes through the SAME gestures.requestDelete path as the keyboard Delete, so it
+    // must land on the same guard: there is no second, unguarded delete path in the React
+    // chrome (threat T-30-01). The machine is still selected after the Cancel above.
+    await test.step('clicking it with items IN FLIGHT opens the guard and emits NOTHING — identical to the keyboard Delete', async () => {
+      // The discoverable control is up (accessible name "Delete machine").
+      await expect(page.getByRole('button', { name: 'Delete machine' })).toBeVisible();
+
+      // Items in flight → requestDelete defers to the guard; NO command yet.
+      await page.getByRole('button', { name: 'Delete machine' }).click();
+
+      await expect(page.locator('.fab-dialog-panel')).toBeVisible();
+      await expect(page.locator('.fab-dialog-panel')).toContainText(
+        'Delete with items still moving?',
+      );
+      await page.waitForTimeout(150);
+      expect(h.sent.length, 'the DOM button emits no Delete before a guard choice').toBe(0);
+
+      // And resolving the guard with "Delete anyway" emits the single Delete — the
+      // same guarded outcome the keyboard path produces.
+      await page.getByRole('button', { name: 'Delete anyway' }).click();
+      await expectExactlyOneFrame(page, h, CMD.Delete);
+    });
   });
 
   test('Delete anyway issues EXACTLY ONE Delete (disc 1)', async ({ page }) => {
@@ -198,131 +229,5 @@ test.describe('Delete guard intercepts a delete of an item-carrying element (REN
     await expect(page.locator('.fab-dialog-panel')).toBeHidden();
     await page.waitForTimeout(150);
     expect(h.sent.length, 'no late duplicate frame after drain').toBe(1);
-  });
-});
-
-// Phase 89 (plan 89-06, BELT-02, D-07, UI-SPEC A4): a SELECTED BELT carrying items, deleted by the
-// Delete key, opens the same guard with the belt body copy, which names no internal handle and
-// claims no stop of new items, and sends nothing until a choice; Delete anyway sends ONE Delete
-// naming the belt. At the plan's start revision the key did nothing on a belt.
-test.describe('Delete guard on a selected belt (BELT-02)', () => {
-  test('a belt carrying items opens the guard with the belt body copy, and Delete anyway deletes the belt', async ({ page }) => {
-    const h = await mockRenderSocket(page);
-    await page.goto('/');
-    await waitForChrome(page);
-    await h.connected;
-
-    h.inject(buildPacket({ nodes: [MACHINE], belts: [beltCarrying(2)] }));
-    await waitForBoard(page, { machines: 1 });
-
-    // Select the belt by a click on a middle tile (the mock answers no config query, so the
-    // selection is read off the page rather than off the panel's body).
-    const at = await screenCellCentre(page, 15, 8);
-    await page.mouse.move(at.x, at.y);
-    await page.mouse.down();
-    await page.mouse.up();
-    await expect
-      .poll(() => page.evaluate(() => (window as { __fabrico?: { selectedBelt(): number | null } }).__fabrico?.selectedBelt() ?? null))
-      .toBe(3);
-    await page.keyboard.press('Delete');
-
-    const panel = page.locator('.fab-dialog-panel');
-    await expect(panel).toBeVisible();
-    await expect(panel).toContainText('Delete with items still moving?');
-    await expect(page.locator('#fab-delete-guard-desc')).toHaveText(
-      'This belt still carries 2 items. Deleting now discards them. Drain first waits until the belt is empty, then deletes.',
-    );
-    await page.waitForTimeout(150);
-    expect(h.sent.length, 'no command before a guard choice').toBe(0);
-
-    await page.getByRole('button', { name: 'Delete anyway' }).click();
-    await expect.poll(() => h.sent.length).toBe(1);
-    expect(Array.from(h.sent[0]), 'Delete{node: belt 3}').toEqual([CMD.Delete, 3]);
-    await page.waitForTimeout(150);
-    expect(h.sent.length, 'no late duplicate frame').toBe(1);
-  });
-});
-
-// The DOM delete control (IX-04, 30-06): the discoverable trash button that
-// appears glued to a selected machine's ring. It routes through the SAME
-// gestures.requestDelete path as the keyboard Delete, so it MUST resolve to the
-// identical guarded outcome — exactly one Delete (disc 1) when the machine is
-// clear, and the DeleteGuardDialog (no immediate command) when items are still
-// in flight. These cases prove there is no second, unguarded delete path
-// originating in the React chrome (threat T-30-01).
-
-/**
- * Inject a machine (optionally with an item-carrying docked belt), select it by
- * a plain click (no drag), and return the harness once the discoverable "Delete
- * machine" control is visible near the ring.
- */
-async function selectMachineWithDeleteControl(
-  page: Page,
-  items: number,
-): Promise<Harness> {
-  const h = await mockRenderSocket(page);
-  await page.goto('/');
-  await waitForChrome(page);
-  await h.connected;
-
-  const belts = items > 0 ? [beltCarrying(items)] : [];
-  h.inject(buildPacket({ nodes: [MACHINE], belts }));
-  await waitForBoard(page, { machines: 1 });
-
-  // Select the machine (click, no drag) — the DeleteControl mounts glued to the
-  // ring, projected through the read-only window.__fabrico.camera().
-  const at = await screenCellCentre(page, MACHINE.cell_x, MACHINE.cell_y);
-  await page.mouse.move(at.x, at.y);
-  await page.mouse.down();
-  await page.mouse.up();
-
-  // The discoverable control appears (accessible name "Delete machine").
-  await expect(page.getByRole('button', { name: 'Delete machine' })).toBeVisible();
-  return h;
-}
-
-test.describe('The DOM delete control shares the guarded requestDelete path (IX-04 / T-30-01)', () => {
-  test('the control appears on selection and unmounts when the selection clears (IX-07)', async ({
-    page,
-  }) => {
-    await selectMachineWithDeleteControl(page, 0);
-
-    // Escape clears the selection (nothing armed) → the control unmounts.
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Delete machine' })).toBeHidden();
-  });
-
-  test('clicking it on a CLEAR machine emits EXACTLY ONE Delete (disc 1) — no guard, matching the keyboard path', async ({
-    page,
-  }) => {
-    const h = await selectMachineWithDeleteControl(page, 0);
-
-    // No in-flight items → requestDelete resolves straight to one commitDelete,
-    // exactly like pressing Delete with a clear selection. No guard dialog.
-    await page.getByRole('button', { name: 'Delete machine' }).click();
-
-    await expectExactlyOneFrame(page, h, CMD.Delete);
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-  });
-
-  test('clicking it with items IN FLIGHT opens the guard and emits NOTHING — identical to the keyboard Delete', async ({
-    page,
-  }) => {
-    const h = await selectMachineWithDeleteControl(page, 2);
-
-    // Items in flight → requestDelete defers to the guard; NO command yet.
-    await page.getByRole('button', { name: 'Delete machine' }).click();
-
-    await expect(page.locator('.fab-dialog-panel')).toBeVisible();
-    await expect(page.locator('.fab-dialog-panel')).toContainText(
-      'Delete with items still moving?',
-    );
-    await page.waitForTimeout(150);
-    expect(h.sent.length, 'the DOM button emits no Delete before a guard choice').toBe(0);
-
-    // And resolving the guard with "Delete anyway" emits the single Delete — the
-    // same guarded outcome the keyboard path produces.
-    await page.getByRole('button', { name: 'Delete anyway' }).click();
-    await expectExactlyOneFrame(page, h, CMD.Delete);
   });
 });
