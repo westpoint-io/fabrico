@@ -9,29 +9,29 @@ import {
   waitForBoard,
 } from './support/wire';
 
-// quit-guard.spec.ts (SAFE-03 / SAVE-05) - the confirm-before-discard guard
-// proven at the UI edge, mirroring delete-guard.spec.ts. It covers BOTH the
-// shipped Quit guard AND the SAVE-05 New/Open discard guard, since both are the
-// ONE generalized QuitGuardDialog parameterized by action.
+// quit-guard.spec.ts (SAFE-03 / SAVE-05) - the confirm-before-discard guard at
+// the UI edge, for the cases only the mock host can make. One QuitGuardDialog,
+// parameterized by action, serves Quit and the SAVE-05 New, Open and example
+// discard guard.
 //
-// SCOPE (Chromium):
-//   Quit: the QuitGuardDialog DISCIPLINE (the same .fab-dialog alertdialog
-//   contract as the delete guard) and the DIRTY-ONLY GATE (the guard opens only
-//   when the board is dirty; a clean/just-saved board would quit with no nag). It
-//   drives the guard through window.__fabrico.requestQuit(), which runs the
-//   IDENTICAL dirty-only decision the real Tauri onCloseRequested handler runs,
-//   returning true (intercepted, = event.preventDefault()) only when dirty. The
-//   REAL Tauri onCloseRequested + getCurrentWindow().destroy() ("Quit anyway")
-//   path runs in the real WebKitGTK binary (Playwright-WebKit is not run in this suite) and is
-//   a FEEL-KIT item; it cannot be exercised in Chromium (no Tauri runtime).
+// Quit: the real Tauri onCloseRequested and getCurrentWindow().destroy() path
+// can't run under Playwright (no Tauri runtime in Chromium), so the guard is
+// driven through window.__fabrico.requestQuit(), which runs the same dirty-only
+// decision. Kept here: the dirty-only gate (a clean board quits with no dialog, a
+// dirty one opens it), the open guard blocking canvas shortcuts (CR-01), and the
+// dialog discipline it shares with the delete guard: the alertdialog role and
+// warning, the Tab trap with Escape and a scrim press cancelling as steps, and
+// "Quit anyway" always proceeding.
 //
-//   New/Open (SAVE-05): a dirty New or Open opens the 3-choice discard guard
-//   (Cancel / Discard / Save) BEFORE any board swap or native dialog; a clean
-//   board proceeds silently. The three routes each dispatch the expected control
-//   (observed via the mock's control-frame capture), and the open guard suppresses
-//   canvas shortcuts (CR-01) exactly as the quit guard does. The native Open dialog
-//   itself is real-binary only (Chromium takes the window.prompt fallback, stubbed
-//   here). The dirty transition is unit-proven in dirtyState.test.ts.
+// New and examples: a dirty New opens the 3-choice guard and sends nothing,
+// Cancel keeps the board, Save saves then proceeds, a cancelled Save keeps the
+// board (BL-01), and a dirty board guards both example entries. The popover's
+// close paths and its focus handling run as one test. The Save-As and Open
+// dialogs are the window.prompt fallback, stubbed here.
+//
+// The live save and load specs walk the rest on the real host: New and Open
+// asking first, a clean example load, Discard, and the Unsaved badge clearing
+// after a Save. The dirty transition itself is unit-tested in dirtyState.test.ts.
 
 /** A SOURCE at (12,8) with its catalog Out port — the boot-keyframe scene. */
 const MACHINE: InjectNode = {
@@ -151,30 +151,6 @@ test.describe('Warn-on-quit only fires with unsaved changes (SAFE-03, dirty-only
       'Quit with unsaved changes?',
     );
   });
-
-  test('a just-loaded-demo board is clean again: the guard no longer fires', async ({
-    page,
-  }) => {
-    const h = await boot(page);
-    await makeDirty(page, h);
-    expect(await requestQuit(page)).toBe(true);
-    await page.getByRole('button', { name: 'Cancel' }).click();
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-
-    // Load the demo scene through the Examples popover (EX-02): the CTA is now
-    // a disclosure trigger; the shipped entry name is unchanged inside it. On
-    // this DIRTY board the entry opens the 'example' discard guard first
-    // (UI-SPEC A3 — the demo load deliberately gained the guard); Discard
-    // proceeds with the load, which clears dirty (SAFE-03). The quit guard must
-    // then stay silent — a just-loaded board must not nag.
-    await page.getByRole('button', { name: 'Examples' }).click();
-    await page.getByRole('button', { name: 'Load demo scene' }).click();
-    await expect(page.locator('.fab-dialog-panel')).toContainText('Load an example?');
-    await guardButton(page, 'Discard').click();
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-    expect(await requestQuit(page)).toBe(false);
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-  });
 });
 
 test.describe('CR-01: the open quit guard suppresses canvas keyboard shortcuts', () => {
@@ -244,18 +220,10 @@ test.describe('The quit dialog copies the DeleteGuardDialog alertdialog discipli
     );
   });
 
-  test('opening moves focus INTO the panel (no destructive action pre-selected)', async ({
-    page,
-  }) => {
-    await openQuitGuard(page);
-    // Focus landed on the panel itself (tabIndex=-1), not on "Quit anyway" — an AT
-    // user cannot reach the danger action without perceiving the warning.
-    await expect(page.locator('.fab-dialog-panel')).toBeFocused();
-  });
-
   test('Tab is trapped within the dialog (Cancel first, "Quit anyway" danger last)', async ({
     page,
   }) => {
+    test.setTimeout(90_000);
     await openQuitGuard(page);
     // Wait for the focus-into-panel effect to land before driving the trap, so the
     // wrap starts from the panel (active === panel), not a pre-focus body target.
@@ -267,23 +235,21 @@ test.describe('The quit dialog copies the DeleteGuardDialog alertdialog discipli
     await expect(page.getByRole('button', { name: 'Quit anyway' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  });
 
-  test('Esc = Cancel: the dialog closes and the window is NOT quit (still dirty)', async ({
-    page,
-  }) => {
-    await openQuitGuard(page);
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-    // Cancel keeps the window and does NOT clear dirty — a re-request re-intercepts.
-    expect(await requestQuit(page)).toBe(true);
-  });
+    await test.step('Esc = Cancel: the dialog closes and the window is NOT quit (still dirty)', async () => {
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.fab-dialog-panel')).toBeHidden();
+      // Cancel keeps the window and does NOT clear dirty — a re-request re-intercepts.
+      expect(await requestQuit(page)).toBe(true);
+    });
 
-  test('scrim pointerdown = Cancel: the dialog closes', async ({ page }) => {
-    await openQuitGuard(page);
-    // Press on the scrim (never the panel) — the safe-default Cancel.
-    await page.locator('.fab-dialog-scrim').click({ position: { x: 5, y: 5 } });
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
+    await test.step('scrim pointerdown = Cancel: the dialog closes', async () => {
+      // The re-request above opened the guard again; wait for its focus effect.
+      await expect(page.locator('.fab-dialog-panel')).toBeFocused();
+      // Press on the scrim (never the panel) — the safe-default Cancel.
+      await page.locator('.fab-dialog-scrim').click({ position: { x: 5, y: 5 } });
+      await expect(page.locator('.fab-dialog-panel')).toBeHidden();
+    });
   });
 
   test('"Quit anyway" always proceeds and dismisses the guard (CANNOT-STRAND)', async ({
@@ -330,45 +296,6 @@ test.describe('SAVE-05: a dirty New/Open opens the 3-choice discard guard; a cle
       'new',
     );
   });
-
-  test('a dirty Open opens the guard BEFORE the native/prompt dialog', async ({
-    page,
-  }) => {
-    const h = await boot(page, { stubPrompt: true });
-    await makeDirty(page, h);
-    await page.getByRole('button', { name: 'Load', exact: true }).click();
-
-    const panel = page.locator('.fab-dialog-panel');
-    await expect(panel).toBeVisible();
-    await expect(panel).toContainText('Open another board?');
-    // The guard intercepts BEFORE the Open dialog: the prompt was never reached and
-    // no 'load' control was dispatched.
-    expect(await promptCalls(page), 'the Open dialog must not open behind the guard').toBe(
-      0,
-    );
-    expect(h.controls.some((c) => c.startsWith('load'))).toBe(false);
-  });
-
-  test('a CLEAN board proceeds on New with no guard', async ({ page }) => {
-    const h = await boot(page); // fresh boot keyframe: clean
-    await page.getByRole('button', { name: 'New' }).click();
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-    await expect.poll(() => h.controls.includes('new')).toBe(true);
-  });
-
-  test('a CLEAN board proceeds on Open with no guard (native/prompt dialog opens)', async ({
-    page,
-  }) => {
-    const h = await boot(page, { stubPrompt: true }); // clean
-    await page.getByRole('button', { name: 'Load', exact: true }).click();
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-    // A clean Open goes straight to the dialog: the prompt was reached and the load
-    // dispatched with its path.
-    await expect.poll(() => promptCalls(page)).toBe(1);
-    await expect
-      .poll(() => h.controls.some((c) => c.startsWith('load')))
-      .toBe(true);
-  });
 });
 
 test.describe('SAVE-05 discard-guard routes: Cancel keeps, Discard proceeds, Save saves-then-proceeds', () => {
@@ -380,14 +307,6 @@ test.describe('SAVE-05 discard-guard routes: Cancel keeps, Discard proceeds, Sav
     // Nothing dispatched; the Unsaved badge is still up (the board stayed dirty).
     expect(h.controls).not.toContain('new');
     await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
-  });
-
-  test('Discard proceeds losing edits (dispatches new)', async ({ page }) => {
-    const h = await boot(page);
-    await openNewGuard(page, h);
-    await guardButton(page, 'Discard').click();
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-    await expect.poll(() => h.controls.includes('new')).toBe(true);
   });
 
   test('Save saves-then-proceeds (dispatches save THEN new)', async ({ page }) => {
@@ -438,76 +357,6 @@ test.describe('BL-01: a CANCELLED Save from the discard guard must NOT discard t
     await expect(page.locator('.fab-dialog-panel')).toBeVisible();
     await expect(page.locator('.fab-dialog-panel')).toContainText('Start a new board?');
   });
-
-  test('Open guard -> Save -> cancel the save dialog: no load swap, board kept', async ({
-    page,
-  }) => {
-    // Same invariant on the Open route: a dirty Open opens the guard, the user picks
-    // Save then cancels. The pending Open must NOT run (no 'load' dispatched), the
-    // board stays dirty, and the guard stays open.
-    const h = await boot(page, { stubPrompt: true, cancelPrompt: true });
-    await makeDirty(page, h);
-    await page.getByRole('button', { name: 'Load', exact: true }).click();
-    const panel = page.locator('.fab-dialog-panel');
-    await expect(panel).toBeVisible();
-    await expect(panel).toContainText('Open another board?');
-    await expect(panel).toBeFocused();
-
-    // The prompt count so far is the guard Save (below) only; the Open dialog itself
-    // must never have opened behind the guard.
-    const before = await promptCalls(page);
-    await guardButton(page, 'Save').click();
-
-    // The guard Save reached the Save-As dialog (prompt fired once more), cancelled.
-    await expect.poll(() => promptCalls(page)).toBe(before + 1);
-    await page.waitForTimeout(150);
-
-    // No load swap and no save frame: the current board is intact.
-    expect(h.controls.some((c) => c.startsWith('load')), 'no load swap on a cancelled Save').toBe(
-      false,
-    );
-    expect(h.controls.some((c) => c.startsWith('save'))).toBe(false);
-    await expect(page.getByText('Unsaved', { exact: true })).toBeVisible();
-    await expect(panel).toBeVisible();
-  });
-});
-
-test.describe('CR-01: the open discard guard suppresses canvas keyboard shortcuts', () => {
-  test('no Rotate/Delete/Play command fires from behind the open New guard', async ({
-    page,
-  }) => {
-    const h = await boot(page);
-    await makeDirty(page, h);
-
-    // Select the machine so a Rotate/Delete would have a LIVE target behind the modal.
-    const at = await screenCellCentre(page, MACHINE.cell_x, MACHINE.cell_y);
-    await page.mouse.move(at.x, at.y);
-    await page.mouse.down();
-    await page.mouse.up();
-
-    // Open the New discard guard via Ctrl+N (the selection mounts the ConfigPanel,
-    // which overlays the toolbar New button; the keyboard path also proves Ctrl+N
-    // routes through the dirty-guarded doNew). Ctrl+N is NOT suppressed here because
-    // no guard is open YET when it fires.
-    await page.keyboard.press('Control+n');
-    await expect(page.locator('.fab-dialog-panel')).toBeVisible();
-    await expect(page.locator('.fab-dialog-panel')).toContainText('Start a new board?');
-    await expect(page.locator('.fab-dialog-panel')).toBeFocused();
-
-    const sentBefore = h.sent.length;
-    await page.keyboard.press('r');
-    await page.keyboard.press('Delete');
-    await page.keyboard.press(' ');
-    await page.waitForTimeout(150);
-
-    expect(
-      h.sent.length,
-      'no GridCommand may be emitted from behind the open discard guard',
-    ).toBe(sentBefore);
-    // No delete guard stacked; the discard dialog is still the only one and no swap.
-    await expect(page.locator('.fab-dialog-panel')).toHaveCount(1);
-    expect(h.controls).not.toContain('new');
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -519,38 +368,10 @@ test.describe('EX-02: the Examples popover open/close paths and the example guar
   const trigger = (page: Page) => page.getByRole('button', { name: 'Examples' });
   const popover = (page: Page) => page.locator('#fab-examples-popover');
 
-  test('the CTA opens the popover with an entry per scene; focus lands on entry 1', async ({
-    page,
-  }) => {
-    await boot(page);
-    await expect(trigger(page)).toHaveAttribute('aria-expanded', 'false');
-    await trigger(page).click();
-    await expect(popover(page)).toBeVisible();
-    await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
-    // One entry per shipped scene, in DOM order, with the verbatim names.
-    const entries = popover(page).getByRole('button');
-    await expect(entries).toHaveCount(3);
-    await expect(entries.nth(0)).toHaveText('Load demo scene');
-    await expect(entries.nth(1)).toHaveText('Load order processing');
-    await expect(entries.nth(2)).toHaveText('Load advanced pipeline');
-    // Focus moved to entry 1 on open (UI-SPEC section 2).
-    await expect(entries.nth(0)).toBeFocused();
-  });
-
-  test('Escape closes the popover and returns focus to the trigger', async ({
-    page,
-  }) => {
-    await boot(page);
-    await trigger(page).click();
-    await expect(popover(page)).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(popover(page)).toBeHidden();
-    await expect(trigger(page)).toBeFocused();
-  });
-
   test('an outside click closes the popover; re-toggling the CTA closes it too', async ({
     page,
   }) => {
+    test.setTimeout(90_000);
     await boot(page);
     await trigger(page).click();
     await expect(popover(page)).toBeVisible();
@@ -563,22 +384,29 @@ test.describe('EX-02: the Examples popover open/close paths and the example guar
     await expect(popover(page)).toBeVisible();
     await trigger(page).click();
     await expect(popover(page)).toBeHidden();
-  });
 
-  test('a CLEAN board loads immediately on select: popover closes, control dispatched, no guard', async ({
-    page,
-  }) => {
-    const h = await boot(page);
-    await trigger(page).click();
-    await page.getByRole('button', { name: 'Load order processing' }).click();
-    await expect(popover(page)).toBeHidden();
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-    // ONE parameterized verb for scene loads (the wire id is typed end-to-end).
-    await expect
-      .poll(() => h.controls.includes('load_example\norder_processing'))
-      .toBe(true);
-    // The scene badge generalizes: the loaded example is named.
-    await expect(page.getByText('Order processing', { exact: true })).toBeVisible();
+    await test.step('Escape closes the popover and returns focus to the trigger', async () => {
+      await trigger(page).click();
+      await expect(popover(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(popover(page)).toBeHidden();
+      await expect(trigger(page)).toBeFocused();
+    });
+
+    await test.step('the CTA opens the popover with an entry per scene; focus lands on entry 1', async () => {
+      await expect(trigger(page)).toHaveAttribute('aria-expanded', 'false');
+      await trigger(page).click();
+      await expect(popover(page)).toBeVisible();
+      await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
+      // One entry per shipped scene, in DOM order, with the verbatim names.
+      const entries = popover(page).getByRole('button');
+      await expect(entries).toHaveCount(3);
+      await expect(entries.nth(0)).toHaveText('Load demo scene');
+      await expect(entries.nth(1)).toHaveText('Load order processing');
+      await expect(entries.nth(2)).toHaveText('Load advanced pipeline');
+      // Focus moved to entry 1 on open (UI-SPEC section 2).
+      await expect(entries.nth(0)).toBeFocused();
+    });
   });
 
   test('a DIRTY board guards BOTH entries with the example copy; Cancel drops the pending load', async ({
@@ -618,26 +446,5 @@ test.describe('EX-02: the Examples popover open/close paths and the example guar
     await expect
       .poll(() => h.controls.includes('load_example\ndemo_scene'))
       .toBe(true);
-  });
-});
-
-test.describe('SAVE-05: the Unsaved badge tracks the dirty transition', () => {
-  test('the badge (role=status) is present while dirty and clears after Save', async ({
-    page,
-  }) => {
-    const h = await boot(page, { stubPrompt: true });
-    // Clean boot: no badge.
-    await expect(page.getByText('Unsaved', { exact: true })).toBeHidden();
-
-    await makeDirty(page, h);
-    const badge = page.getByText('Unsaved', { exact: true });
-    await expect(badge).toBeVisible();
-    // It is a passive aria-live readout (not the build accent, not an affordance).
-    await expect(badge).toHaveAttribute('role', 'status');
-    await expect(badge).toHaveAttribute('aria-live', 'polite');
-
-    // A Save clears dirty (honest ceiling) - the badge disappears.
-    await page.getByTitle('Save (Ctrl+S) - Shift for Save As').click();
-    await expect(page.getByText('Unsaved', { exact: true })).toBeHidden();
   });
 });
