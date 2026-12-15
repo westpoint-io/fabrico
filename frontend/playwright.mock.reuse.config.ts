@@ -12,6 +12,9 @@ import { defineConfig, devices } from '@playwright/test';
 // baseline suffix matches the main config exactly.
 export default defineConfig({
   testDir: './e2e',
+  // A local coverage reading: the teardown writes the report only when
+  // FABRICO_MOCK_COVERAGE is set, and CI never sets it.
+  globalTeardown: process.env.FABRICO_MOCK_COVERAGE ? './e2e/support/mockCoverageTeardown.ts' : undefined,
   fullyParallel: true,
   forbidOnly: false,
   retries: 0,

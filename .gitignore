@@ -40,6 +40,8 @@ frontend/playwright-report/
 frontend/coverage/
 # The live suite coverage readings are local and hold absolute paths.
 frontend/coverage-live/
+# The mock suite coverage readings are local and hold absolute paths.
+frontend/coverage-mock/
 # A Playwright blob report, if a local run writes one.
 frontend/blob-report/
 crates/fabrico-scenario/**/*.snap.new

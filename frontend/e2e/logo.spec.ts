@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './support/mockTest';
 import { LOCKED_SKIN } from '../src/render/synth/skins/locked.ts';
 import { colorToCss } from '../shared/geometry.ts';
 import { mockRenderSocket, waitForChrome } from './support/wire';
