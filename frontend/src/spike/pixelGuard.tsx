@@ -1169,7 +1169,7 @@ const markReady = (): void => {
  * Read the LIVE antialias state off one canvas's own WebGL context attributes
  * (VEC-03). Re-requesting the same context type returns the ALREADY-CREATED
  * context, so `getContextAttributes()` reports what the GL driver actually
- * built - a strictly stronger claim than reading the `antialias: true` option
+ * built - a strictly stronger claim than reading back the antialias option
  * Pixi was handed, which would still read "on" on a driver that ignored it.
  *
  * Returns FALSE (i.e. "not proven on") when no context or no attributes can be
