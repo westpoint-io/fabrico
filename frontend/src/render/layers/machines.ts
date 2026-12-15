@@ -1284,7 +1284,7 @@ export function createMachineLayer(
         // maps the box onto itself, on the root's whole device pixels, at every quantum.
         // Rounding the half box on its own instead puts the turned chassis a device pixel
         // off its nubs wherever twice the rounded half isn't the rounded whole (about half
-        // of all quanta, Mark's full-screen boot at ratio 1.18 among them). The pivot and
+        // of all quanta, the 4K screen's full-screen boot at ratio 1.18 among them). The pivot and
         // the position share their fractional part, whole or half a device px, which is
         // what keeps whole device pixels whole under the turn.
         const bw = Math.round(node.w * CELL * q);

@@ -512,7 +512,7 @@ describe('a rotated TEE lands on the SAME device pixels the sprite path did', ()
     };
   }
 
-  // Mark's full-screen boot quantum (ratio 1.1818 times zoom 2.8853, about 3.41) and the boot one
+  // The 4K screen's full-screen boot quantum (ratio 1.1818 times zoom 2.8853, about 3.41) and the boot one
   // at that ratio. At both, half the box rounds differently from the whole box, so a turn about a
   // separately rounded pivot moves the chassis a device pixel. Quantum 1 is the case the sprite
   // test above covers, where the two agree.
@@ -1997,7 +1997,7 @@ describe('the label box (phase 76)', () => {
   });
 
   it('draws the border as four rects with whole device edges at quanta where its width is odd, and keeps the fill rect', () => {
-    // W(2, q) is 3 device px at the boot quantum and 7 at Mark's full-screen boot (1.18 x 2.885):
+    // W(2, q) is 3 device px at the boot quantum and 7 at the 4K screen's full-screen boot (1.18 x 2.885):
     // a stroke centred on the inset line would put both its edges on half pixels there.
     for (const q of [1.3027, 1.181793212890625 * 2.8853387774251424, 1]) {
       const layer = createMachineLayer(LOCKED_SKIN, () => q, countingBaker().make, () => q);

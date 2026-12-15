@@ -1606,7 +1606,7 @@ describe('the overlay rings on whole device pixels', () => {
   });
 
   it('the selection on a turned 2x3 machine at quantum 3.41 starts at the cell corner, like an unturned one', () => {
-    // Mark's full-screen boot quantum. Here twice the rounded half of 3 cells is a device px
+    // The 4K screen's full-screen boot quantum. Here twice the rounded half of 3 cells is a device px
     // more than the rounded whole, which a separately rounded pivot turned into a one-px shift.
     const q = 1.181793212890625 * 2.8853387774251424;
     for (const rot of [0, 1, 2, 3]) {
