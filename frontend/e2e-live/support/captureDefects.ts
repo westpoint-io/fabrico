@@ -151,6 +151,14 @@ export interface DeclaredDefect {
  * shipped reading of the same cell and wait for antialiasing to ship before they can be read there.
  * The three fault-ring rows that fail on the hole alone are the nub radii, not the stroke: the real
  * app shows the same hole at ratio 1 and zoom 0.5, and they stay open until the nub radii change.
+ *
+ * Review 108 gave each row the kinds of failure it explains (CR-01) and graded the hover ring and
+ * the selection outline at every rings zoom (CR-02). One cell that the old grader skipped fails:
+ * ratio 1.1818, antialiasing on, zoom 0.5, where the selection's right side reads just under one
+ * pixel, like the alert ring in the same cell, and is declared. Putting a turned machine's chassis
+ * back on its own root (CR-03) moved machine 5, the one turned machine with a fault port: its
+ * fault ring now passes the ratio-1.1818 shipped cell at zoom 0.5, whose row is gone, and joins the
+ * other six in the hole row with antialiasing on. 34 rows in all.
  */
 export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
   {
@@ -309,18 +317,6 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     property: 'fault-ring',
     dpr: FRACTIONAL_DPR,
     aa: 'shipped',
-    zoom: 0.5,
-    fixes: 'STRK-02',
-    kinds: ['floor'],
-    offenders: [
-      '5:fault-1',
-    ],
-    why: 'ratio 1.1818, antialiasing as shipped, zoom 0.5: machine 5 port 1 reads a radial core of 0 device px on some ray, with no gap, the hole kept and an effective width of 0.979 device px; the other six rings read a core of 1. The ring reads pixels blended between the ring ink and the floor although the WebGL context is unantialiased, which only the page compositing the 1600.11 CSS px canvas at this ratio can produce; every ring at ratios 1 and 2 reads a core of at least 1 at the same zoom. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), all 7 rings at zoom 0.5 read a core of at least 1 device px on every ray, with no gap, the hole kept and an effective width of at least 1.208 device px, machine 5 included.',
-  },
-  {
-    property: 'fault-ring',
-    dpr: FRACTIONAL_DPR,
-    aa: 'shipped',
     zoom: 0.75,
     fixes: 'STRK-02',
     kinds: ['floor'],
@@ -337,9 +333,9 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     fixes: 'STRK-02',
     kinds: ['hole'],
     offenders: [
-      '3:fault-1', '4:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
+      '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
-    why: 'ratio 1.1818, antialiasing on, zoom 0.5: 6 bare fault rings fail on the hole alone, filled on 2 of 17 rays each (the rays at 45 degrees), with no gap and effective widths of 1.547 to 1.618 device px; machine 5 passes. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818) keeps the hole on every ray of all 7 rings at this zoom, each with a core of at least 1 device px and no gap. The closing on the rays at 45 degrees is the nub radii, so the row stays open until the nub radii change, which the nub-size work after antialiasing takes on.',
+    why: 'ratio 1.1818, antialiasing on, zoom 0.5: all 7 bare fault rings fail on the hole alone, filled on 2 of 17 rays each (the rays at 45 degrees; 1 of 17 on machine 5), with no gap. Machine 5 is the one turned machine with a fault port; it passed here, and failed the shipped cell, until review 108 CR-03 put a turned chassis back on its own root, and it now reads like the other six. The ring is drawn 1.5 device px wide, the curved-stroke floor, around radius 2.5 device px, with a core 1 device px in radius, both centred on a pixel corner. On the rays at 45 degrees the next pixel past the core is already inside the ring, so no floor pixel shows between them there. That is the nub radii at this zoom, not the stroke width: any ring of at least one device pixel closes the hole on those rays, and the nub sizes are unchanged this phase. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818) keeps the hole on every ray of all 7 rings at this zoom, each with a core of at least 1 device px and no gap. The closing on the rays at 45 degrees is the nub radii, so the row stays open until the nub radii change, which the nub-size work after antialiasing takes on.',
   },
   {
     property: 'belt-band',
@@ -610,6 +606,16 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     kinds: ['floor'],
     offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
     why: "Ratio 1.1818, antialiasing on, zoom 0.5 (quantum 0.591), widths in device px. Machine 1's alert ring is W(2u, q) = 1 device px of four filled rects on whole device pixels, continuous on every side, and the same ring with antialiasing as shipped passes. Read through the pinned blink alpha it measures top 0.908, right 0.942, bottom 0.897 and left 0.944 effective on some line, under 1: the page's compositing at this ratio spreads the one-pixel line over two rows, as for the declared 1.1818 outline and glyph rows. The renderer is not bent to suit it. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 1's alert ring read a 1 device px core on all four sides at zoom 0.5, effective 0.995 through the blink alpha.",
+  },
+  {
+    property: 'overlay-rings',
+    dpr: FRACTIONAL_DPR,
+    aa: 'on',
+    zoom: 0.5,
+    fixes: 'STRK-02',
+    kinds: ['floor'],
+    offenders: ['selection:5:right'],
+    why: "Ratio 1.1818, antialiasing on, zoom 0.5 (quantum 0.591), widths in device px. Machine 5's selection outline is W(2, q) = 1 device px of four filled rects on whole device pixels, and its right side reads 0.945 effective on some line, under 1, with no gap; the bottom side, the hover ring and the rotate ring pass, and the same cell with antialiasing as shipped passes. Like the alert ring's row for this cell, the page's compositing at this ratio spreads the one-pixel line over two columns. This cell went ungraded until review 108 CR-02, when the hover ring and the selection outline were first graded below zoom 1. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 1 device px core and effective width on its right and bottom sides at zoom 0.5.",
   },
 ];
 
