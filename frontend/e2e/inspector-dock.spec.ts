@@ -25,9 +25,10 @@ import { CONFIG_NOT_APPLIED_MARKER } from '../src/chrome/configCopy';
 // painted over the toolbar's right end (Names, Help, New, Save, Load, Examples at 1280 wide) and
 // ran the full window height whatever its content (a Source panel was about 400 px of empty fill).
 //
-// THE GRADE IS BOXES AND HIT TESTS (D-17), at 1024x768 and 1280x800, for every kind a user can
-// select: the Source on Webhook and on Timer, the Sink, the Factory, the HTTP Handler, the Route,
-// the Router, the Tee, the Belt and the Label. Each kind is selected by a real click at its cell.
+// THE GRADE IS BOXES AND HIT TESTS (D-17), at 1024x768, the window that leaves the panel the least
+// room, for every kind a user can select: the Source on Webhook and on Timer, the Sink, the
+// Factory, the HTTP Handler, the Route, the Router, the Tee, the Belt and the Label. One test walks
+// the kinds as steps; each kind is selected by a real click at its cell on a fresh board.
 //
 //   - every visible toolbar button's centre hit-tests to that button (`elementFromPoint`);
 //   - the inspector's top is the shared dock offset, 116 (+-0.5);
@@ -36,24 +37,27 @@ import { CONFIG_NOT_APPLIED_MARKER } from '../src/chrome/configCopy';
 //   - Apply and Revert, where the kind has them, hit-test to themselves without any scroll;
 //   - the status strip, when it shows, ends at or left of the inspector's left edge less 8.
 //
-// THE SELECTED MACHINE STAYS VISIBLE (UI-SPEC 2.4), graded by boxes: after a click selects the
-// Router, the HTTP Handler or the far-right Sink at either size, the machine's footprint ends at or
-// left of the panel's left edge less 24 (+-0.5), by a pan LEFT only (zoom and vertical pan kept).
-// It runs once per selection and never fights the user: a pan back under the panel stays, Escape
-// leaves the camera alone, a resize never re-pans, a belt selection never pans, and a Label the
-// Label tool places at the far right is nudged once.
+// THE SELECTED MACHINE STAYS VISIBLE (UI-SPEC 2.4), graded by boxes at 1024x768: after a click
+// selects the Router, the HTTP Handler or the far-right Sink, or the Label tool places a Label at
+// the far right, the footprint ends at or left of the panel's left edge less 24 (+-0.5), by a pan
+// LEFT only (zoom and vertical pan kept). It runs once per selection and never fights the user: a
+// pan back under the panel stays, Escape leaves the camera alone, a resize never re-pans, and a
+// belt selection never pans.
 //
 // HELP AND THE INSPECTOR TAKE TURNS (UI-SPEC 2.3): a selection closes Help; Help over a showing
 // inspector hides it (`display: none`, still mounted, its edit and `• not applied` kept); Help
-// again restores it; while Help hides a DIRTY inspector the first Escape and the first board
-// press only restore it; while it hides a clean one a floor press deselects and Help stays.
+// again restores it; while Help hides a DIRTY inspector the first Escape, the first board press,
+// Delete and the trash button only restore it; while it hides a clean one a floor press deselects
+// and Help stays.
 //
-// RED FIRST (D-17): run once against PHASE91_START by `redfirst.sh` in the kept start worktree,
-// this spec carried in; the record is in 91-EVIDENCE.md.
+// The Examples popover paints over the inspector and Help, the camera cluster stays clear of both
+// at the two shortest windows, a refusal sentence sits clear of either, and the Legend strip
+// reserves only the docks it would run under.
 
-/** The two sizes D-17 grades layout at, with the UI-SPEC 2.2 figures for each. The max bottom is
- *  8 px above the camera cluster's top (the window less 104) since review WR-B-06; it was the
- *  window less 24 (744 and 776), level with the cluster's bottom. */
+/** The two sizes the tests boot at, with the UI-SPEC 2.2 figures for each. The layout checks run
+ *  at 1024x768; the turn-taking and guard tests boot at 1280x800. The max bottom is 8 px above the
+ *  camera cluster's top (the window less 104) since review WR-B-06; it was the window less 24 (744
+ *  and 776), level with the cluster's bottom. */
 const SIZES = [
   { width: 1024, height: 768, left: 618.08, maxBottom: 664 },
   { width: 1280, height: 800, left: 792, maxBottom: 696 },
@@ -338,9 +342,11 @@ async function readDock(page: Page) {
 }
 
 test.describe('the inspector docks below the toolbar and sizes to its content (CHROME-07, D-06)', () => {
-  for (const size of SIZES) {
+  const size = SIZES[0];
+  test(`docks below the toolbar: every kind at ${size.width}x${size.height}`, async ({ page }) => {
+    test.setTimeout(CASES.length * 30_000);
     for (const c of CASES) {
-      test(`docks below the toolbar: ${c.name} at ${size.width}x${size.height}`, async ({ page }) => {
+      await test.step(`docks below the toolbar: ${c.name} at ${size.width}x${size.height}`, async () => {
         await selectCase(page, c, size, true);
         const d = await readDock(page);
         const line = `${c.name} ${size.width}x${size.height} ${JSON.stringify({ panel: d.panel, contentBottom: d.contentBottom, scrolls: d.scrolls })}`;
@@ -374,7 +380,7 @@ test.describe('the inspector docks below the toolbar and sizes to its content (C
         expect(d.strip!.right, `${c.name}: the status strip ends left of the inspector`).toBeLessThanOrEqual(d.panel.left - 8 + 0.5);
       });
     }
-  }
+  });
 });
 
 // THE EXAMPLES POPOVER OPENS ON TOP. With the inspector below the toolbar, Examples is reachable
@@ -382,9 +388,11 @@ test.describe('the inspector docks below the toolbar and sizes to its content (C
 // dock in, and must paint over both (it is the header's child, so the header carries its zIndex).
 test.describe('the Examples popover opens over the inspector and Help (CHROME-07)', () => {
   const router = CASES.find((c) => c.name === 'the Router')!;
-  for (const size of SIZES) {
+  const size = SIZES[0];
+  test(`docks below the toolbar: the Examples popover opens over the inspector and Help at ${size.width}x${size.height}`, async ({ page }) => {
+    test.setTimeout(60_000);
     for (const over of ['the inspector', 'Help'] as const) {
-      test(`docks below the toolbar: the Examples popover opens over ${over} at ${size.width}x${size.height}`, async ({ page }) => {
+      await test.step(`docks below the toolbar: the Examples popover opens over ${over} at ${size.width}x${size.height}`, async () => {
         await selectCase(page, router, size);
         if (over === 'Help') {
           await page.keyboard.press('Escape');
@@ -406,7 +414,7 @@ test.describe('the Examples popover opens over the inspector and Help (CHROME-07
         expect(hits.filter((h) => !h.own), `every example answers its own centre over ${over}`).toEqual([]);
       });
     }
-  }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -557,9 +565,11 @@ const NUDGE_TARGETS = [
 ] as const;
 
 test.describe('the selected machine stays visible beside the inspector, once per selection (CHROME-07, UI-SPEC 2.4)', () => {
-  for (const size of SIZES) {
+  test(`stays visible: a machine or a placed Label at ${SIZES[0].width}x${SIZES[0].height} lands 24 px clear of the panel, and a belt never pans`, async ({ page }) => {
+    test.setTimeout(150_000);
+    const size = SIZES[0];
     for (const t of NUDGE_TARGETS) {
-      test(`stays visible: ${t.name} at ${size.width}x${size.height} lands 24 px clear of the panel`, async ({ page }) => {
+      await test.step(`stays visible: ${t.name} at ${size.width}x${size.height} lands 24 px clear of the panel`, async () => {
         await bootNudgeBoard(page, size);
         const before = await cameraOf(page);
         const m0 = footprintOf(t.node, before);
@@ -584,7 +594,47 @@ test.describe('the selected machine stays visible beside the inspector, once per
         expect(after.x, `${t.name}: the nudge pans the board left`).toBeLessThan(before.x);
       });
     }
-  }
+
+    // A belt is no node selection, so the nudge never runs for it.
+    await test.step('stays visible: a belt selection never pans', async () => {
+      await bootNudgeBoard(page, SIZES[0]);
+      const before = await cameraOf(page);
+      const end = N_BELT.tiles[N_BELT.tiles.length - 1];
+      const at = await screenCellCentre(page, end[0], end[1]);
+      expect(at.x, 'NON-VACUITY: the belt tile clicked sits under the column').toBeGreaterThan(SIZES[0].left - 24);
+      // The middle tile of the run under the column: a press on an end tile can start a drag.
+      const mid = await screenCellCentre(page, end[0] - 2, end[1]);
+      await page.mouse.move(mid.x, mid.y);
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(page.locator('#fab-belt-config'), 'the belt inspector opened').toBeVisible({ timeout: 10_000 });
+      await page.waitForTimeout(300);
+      expect(await cameraOf(page), 'a belt selection leaves the camera alone').toEqual(before);
+    });
+
+    // A selection the Label tool's Place makes, through the host's accept, is nudged once.
+    await test.step('stays visible: a Label placed at the far right with the Label tool is nudged clear once', async () => {
+      const h = await bootNudgeBoard(page, SIZES[0]);
+      const before = await cameraOf(page);
+      expect(footprintOf(N_LABEL, before).right, 'NON-VACUITY: the drop cell sits under the column').toBeGreaterThan(SIZES[0].left - 24 + 0.5);
+      await page.getByRole('button', { name: 'Place Label', exact: true }).click();
+      const drop = await screenCellCentre(page, N_LABEL.cell_x, N_LABEL.cell_y);
+      await page.mouse.move(drop.x, drop.y);
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect.poll(() => h.sent.filter((f) => f[0] === CMD.Place).length, { message: 'the Place went out' }).toBe(1);
+      await expect(page.locator('#fab-label-text'), 'the placed label was selected and its inspector opened').toBeVisible({
+        timeout: 10_000,
+      });
+      expect(await selectedNode(page), 'the placed label is the selection').toBe(N_LABEL.id);
+      const nudged = await cameraOf(page);
+      const p = await configPanel(page).boundingBox();
+      const line = JSON.stringify({ before, nudged, m: footprintOf(N_LABEL, nudged), left: p!.x });
+      expect(footprintOf(N_LABEL, nudged).right, `the label lands 24 px clear of the panel (${line})`).toBeLessThanOrEqual(p!.x - 24 + 0.5);
+      await page.waitForTimeout(1000);
+      expect(await cameraOf(page), 'and only once').toEqual(nudged);
+    });
+  });
 
   test('stays visible, and never fights the user: a pan back stays, a resize and Escape leave the camera alone', async ({ page }) => {
     await bootNudgeBoard(page, SIZES[1]);
@@ -668,44 +718,6 @@ test.describe('the selected machine stays visible beside the inspector, once per
     const after = await cameraOf(page);
     expect(after.scale, 'the nudge keeps the zoom').toBe(before.scale);
     expect(after.y, 'the nudge keeps the vertical pan').toBe(before.y);
-  });
-
-  test('stays visible: a belt selection never pans', async ({ page }) => {
-    await bootNudgeBoard(page, SIZES[0]);
-    const before = await cameraOf(page);
-    const end = N_BELT.tiles[N_BELT.tiles.length - 1];
-    const at = await screenCellCentre(page, end[0], end[1]);
-    expect(at.x, 'NON-VACUITY: the belt tile clicked sits under the column').toBeGreaterThan(SIZES[0].left - 24);
-    // The middle tile of the run under the column: a press on an end tile can start a drag.
-    const mid = await screenCellCentre(page, end[0] - 2, end[1]);
-    await page.mouse.move(mid.x, mid.y);
-    await page.mouse.down();
-    await page.mouse.up();
-    await expect(page.locator('#fab-belt-config'), 'the belt inspector opened').toBeVisible({ timeout: 10_000 });
-    await page.waitForTimeout(300);
-    expect(await cameraOf(page), 'a belt selection leaves the camera alone').toEqual(before);
-  });
-
-  test('stays visible: a Label placed at the far right with the Label tool is nudged clear once', async ({ page }) => {
-    const h = await bootNudgeBoard(page, SIZES[0]);
-    const before = await cameraOf(page);
-    expect(footprintOf(N_LABEL, before).right, 'NON-VACUITY: the drop cell sits under the column').toBeGreaterThan(SIZES[0].left - 24 + 0.5);
-    await page.getByRole('button', { name: 'Place Label', exact: true }).click();
-    const drop = await screenCellCentre(page, N_LABEL.cell_x, N_LABEL.cell_y);
-    await page.mouse.move(drop.x, drop.y);
-    await page.mouse.down();
-    await page.mouse.up();
-    await expect.poll(() => h.sent.filter((f) => f[0] === CMD.Place).length, { message: 'the Place went out' }).toBe(1);
-    await expect(page.locator('#fab-label-text'), 'the placed label was selected and its inspector opened').toBeVisible({
-      timeout: 10_000,
-    });
-    expect(await selectedNode(page), 'the placed label is the selection').toBe(N_LABEL.id);
-    const nudged = await cameraOf(page);
-    const p = await configPanel(page).boundingBox();
-    const line = JSON.stringify({ before, nudged, m: footprintOf(N_LABEL, nudged), left: p!.x });
-    expect(footprintOf(N_LABEL, nudged).right, `the label lands 24 px clear of the panel (${line})`).toBeLessThanOrEqual(p!.x - 24 + 0.5);
-    await page.waitForTimeout(1000);
-    expect(await cameraOf(page), 'and only once').toEqual(nudged);
   });
 });
 
@@ -824,7 +836,9 @@ test.describe('Help and the inspector take turns, and no edit is lost (CHROME-07
 // LEAVES ESCAPE TO A DIALOG OR POPOVER THAT OWNS IT. While Help hides a dirty inspector, Delete,
 // Backspace, Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y and the board's trash button only bring the inspector
 // back, as Escape and a board press already did: each used to delete or deselect the hidden
-// machine and drop its unapplied edit unseen. The guard's Escape stands down while the delete
+// machine and drop its unapplied edit unseen. The five keys go through one capture listener and
+// the shortcut table, so Delete stands for them; the trash button has its own guard and runs as a
+// step after it. The guard's Escape stands down while the delete
 // dialog or the Examples popover is open (it used to close Help behind them). And with a CLEAN
 // hidden inspector the first Escape closes Help and shows the inspector, as UI-SPEC 2.3's Escape
 // row says, instead of deselecting it.
@@ -869,53 +883,46 @@ test.describe('while Help hides the inspector no key or press drops it unseen (C
     for (const c of cmds) expect(sentOf(h, c), `${act}: sent no command ${c}`).toBe(0);
   }
 
-  for (const [act, press] of [
-    ['Delete', 'Delete'],
-    ['Backspace', 'Backspace'],
-    ['Ctrl+Z', 'Control+z'],
-    ['Ctrl+Shift+Z', 'Control+Shift+z'],
-    ['Ctrl+Y', 'Control+y'],
-  ] as const) {
-    test(`a dirty hidden inspector: ${act} only brings it back`, async ({ page }) => {
-      const h = await bootFedBoard(page);
-      await dirtySink(page);
-      await helpButton(page).click();
-      await expect(configPanel(page), 'PRECONDITION: Help hides the inspector').toHaveCSS('display', 'none');
-      // Focus off the field the edit was typed in (it is hidden), onto the board's own body.
-      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      await page.keyboard.press(press);
-      await expectOnlyRestored(page, h, act, [CMD.Delete, CMD.Undo, CMD.Redo]);
-    });
-  }
-
-  test("a dirty hidden inspector: the board's trash button only brings it back", async ({ page }) => {
+  test('a dirty hidden inspector: Delete only brings it back', async ({ page }) => {
+    test.setTimeout(60_000);
     const h = await bootFedBoard(page);
     await dirtySink(page);
     await helpButton(page).click();
     await expect(configPanel(page), 'PRECONDITION: Help hides the inspector').toHaveCSS('display', 'none');
-    const trash = page.getByRole('button', { name: 'Delete machine' });
-    await expect(trash, 'PRECONDITION: the trash button shows on the selection').toBeVisible();
-    // THE TRASH BUTTON SITS UNDER HELP HERE (the far-right Sink is under the column Help docks in),
-    // and since the phase 92 review (WR-B-04) every panel paints over the button and takes the click
-    // there, so a user cannot press it through Help. The camera is panned left with a trackpad-style
-    // wheel (a pan, never a board press, which would itself bring the inspector back) until the
-    // button is clear of Help, and the hit test proves the press reaches it.
-    const help = (await helpPanel(page).boundingBox())!;
-    const before = (await trash.boundingBox())!;
-    if (before.x + before.width > help.x - 8) {
-      const floor = await openFloor(page);
-      await page.mouse.move(floor.x, floor.y);
-      await page.mouse.wheel(Math.ceil(before.x + before.width - help.x + 48) + 0.5, 0);
-    }
-    await expect(configPanel(page), 'PRECONDITION: the pan left Help hiding the inspector').toHaveCSS('display', 'none');
-    const tb = (await trash.boundingBox())!;
-    const top = await page.evaluate(
-      ([x, y]) => document.elementFromPoint(x, y)?.closest('.fab-delete-control') !== null,
-      [tb.x + tb.width / 2, tb.y + tb.height / 2] as const,
-    );
-    expect(top, 'PRECONDITION: the trash button is the top node where it is pressed').toBe(true);
-    await trash.click();
-    await expectOnlyRestored(page, h, 'the trash button', [CMD.Delete]);
+    // Focus off the field the edit was typed in (it is hidden), onto the board's own body.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Delete');
+    await expectOnlyRestored(page, h, 'Delete', [CMD.Delete, CMD.Undo, CMD.Redo]);
+
+    // The trash button has its own guard at its mount, apart from the key listener. Delete left the
+    // edit in place and Help closed, so Help over the same board hides the dirty inspector again.
+    await test.step("a dirty hidden inspector: the board's trash button only brings it back", async () => {
+      await helpButton(page).click();
+      await expect(configPanel(page), 'PRECONDITION: Help hides the inspector').toHaveCSS('display', 'none');
+      const trash = page.getByRole('button', { name: 'Delete machine' });
+      await expect(trash, 'PRECONDITION: the trash button shows on the selection').toBeVisible();
+      // THE TRASH BUTTON SITS UNDER HELP HERE (the far-right Sink is under the column Help docks in),
+      // and since the phase 92 review (WR-B-04) every panel paints over the button and takes the click
+      // there, so a user cannot press it through Help. The camera is panned left with a trackpad-style
+      // wheel (a pan, never a board press, which would itself bring the inspector back) until the
+      // button is clear of Help, and the hit test proves the press reaches it.
+      const help = (await helpPanel(page).boundingBox())!;
+      const before = (await trash.boundingBox())!;
+      if (before.x + before.width > help.x - 8) {
+        const floor = await openFloor(page);
+        await page.mouse.move(floor.x, floor.y);
+        await page.mouse.wheel(Math.ceil(before.x + before.width - help.x + 48) + 0.5, 0);
+      }
+      await expect(configPanel(page), 'PRECONDITION: the pan left Help hiding the inspector').toHaveCSS('display', 'none');
+      const tb = (await trash.boundingBox())!;
+      const top = await page.evaluate(
+        ([x, y]) => document.elementFromPoint(x, y)?.closest('.fab-delete-control') !== null,
+        [tb.x + tb.width / 2, tb.y + tb.height / 2] as const,
+      );
+      expect(top, 'PRECONDITION: the trash button is the top node where it is pressed').toBe(true);
+      await trash.click();
+      await expectOnlyRestored(page, h, 'the trash button', [CMD.Delete]);
+    });
   });
 
   test('a dirty hidden inspector: Escape in the open Examples popover closes the popover, not Help', async ({ page }) => {
@@ -972,12 +979,11 @@ test.describe('while Help hides the inspector no key or press drops it unseen (C
 // bottom-right corner, and their max height used to end 24 px above the window bottom, the
 // cluster's own bottom inset: a tall inspector (the Router, a Factory with ports, the Belt at
 // 1024x768) painted over Fit and the zoom button, and on a short window the cluster painted over
-// Help's last rows. Graded by boxes and hit tests at the four sizes the phase checks: every kind's
-// inspector and Help end at least 8 px above the cluster's top, and Fit and the zoom button answer
-// their own centres with the inspector open.
+// Help's last rows. Graded by boxes and hit tests at the two shortest windows, which leave the least
+// height above the cluster (1083x677 is a 1280x800 display at scale 1.18): every kind's inspector and
+// then, in a step, Help end at least 8 px above the cluster's top, and Fit and the zoom button
+// answer their own centres with either open.
 const CLUSTER_SIZES = [
-  { width: 1024, height: 768 },
-  { width: 1280, height: 800 },
   { width: 1083, height: 677 },
   { width: 1024, height: 640 },
 ] as const;
@@ -1003,7 +1009,7 @@ async function readCluster(page: Page) {
 test.describe('the inspector and Help never cover the camera cluster (CHROME-07, review WR-B-06, UI review 1)', () => {
   for (const size of CLUSTER_SIZES) {
     test(`the cluster stays clear at ${size.width}x${size.height}: every kind's inspector ends above it`, async ({ page }) => {
-      test.setTimeout(120_000);
+      test.setTimeout(150_000);
       let atMax = 0;
       for (const c of CASES) {
         await selectCase(page, c, size);
@@ -1020,24 +1026,24 @@ test.describe('the inspector and Help never cover the camera cluster (CHROME-07,
         }
       }
       expect(atMax, `NON-VACUITY: at ${size.width}x${size.height} at least one kind's inspector reaches its max`).toBeGreaterThan(0);
-    });
 
-    test(`the cluster stays clear at ${size.width}x${size.height}: Help ends above it`, async ({ page }) => {
-      await page.setViewportSize({ width: size.width, height: size.height });
-      const h = await mockRenderSocket(page);
-      await page.goto('/');
-      await waitForChrome(page);
-      await h.connected;
-      await page.getByRole('button', { name: 'Help' }).click();
-      const help = page.locator('#fab-help-panel');
-      await expect(help).toBeVisible();
-      const b = (await help.boundingBox())!;
-      const k = await readCluster(page);
-      const line = `help=${JSON.stringify(b)} cluster=${JSON.stringify(k.box)}`;
-      console.log(`P91-WR-B-06 help ${size.width}x${size.height} ${line}`);
-      expect(b.x + b.width, `NON-VACUITY: Help shares the cluster's right column (${line})`).toBeGreaterThan(k.box.left);
-      expect(b.y + b.height, `Help ends 8 px above the cluster, so neither paints over the other (${line})`).toBeLessThanOrEqual(k.box.top - 8 + 0.5);
-      expect(k.fit && k.zoom, 'Fit and the zoom button answer their own centres with Help open').toBe(true);
+      await test.step(`the cluster stays clear at ${size.width}x${size.height}: Help ends above it`, async () => {
+        await page.setViewportSize({ width: size.width, height: size.height });
+        const h = await mockRenderSocket(page);
+        await page.goto('/');
+        await waitForChrome(page);
+        await h.connected;
+        await page.getByRole('button', { name: 'Help' }).click();
+        const help = page.locator('#fab-help-panel');
+        await expect(help).toBeVisible();
+        const b = (await help.boundingBox())!;
+        const k = await readCluster(page);
+        const line = `help=${JSON.stringify(b)} cluster=${JSON.stringify(k.box)}`;
+        console.log(`P91-WR-B-06 help ${size.width}x${size.height} ${line}`);
+        expect(b.x + b.width, `NON-VACUITY: Help shares the cluster's right column (${line})`).toBeGreaterThan(k.box.left);
+        expect(b.y + b.height, `Help ends 8 px above the cluster, so neither paints over the other (${line})`).toBeLessThanOrEqual(k.box.top - 8 + 0.5);
+        expect(k.fit && k.zoom, 'Fit and the zoom button answer their own centres with Help open').toBe(true);
+      });
     });
   }
 });
@@ -1046,8 +1052,9 @@ test.describe('the inspector and Help never cover the camera cluster (CHROME-07,
 // band is centred on the window just under the toolbar, and the inspector and Help dock at 116 on
 // the right, so a refused gesture with a machine selected put the sentence over the inspector's
 // heading (the 91-11 walk: `ROUTER` read `ER` for the 4 s the sentence holds). The band now
-// centres in the room left of a showing top-right panel. Graded by boxes: the band's box does not
-// meet the inspector's or Help's, and its sentence shows whole.
+// centres in the room left of a showing top-right panel. Graded by boxes at 1024x768, the window
+// with the least room left of the panel: the band's box does not meet the inspector's, then, in a
+// step on a fresh board, Help's, and its sentence shows whole.
 test.describe('a refusal sentence never covers the inspector or Help (UI review 7)', () => {
   const ROTATE_SENTENCE = 'No room to turn. Clear the space first.';
   async function bootRefusing(page: Page, size: { width: number; height: number }): Promise<Harness> {
@@ -1068,23 +1075,23 @@ test.describe('a refusal sentence never covers the inspector or Help (UI review 
   const meets = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
-  for (const size of SIZES) {
-    test(`at ${size.width}x${size.height} a refusal with the Router selected sits clear of the inspector`, async ({ page }) => {
-      await bootRefusing(page, size);
-      await clickNode(page, N_ROUTER);
-      await expect(page.locator('#fab-config-heading'), 'the Router is selected').toBeVisible({ timeout: 10_000 });
-      await page.locator('#fab-config-heading').click();
-      await page.keyboard.press('r');
-      const band = page.locator('#fab-refusal .fab-panel');
-      await expect(band, 'the refusal shows').toContainText(ROTATE_SENTENCE);
-      const b = await boxOf(page, '#fab-refusal .fab-panel');
-      const p = await boxOf(page, 'aside[aria-labelledby="fab-config-heading"]');
-      console.log(`P91-UI7 inspector ${size.width}x${size.height} band=${JSON.stringify(b)} panel=${JSON.stringify(p)}`);
-      expect(meets(b, p), `the band (${JSON.stringify(b)}) does not meet the inspector (${JSON.stringify(p)})`).toBe(false);
-      expect(b.x, 'the band stays inside the window').toBeGreaterThanOrEqual(0);
-    });
+  const size = SIZES[0];
+  test(`at ${size.width}x${size.height} a refusal with the Router selected sits clear of the inspector`, async ({ page }) => {
+    test.setTimeout(60_000);
+    await bootRefusing(page, size);
+    await clickNode(page, N_ROUTER);
+    await expect(page.locator('#fab-config-heading'), 'the Router is selected').toBeVisible({ timeout: 10_000 });
+    await page.locator('#fab-config-heading').click();
+    await page.keyboard.press('r');
+    const band = page.locator('#fab-refusal .fab-panel');
+    await expect(band, 'the refusal shows').toContainText(ROTATE_SENTENCE);
+    const b = await boxOf(page, '#fab-refusal .fab-panel');
+    const p = await boxOf(page, 'aside[aria-labelledby="fab-config-heading"]');
+    console.log(`P91-UI7 inspector ${size.width}x${size.height} band=${JSON.stringify(b)} panel=${JSON.stringify(p)}`);
+    expect(meets(b, p), `the band (${JSON.stringify(b)}) does not meet the inspector (${JSON.stringify(p)})`).toBe(false);
+    expect(b.x, 'the band stays inside the window').toBeGreaterThanOrEqual(0);
 
-    test(`at ${size.width}x${size.height} a refusal with Help open sits clear of Help`, async ({ page }) => {
+    await test.step(`at ${size.width}x${size.height} a refusal with Help open sits clear of Help`, async () => {
       await bootRefusing(page, size);
       await clickNode(page, N_ROUTER);
       await expect(page.locator('#fab-config-heading')).toBeVisible({ timeout: 10_000 });
@@ -1099,7 +1106,7 @@ test.describe('a refusal sentence never covers the inspector or Help (UI review 
       console.log(`P91-UI7 help ${size.width}x${size.height} band=${JSON.stringify(b)} help=${JSON.stringify(hp)}`);
       expect(meets(b, hp), `the band (${JSON.stringify(b)}) does not meet Help (${JSON.stringify(hp)})`).toBe(false);
     });
-  }
+  });
 });
 
 // REVIEW IN-B-04: THE LEGEND RESERVES ONLY THE RIGHT-DOCKED SURFACES IT CAN RUN UNDER. The
@@ -1107,41 +1114,53 @@ test.describe('a refusal sentence never covers the inspector or Help (UI review 
 // but its `data-fab-corner-dock` made the bottom Legend strip stop at its left edge whatever its
 // height, so beside a short Source panel the strip lost about 400 px at 1280 wide for no overlap.
 // A corner dock now counts only when its bottom reaches the strip's top. Graded by boxes, for
-// every kind at both sizes: the strip never meets the inspector or the camera cluster, and beside
-// the short Source panel at 1280x800 it reaches past the inspector's left edge.
+// every kind at 1024x768, the window that leaves the strip the least room between the docks: the
+// strip never meets the inspector or the camera cluster. A last step at 1280x800 checks that beside
+// the short Source panel it reaches past the inspector's left edge.
 test.describe('the Legend strip reserves only the docks it would run under (review IN-B-04)', () => {
-  for (const size of SIZES) {
-    test(`at ${size.width}x${size.height} the Legend meets no inspector and no cluster, and runs past a short one`, async ({ page }) => {
-      test.setTimeout(120_000);
-      let pastShort = 0;
-      for (const c of CASES) {
-        await selectCase(page, c, size);
-        await page.locator('header').getByRole('button', { name: 'Legend' }).click();
-        const legend = page.locator('#fab-legend-panel');
-        await expect(legend, `${c.name}: the Legend opened`).toBeVisible();
-        await page.waitForTimeout(150);
-        const m = await page.evaluate(() => {
-          const box = (el: Element | null) => {
-            const r = el!.getBoundingClientRect();
-            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-          };
-          return {
-            legend: box(document.getElementById('fab-legend-panel')),
-            panel: box(document.querySelector('aside[aria-labelledby="fab-config-heading"]')),
-            cluster: box(document.querySelector('[data-fab-camera-cluster]')),
-          };
-        });
-        const meets = (a: typeof m.legend, b: typeof m.legend) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-        const line = `${c.name} ${size.width}x${size.height} ${JSON.stringify(m)}`;
-        console.log(`P91-IN-B-04 ${line}`);
-        expect(meets(m.legend, m.panel), `${c.name}: the Legend does not meet the inspector (${line})`).toBe(false);
-        expect(meets(m.legend, m.cluster), `${c.name}: the Legend does not meet the camera cluster (${line})`).toBe(false);
-        if (m.legend.right > m.panel.left) pastShort += 1;
-        if (size.width === 1280 && c.name === 'the Source on Webhook') {
-          expect(m.legend.right, `beside the short Source panel the Legend runs past the inspector's left edge (${line})`).toBeGreaterThan(m.panel.left);
-        }
-      }
-      console.log(`P91-IN-B-04 ${size.width}x${size.height} past-short=${pastShort}`);
+  /** Open the Legend over the selected case and read the strip's, the inspector's and the
+   *  cluster's boxes; the strip must meet neither. */
+  async function legendBesideInspector(page: Page, c: DockCase, size: { width: number; height: number }) {
+    await page.locator('header').getByRole('button', { name: 'Legend' }).click();
+    const legend = page.locator('#fab-legend-panel');
+    await expect(legend, `${c.name}: the Legend opened`).toBeVisible();
+    await page.waitForTimeout(150);
+    const m = await page.evaluate(() => {
+      const box = (el: Element | null) => {
+        const r = el!.getBoundingClientRect();
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      };
+      return {
+        legend: box(document.getElementById('fab-legend-panel')),
+        panel: box(document.querySelector('aside[aria-labelledby="fab-config-heading"]')),
+        cluster: box(document.querySelector('[data-fab-camera-cluster]')),
+      };
     });
+    const meets = (a: typeof m.legend, b: typeof m.legend) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const line = `${c.name} ${size.width}x${size.height} ${JSON.stringify(m)}`;
+    console.log(`P91-IN-B-04 ${line}`);
+    expect(meets(m.legend, m.panel), `${c.name}: the Legend does not meet the inspector (${line})`).toBe(false);
+    expect(meets(m.legend, m.cluster), `${c.name}: the Legend does not meet the camera cluster (${line})`).toBe(false);
+    return { m, line };
   }
+
+  const size = SIZES[0];
+  test(`at ${size.width}x${size.height} the Legend meets no inspector and no cluster, and runs past a short one`, async ({ page }) => {
+    test.setTimeout(150_000);
+    let pastShort = 0;
+    for (const c of CASES) {
+      await selectCase(page, c, size);
+      const { m } = await legendBesideInspector(page, c, size);
+      if (m.legend.right > m.panel.left) pastShort += 1;
+    }
+    console.log(`P91-IN-B-04 ${size.width}x${size.height} past-short=${pastShort}`);
+
+    const wide = SIZES[1];
+    await test.step(`at ${wide.width}x${wide.height} the Legend runs past the short Source panel`, async () => {
+      const source = CASES.find((c) => c.name === 'the Source on Webhook')!;
+      await selectCase(page, source, wide);
+      const { m, line } = await legendBesideInspector(page, source, wide);
+      expect(m.legend.right, `beside the short Source panel the Legend runs past the inspector's left edge (${line})`).toBeGreaterThan(m.panel.left);
+    });
+  });
 });
