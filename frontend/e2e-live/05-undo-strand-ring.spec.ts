@@ -1,7 +1,5 @@
 import { test, expect, type Page } from './support/liveTest';
 import {
-  expectRenderLoopAlive,
-  watchPageErrors,
   DEMO_NODE_COUNT,
   armAndPlaceFactoryAt,
   loadDemoViaExamples,
@@ -139,20 +137,12 @@ async function rotatePlaced(page: Page, placedId: number, ccw = true): Promise<v
 }
 
 test.describe('MOTION-06b: undo-strand ring reality (LIVE, real host)', () => {
-  // RENDER HEALTH in every test (plan 85-08, THE RENDER-HEALTH COUNT;
-  // fabrico-model-oracle-blindspot): the watcher goes in BEFORE `page.goto`, and the loop
-  // and the watcher are read after every test.
-  let errs: ReturnType<typeof watchPageErrors>;
-
+  // RENDER HEALTH in every test (fabrico-model-oracle-blindspot): the shared fixture in
+  // support/liveTest.ts watches page errors from before `page.goto` and reads them and the
+  // render loop after every passed test.
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
-  });
-
-  test.afterEach(async ({ page }) => {
-    await expectRenderLoopAlive(page, 'at the end of the test');
-    errs.assertNone('the undo-strand walk');
   });
 
   // RENAMED 2026-08-30 (plan 67-03). Was: 'a docked belt severed by Rotate stays

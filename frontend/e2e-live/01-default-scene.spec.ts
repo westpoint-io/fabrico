@@ -3,10 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { test, expect } from './support/liveTest';
 import {
   DEMO_NODE_COUNT,
-  expectRenderLoopAlive,
   readScene,
   waitForAppReady,
-  watchPageErrors,
   type SceneFacts,
 } from './support/oracle';
 
@@ -162,20 +160,12 @@ test.describe('E2E-02 cold boot: the SHIPPED default scene is faithful on the re
   // of it passing over a blank canvas. That is this repository's recorded blind spot,
   // and it has fired repeatedly, so the guard is not optional here.
   //
-  // The watcher is installed BEFORE `page.goto` (its own docblock requires it -
-  // installing it afterwards loses every error raised during load), and both guards run
-  // after EVERY test in the describe rather than being written out four times.
-  let errs: ReturnType<typeof watchPageErrors>;
-
+  // The shared fixture in support/liveTest.ts installs the page-error watcher before
+  // `page.goto` (installing it afterwards loses every error raised during load) and runs
+  // both guards after every passed test, so this describe needs no hooks of its own for them.
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
-  });
-
-  test.afterEach(async ({ page }) => {
-    await expectRenderLoopAlive(page, 'at the end of the cold-boot assertion');
-    errs.assertNone('the cold-boot walk');
   });
 
   test('every demo node from the scene file, with exact kinds, cells, sizes and ports', async ({ page }) => {

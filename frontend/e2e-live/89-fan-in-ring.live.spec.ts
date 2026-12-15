@@ -83,8 +83,9 @@ import { emptyBoardAtScaleOne, expectOnCanvas, portOf, sideOf, turnUntilFacing, 
 // RED FIRST (D-16): leg 1 run once against plan 89-04's start revision and leg 2 against Task 1's
 // commit, host and frontend built from each (89-EVIDENCE.md, `LIVE_RED 89-fan-in-ring`).
 //
-// Render health in every test: `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the
-// watcher's `assertNone` after every test (fabrico-model-oracle-blindspot).
+// Render health in every test: the shared fixture in support/liveTest.ts watches page errors
+// from before `goto`, and after every passed test it runs the watcher's `assertNone` and
+// `expectRenderLoopAlive` (fabrico-model-oracle-blindspot).
 
 /** Wire kinds (kinds.ts). */
 const KIND_SOURCE = 0;
@@ -430,12 +431,7 @@ test.describe('89 live: cutting one upstream of a fan-in shows the warning ring 
   });
 
   test.afterEach(async ({ page }, testInfo) => {
-    try {
-      await expectRenderLoopAlive(page, 'at the end of the test');
-      errs.assertNone('the fan-in ring walk');
-    } finally {
-      await restoreHostAfterFailedTest(page, testInfo);
-    }
+    await restoreHostAfterFailedTest(page, testInfo);
   });
 
   test('1: a Source turned off a fan-in rings its cut while the other keeps feeding, keeps the ring when turned back, and the ring is gone once it is docked again', async ({

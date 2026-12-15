@@ -73,8 +73,9 @@ import { PORT_STATUS } from '../src/chrome/configCopy';
 // A plain click on the dot still selecting the Router (T-89-17) had a leg of its own until phase
 // 112; a click selects a machine in most live walks.
 //
-// Render health in every test: `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the
-// watcher's `assertNone` after every test (fabrico-model-oracle-blindspot).
+// Render health in every test: the shared fixture in support/liveTest.ts watches page errors
+// from before `goto`, and after every passed test it runs the watcher's `assertNone` and
+// `expectRenderLoopAlive` (fabrico-model-oracle-blindspot).
 
 /** Wire kinds (kinds.ts). */
 const KIND_ROUTER = 5;
@@ -243,12 +244,7 @@ test.describe("89 live: connect from a machine's output dot, and from a belt's e
   });
 
   test.afterEach(async ({ page }, testInfo) => {
-    try {
-      await expectRenderLoopAlive(page, 'at the end of the test');
-      errs.assertNone('the connect-from-an-output walk');
-    } finally {
-      await restoreHostAfterFailedTest(page, testInfo);
-    }
+    await restoreHostAfterFailedTest(page, testInfo);
   });
 
   test("1: a drag from a Router's output dot onto a loose belt's first tile connects them, and the selection never changes", async ({

@@ -18,7 +18,6 @@ import {
   seenPointerEvents,
   waitForAppReady,
   waitForCameraSettle,
-  watchPageErrors,
   watchPointerEvents,
   type SceneFacts,
 } from './support/oracle';
@@ -70,8 +69,9 @@ import { CMD, beltOn, cellPoint, doorstep, expectOnCanvas, installFrameSniffer, 
 // against Task 1's commit (frontend from a throwaway worktree with this spec and the oracle helpers
 // copied in): every leg red (89-EVIDENCE.md, `LIVE_RED 89-draw-survives`).
 //
-// Render health in every test: `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the
-// watcher's `assertNone` after every test (fabrico-model-oracle-blindspot).
+// Render health in every test: the shared fixture in support/liveTest.ts watches page errors
+// from before `goto`, and after every passed test it runs the watcher's `assertNone` and
+// `expectRenderLoopAlive` (fabrico-model-oracle-blindspot).
 
 /** Every belt's tiles as `x,y` lists, for a message. */
 function beltsText(s: SceneFacts): string {
@@ -411,10 +411,7 @@ async function keyframeLeg(page: Page, row: KeyframeRow, ends: { from: [number, 
 }
 
 test.describe('89 live: a belt draw survives interruptions (BELT-08, D-11)', () => {
-  let errs: ReturnType<typeof watchPageErrors>;
-
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     // Legs 2, 3 and 6 count the DrawBelt frames the page sends (review WR-C-06), before boot.
     await installFrameSniffer(page);
     await page.goto('/');
@@ -422,12 +419,7 @@ test.describe('89 live: a belt draw survives interruptions (BELT-08, D-11)', () 
   });
 
   test.afterEach(async ({ page }, testInfo) => {
-    try {
-      await expectRenderLoopAlive(page, 'at the end of the test');
-      errs.assertNone('the draw-survives walk');
-    } finally {
-      await restoreHostAfterFailedTest(page, testInfo);
-    }
+    await restoreHostAfterFailedTest(page, testInfo);
   });
 
   test('2: a pointercancel mid-draw lays no belt, the preview goes, the tool stays armed, and a fresh drag draws', async ({ page }) => {

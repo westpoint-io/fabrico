@@ -1,6 +1,6 @@
 import { test, expect } from './support/liveTest';
 import { PNG } from 'playwright-core/lib/utilsBundle';
-import { cameraOf, captureClip, expectRenderLoopAlive, readScene, waitForAppReady, watchPageErrors } from './support/oracle';
+import { cameraOf, captureClip, readScene, waitForAppReady } from './support/oracle';
 import { KIND_NAMES } from '../shared/kindNames';
 import { CELL, INSET } from '../shared/geometry';
 
@@ -60,18 +60,10 @@ const SOURCE_NAME = 'Source';
 const LEGEND_PANEL = '#fab-legend-panel';
 
 test.describe('READ-01 live: Alt-hold + toggle reveal machine names; the Legend panel opens', () => {
-  // RENDER HEALTH in every test (plan 85-08, THE RENDER-HEALTH COUNT;
-  // fabrico-model-oracle-blindspot): the watcher goes in BEFORE `page.goto`, and the loop
-  // and the watcher are read after every test.
-  let errs: ReturnType<typeof watchPageErrors>;
-
-  test.afterEach(async ({ page }) => {
-    await expectRenderLoopAlive(page, 'at the end of the test');
-    errs.assertNone('the machine-names walk');
-  });
-
+  // RENDER HEALTH in every test (fabrico-model-oracle-blindspot): the shared fixture in
+  // support/liveTest.ts watches page errors from before `page.goto` and reads them and the
+  // render loop after every passed test.
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
   });

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from './support/liveTest';
-import { expectRenderLoopAlive, readScene, waitForAppReady, watchPageErrors } from './support/oracle';
+import { readScene, waitForAppReady } from './support/oracle';
 
 // 15-disconnected.spec.ts (SAFE-01) - the honest disconnected state gate.
 //
@@ -74,14 +74,11 @@ async function ensureStreaming(page: Page): Promise<void> {
 }
 
 test.describe('SAFE-01 honest disconnected state (real app + host)', () => {
-  // RENDER HEALTH in every test (plan 90-02, THE RENDER-HEALTH COUNT; fabrico-model-oracle-blindspot):
-  // the watcher goes in BEFORE `page.goto`, and the loop and the watcher are read after every test,
-  // once the afterEach below has left the stream playing (a paused or dropped stream holds the
-  // render clock by design).
-  let errs: ReturnType<typeof watchPageErrors>;
-
+  // RENDER HEALTH in every test (fabrico-model-oracle-blindspot): the shared fixture in
+  // support/liveTest.ts watches page errors from before `page.goto`, and after every passed
+  // test it reads them and the render loop. It runs after the afterEach below, which leaves
+  // the stream playing.
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
     // Establish a genuine live stream regardless of the contaminated shared-host
@@ -108,8 +105,6 @@ test.describe('SAFE-01 honest disconnected state (real app + host)', () => {
         })
         .toBeGreaterThan(before);
     }
-    await expectRenderLoopAlive(page, 'at the end of the test, the stream playing');
-    errs.assertNone('the disconnected-state walk');
   });
 
   test('a stream drop WHILE PLAYING announces "Disconnected" with the fault treatment and dims the canvas', async ({

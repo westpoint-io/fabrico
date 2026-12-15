@@ -17,7 +17,6 @@ import {
   screenPoint,
   selectMachineAt,
   waitForAppReady,
-  watchPageErrors,
   type SceneFacts,
 } from './support/oracle';
 import { doorstep, portOf, beltOn, rowCells, cellPoint, emptyBoardAtScaleOne, place, turnUntilFacing, deselectOnFloor, zoomBelowOne, treadRotationAt } from './support/beltBoard';
@@ -60,8 +59,9 @@ import { doorstep, portOf, beltOn, rowCells, cellPoint, emptyBoardAtScaleOne, pl
 // RED FIRST (D-16): run once against the plan's start revision (frontend from a throwaway worktree
 // with this spec copied in), every leg red but (d). 89-EVIDENCE.md, `LIVE_RED 89-belt-delete`.
 //
-// Render health in every test: `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the
-// watcher's `assertNone` after every test (fabrico-model-oracle-blindspot).
+// Render health in every test: the shared fixture in support/liveTest.ts watches page errors
+// from before `goto`, and after every passed test it runs the watcher's `assertNone` and
+// `expectRenderLoopAlive` (fabrico-model-oracle-blindspot).
 
 /** Wire kinds (kinds.ts). */
 const KIND_SOURCE = 0;
@@ -209,21 +209,13 @@ async function expectGoneThenBackByUndo(page: Page, row: Row, cells: ReadonlyArr
 }
 
 test.describe('89 live: a selected belt is deleted by key and by its panel, behind the items guard (BELT-02)', () => {
-  let errs: ReturnType<typeof watchPageErrors>;
-
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
   });
 
   test.afterEach(async ({ page }, testInfo) => {
-    try {
-      await expectRenderLoopAlive(page, 'at the end of the test');
-      errs.assertNone('the belt delete walk');
-    } finally {
-      await restoreHostAfterFailedTest(page, testInfo);
-    }
+    await restoreHostAfterFailedTest(page, testInfo);
   });
 
   test('(a) the Delete key removes a selected belt, and Ctrl+Z brings it back docked, at zoom 1 and below 1', async ({ page }) => {

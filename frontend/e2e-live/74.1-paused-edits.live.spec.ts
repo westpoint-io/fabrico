@@ -170,7 +170,8 @@ function beltCellLists(scene: SceneFacts): string[] {
 
 /**
  * Draw a belt like a hand: an off-centre press, sub-cell move samples, a release. `beforeRelease`,
- * when given, runs after the last move and before the button comes up (plan 84-13, leg 6).
+ * when given, runs after the last move and before the button comes up, so a caller can check
+ * what the board shows while the button is still down.
  */
 async function handDraw(
   page: Page,

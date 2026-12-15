@@ -22,7 +22,6 @@ import {
   stopBeltFlowWatch,
   targetRingsPlotted,
   waitForAppReady,
-  watchPageErrors,
   type SceneFacts,
 } from './support/oracle';
 import { cardinalOfRotation, doorstep, portOf, beltOn, rowCells, cellPoint, emptyBoardAtScaleOne, place, turnUntilFacing, deselectOnFloor, zoomBelowOne, treadRotationAt } from './support/beltBoard';
@@ -73,8 +72,9 @@ import { PORT_STATUS } from '../src/chrome/configCopy';
 // worktree with this spec copied in), both legs red at the time (89-EVIDENCE.md, `LIVE_RED
 // 89-belt-from-an-input`).
 //
-// Render health in every test: `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the
-// watcher's `assertNone` after every test (fabrico-model-oracle-blindspot).
+// Render health in every test: the shared fixture in support/liveTest.ts watches page errors
+// from before `goto`, and after every passed test it runs the watcher's `assertNone` and
+// `expectRenderLoopAlive` (fabrico-model-oracle-blindspot).
 
 /** Wire kinds (kinds.ts). */
 const KIND_SOURCE = 0;
@@ -242,10 +242,7 @@ async function expectTread(page: Page, cell: readonly [number, number], cardinal
 }
 
 test.describe('89 live: a belt drawn from an input flows into it and docks at both ends (BELT-01)', () => {
-  let errs: ReturnType<typeof watchPageErrors>;
-
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
   });
@@ -253,8 +250,6 @@ test.describe('89 live: a belt drawn from an input flows into it and docks at bo
   test.afterEach(async ({ page }, testInfo) => {
     try {
       await stopBeltFlowWatch(page).catch(() => undefined);
-      await expectRenderLoopAlive(page, 'at the end of the test');
-      errs.assertNone('the belt-from-an-input walk');
     } finally {
       await restoreHostAfterFailedTest(page, testInfo);
     }

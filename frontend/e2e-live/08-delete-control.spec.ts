@@ -1,8 +1,6 @@
 import { test, expect, type Page } from './support/liveTest';
 import {
   DEMO_NODE_COUNT,
-  expectRenderLoopAlive,
-  watchPageErrors,
   CELL,
   INSET,
   HANDLE_OFFSET,
@@ -100,20 +98,12 @@ test.describe('IX-04 live: the delete control appears, tracks the camera, and de
     await context.close();
   });
 
-  // RENDER HEALTH in every test (plan 85-08, THE RENDER-HEALTH COUNT;
-  // fabrico-model-oracle-blindspot): the watcher goes in BEFORE `page.goto`, and the loop
-  // and the watcher are read after every test.
-  let errs: ReturnType<typeof watchPageErrors>;
-
+  // RENDER HEALTH in every test (fabrico-model-oracle-blindspot): the shared fixture in
+  // support/liveTest.ts watches page errors from before `page.goto` and reads them and the
+  // render loop after every passed test.
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
-  });
-
-  test.afterEach(async ({ page }) => {
-    await expectRenderLoopAlive(page, 'at the end of the test');
-    errs.assertNone('the delete-control walk');
   });
 
   test('a selected machine shows a "Delete machine" control glued to its ring, and clicking it deletes via the guarded path', async ({

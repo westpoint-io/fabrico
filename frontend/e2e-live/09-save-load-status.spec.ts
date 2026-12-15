@@ -4,8 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   armAndPlaceFactoryAt,
-  expectRenderLoopAlive,
-  watchPageErrors,
   resetToDemo,
   waitForAppReady,
   waitForEditVerdicts,
@@ -47,23 +45,15 @@ test.describe('SHELL-07 honest Save/Load status transitions (real app + host)', 
   // shared and any earlier spec may leave it on another board. The demo load resumes a host the
   // user did not pause; the reload then gives each test a fresh page, on a flowing stream, with no
   // status left on the strip by the load itself (the cancelled-Load test reads the strip empty).
-  // RENDER HEALTH in every test (plan 85-08, THE RENDER-HEALTH COUNT;
-  // fabrico-model-oracle-blindspot): the watcher goes in BEFORE `page.goto`, and the loop
-  // and the watcher are read after every test.
-  let errs: ReturnType<typeof watchPageErrors>;
-
+  // RENDER HEALTH in every test (fabrico-model-oracle-blindspot): the shared fixture in
+  // support/liveTest.ts watches page errors from before `page.goto` and reads them and the
+  // render loop after every passed test.
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
     await resetToDemo(page);
     await page.reload();
     await waitForAppReady(page);
-  });
-
-  test.afterEach(async ({ page }) => {
-    await expectRenderLoopAlive(page, 'at the end of the test');
-    errs.assertNone('the Save and Load status walk');
   });
 
   test('a cancelled Load dialog is NOT reported as a failure (honest idle, no announcement)', async ({

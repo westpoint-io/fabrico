@@ -17,7 +17,6 @@ import {
   screenCellCentre,
   selectMachineAt,
   waitForAppReady,
-  watchPageErrors,
   type SceneFacts,
 } from './support/oracle';
 import { pauseAndSettle, resumeIfPaused } from './support/beltBoard';
@@ -62,8 +61,9 @@ import { PORT_STATUS } from '../src/chrome/configCopy';
 // to that In. Both are found by cell and kind, never by a handle number: the Undo is a keyframe
 // that re-mints every handle.
 //
-// Render health in every test: `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the
-// watcher's `assertNone` after every test (fabrico-model-oracle-blindspot).
+// Render health in every test: the shared fixture in support/liveTest.ts watches page errors
+// from before `goto`, and after every passed test it runs the watcher's `assertNone` and
+// `expectRenderLoopAlive` (fabrico-model-oracle-blindspot).
 
 test.describe.configure({ mode: 'serial' });
 
@@ -276,17 +276,9 @@ async function handDrawBelt(page: Page, cells: ReadonlyArray<readonly [number, n
 }
 
 test.describe('89 live: a severing turn undone reconnects its belt (BELT-07, CONNECT-03)', () => {
-  let errs: ReturnType<typeof watchPageErrors>;
-
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
-  });
-
-  test.afterEach(async ({ page }) => {
-    await expectRenderLoopAlive(page, 'at the end of the test');
-    errs.assertNone('the turn-back walk');
   });
 
   test("1: the undo of a turn that cut the Audit Sink's belt reconnects it, and both panels say so", async ({ page }) => {

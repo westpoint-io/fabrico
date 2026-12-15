@@ -24,7 +24,6 @@ import {
   selectMachineAt,
   waitForAppReady,
   waitForCameraSettle,
-  watchPageErrors,
   type SceneFacts,
 } from './support/oracle';
 import { cellPoint, expectOnCanvas, turnUntilFacing, transport, resumeIfPaused, pauseAndSettle, emptyBoardAtScaleOne, place, deselectOnFloor, zoomTo } from './support/beltBoard';
@@ -83,8 +82,9 @@ import { cellPoint, expectOnCanvas, turnUntilFacing, transport, resumeIfPaused, 
 // worktree with this spec, the oracle helpers and the `rejectFlashCell` read copied in): every leg
 // red (89-EVIDENCE.md, `LIVE_RED 89-refusals-say-why`).
 //
-// Render health in every test: `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the
-// watcher's `assertNone` after every test (fabrico-model-oracle-blindspot).
+// Render health in every test: the shared fixture in support/liveTest.ts watches page errors
+// from before `goto`, and after every passed test it runs the watcher's `assertNone` and
+// `expectRenderLoopAlive` (fabrico-model-oracle-blindspot).
 
 /** Wire kinds (kinds.ts). */
 const KIND_SOURCE = 0;
@@ -265,10 +265,7 @@ async function panUntilOnScreen(page: Page, cells: ReadonlyArray<Cell>): Promise
 }
 
 test.describe('89 live: a belt the host will not draw says why, and the flash names the cell (FAIL-02, BELT-09)', () => {
-  let errs: ReturnType<typeof watchPageErrors>;
-
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
   });
@@ -276,8 +273,6 @@ test.describe('89 live: a belt the host will not draw says why, and the flash na
   test.afterEach(async ({ page }, testInfo) => {
     try {
       await resumeIfPaused(page);
-      await expectRenderLoopAlive(page, 'at the end of the test');
-      errs.assertNone('the refusals-say-why walk');
     } finally {
       await restoreHostAfterFailedTest(page, testInfo);
     }

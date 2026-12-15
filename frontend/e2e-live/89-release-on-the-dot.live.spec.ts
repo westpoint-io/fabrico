@@ -69,7 +69,8 @@ import { PORT_STATUS } from '../src/chrome/configCopy';
 //
 // The two legs run as steps of one test, each on its own empty board. Render health:
 // `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the watcher's `assertNone` between
-// the legs and again after the test (fabrico-model-oracle-blindspot).
+// the legs; the shared fixture in support/liveTest.ts runs both again after the test
+// (fabrico-model-oracle-blindspot).
 
 /** Wire kinds (kinds.ts). */
 const KIND_SOURCE = 0;
@@ -153,12 +154,7 @@ test.describe('89 live: a belt released on the dot docks, and the dot the head f
   });
 
   test.afterEach(async ({ page }, testInfo) => {
-    try {
-      await expectRenderLoopAlive(page, 'at the end of the test');
-      errs.assertNone('the release-on-the-dot walk');
-    } finally {
-      await restoreHostAfterFailedTest(page, testInfo);
-    }
+    await restoreHostAfterFailedTest(page, testInfo);
   });
 
   test('1: a Merge to Router belt released 4 px inside the Router edge stays blue and docks', async ({ page }) => {

@@ -14,7 +14,6 @@ import {
   screenCellCentre,
   screenPoint,
   waitForAppReady,
-  watchPageErrors,
   type SceneFacts,
 } from './support/oracle';
 
@@ -247,20 +246,14 @@ async function expectNoRingThroughout(page: Page, why: string): Promise<void> {
 }
 
 test.describe('CONNECT-02: a stranded dock reconnects on the real host, no reload', () => {
-  // RENDER HEALTH in every test: the watcher goes in BEFORE `page.goto`, and the loop and the
-  // watcher are read after every test (fabrico-model-oracle-blindspot).
-  let errors: ReturnType<typeof watchPageErrors>;
-
+  // RENDER HEALTH in every test (fabrico-model-oracle-blindspot): the shared fixture in
+  // support/liveTest.ts watches page errors from before `page.goto` and reads them and the
+  // render loop after every passed test.
   test.beforeEach(async ({ page }) => {
-    errors = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
   });
 
-  test.afterEach(async ({ page }) => {
-    await expectRenderLoopAlive(page, 'after the stranded-ring reconnect');
-    errors.assertNone('during the stranded-ring reconnect');
-  });
   test('a second counter-clockwise turn re-aims the belt to the Factory Fault and rings nothing, through undo and redo (D-08)', async ({
     page,
   }) => {

@@ -22,7 +22,6 @@ import {
   selectMachineAt,
   tileKindAt,
   waitForAppReady,
-  watchPageErrors,
   type SceneFacts,
 } from './support/oracle';
 import { cardinalOfRotation, emptyBoardAtScaleOne, turnUntilFacing, zoomBelowOne, treadRotationAt, previewKindAt } from './support/beltBoard';
@@ -77,8 +76,9 @@ import { cardinalOfRotation, emptyBoardAtScaleOne, turnUntilFacing, zoomBelowOne
 // seam change), host and frontend built from it, both legs red on the tread and the items
 // (89-EVIDENCE.md, `LIVE_RED 89-one-tile-west`).
 //
-// Render health in every test: `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the
-// watcher's `assertNone` after every test (fabrico-model-oracle-blindspot).
+// Render health in every test: the shared fixture in support/liveTest.ts watches page errors
+// from before `goto`, and after every passed test it runs the watcher's `assertNone` and
+// `expectRenderLoopAlive` (fabrico-model-oracle-blindspot).
 
 /** Wire kinds (kinds.ts). */
 const KIND_SOURCE = 0;
@@ -329,21 +329,13 @@ async function walkPairs(page: Page, pairs: readonly Pair[]): Promise<void> {
 }
 
 test.describe('89 live: a one-tile belt is drawn and animated flowing the way it was drawn (BELT-10)', () => {
-  let errs: ReturnType<typeof watchPageErrors>;
-
   test.beforeEach(async ({ page }) => {
-    errs = watchPageErrors(page);
     await page.goto('/');
     await waitForAppReady(page);
   });
 
   test.afterEach(async ({ page }, testInfo) => {
-    try {
-      await expectRenderLoopAlive(page, 'at the end of the test');
-      errs.assertNone('the one-tile belt walk');
-    } finally {
-      await restoreHostAfterFailedTest(page, testInfo);
-    }
+    await restoreHostAfterFailedTest(page, testInfo);
   });
 
   test('1: a one-tile belt between a Source and a Sink, flowing West, is drawn and animated flowing West', async ({ page }) => {

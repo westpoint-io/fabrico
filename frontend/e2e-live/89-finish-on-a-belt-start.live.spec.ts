@@ -74,8 +74,9 @@ import { cardinalOfRotation, doorstep, portOf, beltOn, rowCells, cellPoint, empt
 // worktree with this spec copied in), both legs red (89-EVIDENCE.md, `LIVE_RED
 // 89-finish-on-a-belt-start`).
 //
-// Render health in every test: `watchPageErrors` before `goto`, `expectRenderLoopAlive` and the
-// watcher's `assertNone` after every test (fabrico-model-oracle-blindspot).
+// Render health in every test: the shared fixture in support/liveTest.ts watches page errors
+// from before `goto`, and after every passed test it runs the watcher's `assertNone` and
+// `expectRenderLoopAlive` (fabrico-model-oracle-blindspot).
 
 /** Wire kinds (kinds.ts). */
 const KIND_SOURCE = 0;
@@ -289,8 +290,6 @@ test.describe("89 live: a belt draw finished on another belt's start docks to it
   test.afterEach(async ({ page }, testInfo) => {
     try {
       await stopBeltFlowWatch(page).catch(() => undefined);
-      await expectRenderLoopAlive(page, 'at the end of the test');
-      errs.assertNone('the finish-on-a-belt-start walk');
     } finally {
       await restoreHostAfterFailedTest(page, testInfo);
     }
