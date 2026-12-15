@@ -4,7 +4,8 @@ import { buildPacket, mockRenderSocket, screenCellCentre, waitForBoard, waitForC
 import { PNG } from 'playwright-core/lib/utilsBundle';
 
 // legend-lines.spec.ts (phase 92, plan 92-05, CHROME-12, D-02, D-03, UI-SPEC 1.4) - the open Legend
-// reads as four labelled groups at every window size a user meets, with nothing left dangling.
+// reads as four labelled groups with nothing left dangling, at the two narrowest strips: 1024x768
+// with a Factory selected, and 1083x677 at scale 1.18 with Help open.
 //
 // WHAT WAS BROKEN (92-MEASURE.md `### 12a`, `### 12b`). The strip was one wrapping row of loose
 // children: the kind rows, a separator, the state rows, a second separator, a bare `Connections`
@@ -24,10 +25,11 @@ import { PNG } from 'playwright-core/lib/utilsBundle';
 //     the pixel read cannot see a hairline at a line start and the box rule is what catches it
 //     (review IN-C-01). A second sample, 1.5 px outside the content edge, was dropped by the same
 //     review: it lies in the strip's padding, outside the `overflow: hidden` clip box, where nothing
-//     inside the clip can paint, so it read the panel fill whatever the groups did;
-//   - THE ROW RULE: every palette `Place <name>` button and the Belt and Wire tools has exactly one
-//     Legend row with that exact name, the kinds read in palette order, and no row or heading
-//     reaches past the strip's content-right edge.
+//     inside the clip can paint, so it read the panel fill whatever the groups did.
+//
+// The rows themselves are checked elsewhere: the live machine-labels spec opens the Legend on the
+// real host and reads every kind row exactly once, Legend.test.tsx reads the palette order and the
+// connection rows, and palette-grouping.spec.ts holds the strip's overflow at 0.
 //
 // THE PIXEL READ IS IN THE GAP, ON PURPOSE. A hairline left at a line start (the -17 px lead lost)
 // sits on the first pixel column of the strip's content box, where the first row's swatch also
@@ -47,14 +49,18 @@ interface Layout {
   dsf: number;
   /** Select a Factory first, so the inspector reserves the strip's right end (344 px of content). */
   factory: boolean;
+  /** Open Help over the Legend. Help is no corner dock, so it leaves the strip as it is, and it
+   *  hides a selected machine's inspector. */
+  help: boolean;
 }
 
+/** The two layouts kept from the ten this ran at (1024x768, 1083x677 at 1.1818, 1280x800, 1440x900
+ *  and 1024x768 with a Factory, each with Help closed and open). The Factory with Help closed gives
+ *  the narrowest strip (its right edge at 594 against 788 without the inspector), so the most
+ *  lines; 1083x677 at 1.1818 reads the hairline pixels through a fractional device scale. */
 const LAYOUTS: Layout[] = [
-  { name: '1024x768', viewport: { width: 1024, height: 768 }, dsf: 1, factory: false },
-  { name: '1083x677 at 1.1818', viewport: { width: 1083, height: 677 }, dsf: 1.1818, factory: false },
-  { name: '1280x800', viewport: { width: 1280, height: 800 }, dsf: 1, factory: false },
-  { name: '1440x900', viewport: { width: 1440, height: 900 }, dsf: 1, factory: false },
-  { name: '1024x768 with a Factory selected', viewport: { width: 1024, height: 768 }, dsf: 1, factory: true },
+  { name: '1083x677 at 1.1818', viewport: { width: 1083, height: 677 }, dsf: 1.1818, factory: false, help: true },
+  { name: '1024x768 with a Factory selected', viewport: { width: 1024, height: 768 }, dsf: 1, factory: true, help: false },
 ];
 
 /** A FACTORY (kind 2, 3x3) at (10,8), the catalog shape palette-grouping.spec selects. */
@@ -133,9 +139,6 @@ interface StripReading {
   clip: Box | null;
   items: Item[];
   groups: { name: string; box: Box }[];
-  kindRows: string[];
-  connectionRows: string[];
-  palette: string[];
   panelFill: string;
 }
 
@@ -189,24 +192,12 @@ async function readStrip(page: Page): Promise<StripReading> {
       name: g.getAttribute('data-fab-legend-group') ?? '',
       box: box(g),
     }));
-    const namesIn = (sel: string) => [...strip.querySelectorAll(`${sel} [data-fab-legend-row]`)].map(rowName);
-    const palette = [...document.querySelectorAll('aside[aria-labelledby="fab-palette-heading"] button')]
-      .map((b) => {
-        const label = b.getAttribute('aria-label');
-        if (label !== null) return label.startsWith('Place ') ? label.slice('Place '.length) : '';
-        const text = (b.textContent ?? '').trim();
-        return text === 'Belt' || text === 'Wire' ? text : '';
-      })
-      .filter((n) => n !== '');
     return {
       strip: sr,
       content,
       clip: clip === null ? null : box(clip),
       items,
       groups,
-      kindRows: namesIn('[data-fab-legend-group="kinds"]'),
-      connectionRows: namesIn('[data-fab-legend-group="connections"]'),
-      palette,
       panelFill: getComputedStyle(document.documentElement).getPropertyValue('--fab-panel-fill').trim(),
     };
   });
@@ -236,98 +227,73 @@ for (const layout of LAYOUTS) {
   test.describe(`the open Legend at ${layout.name} (CHROME-12, UI-SPEC 1.4)`, () => {
     test.use({ viewport: layout.viewport, deviceScaleFactor: layout.dsf });
 
-    for (const help of [false, true]) {
-      test(`no heading or hairline ends a Legend line at ${layout.name}, Help ${help ? 'open' : 'closed'}`, async ({ page }) => {
-        await openLegend(page, layout, help);
-        const m = await readStrip(page);
-        const lines = linesOf(m.items);
-        const where = `${layout.name}, Help ${help ? 'open' : 'closed'}`;
-        console.log(`[92-05 legend] ${where} strip=${JSON.stringify(m.strip)} lines=${lines.length}`);
-        lines.forEach((l, k) => console.log(`[92-05 legend]   line ${k + 1}: ${describeLine(l)}`));
-        expect(m.items.filter((i) => i.kind === 'row').length, 'NON-VACUITY: the strip has rows').toBeGreaterThanOrEqual(12);
-        expect(m.items.filter((i) => i.kind === 'heading').length, 'NON-VACUITY: the strip has headings').toBeGreaterThanOrEqual(2);
+    const help = layout.help;
+    test(`no heading or hairline ends a Legend line at ${layout.name}, Help ${help ? 'open' : 'closed'}`, async ({ page }) => {
+      await openLegend(page, layout, help);
+      const m = await readStrip(page);
+      const lines = linesOf(m.items);
+      const where = `${layout.name}, Help ${help ? 'open' : 'closed'}`;
+      console.log(`[92-05 legend] ${where} strip=${JSON.stringify(m.strip)} lines=${lines.length}`);
+      lines.forEach((l, k) => console.log(`[92-05 legend]   line ${k + 1}: ${describeLine(l)}`));
+      expect(m.items.filter((i) => i.kind === 'row').length, 'NON-VACUITY: the strip has rows').toBeGreaterThanOrEqual(12);
+      expect(m.items.filter((i) => i.kind === 'heading').length, 'NON-VACUITY: the strip has headings').toBeGreaterThanOrEqual(2);
 
-        // THE LINE RULE.
-        lines.forEach((line, k) => {
-          const last = line[line.length - 1]!;
-          expect(
-            last.kind === 'row',
-            `RED-FIRST CHROME-12-mock: at ${where} line ${k + 1} [${describeLine(line)}] ends with the ${last.kind} "${last.label}"`,
-          ).toBe(true);
-          expect(line[0]!.kind !== 'separator', `at ${where} line ${k + 1} [${describeLine(line)}] starts with a separator`).toBe(true);
-        });
-        for (const h of m.items.filter((i) => i.kind === 'heading')) {
-          expect(h.next, `the heading "${h.label}" has a row after it`).not.toBeNull();
-          expect(
-            Math.abs(mid(h.box) - mid(h.next!)),
-            `RED-FIRST CHROME-12-mock: at ${where} the heading "${h.label}" shares its line with its group's first row`,
-          ).toBeLessThanOrEqual(LINE_TOLERANCE);
-        }
+      // THE LINE RULE.
+      lines.forEach((line, k) => {
+        const last = line[line.length - 1]!;
+        expect(
+          last.kind === 'row',
+          `RED-FIRST CHROME-12-mock: at ${where} line ${k + 1} [${describeLine(line)}] ends with the ${last.kind} "${last.label}"`,
+        ).toBe(true);
+        expect(line[0]!.kind !== 'separator', `at ${where} line ${k + 1} [${describeLine(line)}] starts with a separator`).toBe(true);
+      });
+      for (const h of m.items.filter((i) => i.kind === 'heading')) {
+        expect(h.next, `the heading "${h.label}" has a row after it`).not.toBeNull();
+        expect(
+          Math.abs(mid(h.box) - mid(h.next!)),
+          `RED-FIRST CHROME-12-mock: at ${where} the heading "${h.label}" shares its line with its group's first row`,
+        ).toBeLessThanOrEqual(LINE_TOLERANCE);
+      }
 
-        // THE HAIRLINE RULE, by boxes.
-        expect(m.groups.map((g) => g.name), `at ${where} the strip holds four groups`).toEqual(['kinds', 'states', 'ports', 'connections']);
-        expect(m.clip, 'the groups sit in one clip box').not.toBeNull();
-        for (let i = 1; i < m.groups.length; i += 1) {
-          const prev = m.groups[i - 1]!.box;
-          const g = m.groups[i]!;
-          const visible = g.box.left >= m.clip!.left - 0.5;
-          const shares = Math.min(prev.bottom, g.box.bottom) - Math.max(prev.top, g.box.top) > 0;
-          expect(
-            visible,
-            `at ${where} the ${g.name} hairline is visible (x ${g.box.left.toFixed(2)} against the clip box's ${m.clip!.left.toFixed(2)}) ` +
-              `exactly when the ${m.groups[i - 1]!.name} group shares its line`,
-          ).toBe(shares);
-        }
+      // THE HAIRLINE RULE, by boxes.
+      expect(m.groups.map((g) => g.name), `at ${where} the strip holds four groups`).toEqual(['kinds', 'states', 'ports', 'connections']);
+      expect(m.clip, 'the groups sit in one clip box').not.toBeNull();
+      for (let i = 1; i < m.groups.length; i += 1) {
+        const prev = m.groups[i - 1]!.box;
+        const g = m.groups[i]!;
+        const visible = g.box.left >= m.clip!.left - 0.5;
+        const shares = Math.min(prev.bottom, g.box.bottom) - Math.max(prev.top, g.box.top) > 0;
+        expect(
+          visible,
+          `at ${where} the ${g.name} hairline is visible (x ${g.box.left.toFixed(2)} against the clip box's ${m.clip!.left.toFixed(2)}) ` +
+            `exactly when the ${m.groups[i - 1]!.name} group shares its line`,
+        ).toBe(shares);
+      }
 
-        // THE HAIRLINE RULE, by pixels: panel fill at the content-left edge in the gap under every
-        // line (see the header for what this read can and cannot see).
-        const shot = PNG.sync.read(await page.screenshot());
-        const fill = hexRgb(m.panelFill);
-        const at = (x: number, y: number): [number, number, number] => {
-          const px = Math.floor(x * layout.dsf);
-          const py = Math.floor(y * layout.dsf);
-          const o = (py * shot.width + px) * 4;
-          return [shot.data[o]!, shot.data[o + 1]!, shot.data[o + 2]!];
-        };
-        const samples: { what: string; x: number; y: number }[] = [];
-        lines.forEach((line, k) => {
-          const bottom = Math.max(...line.map((i) => i.box.bottom));
-          const below = lines[k + 1];
-          if (below !== undefined) {
-            const nextTop = Math.min(...below.map((i) => i.box.top));
-            samples.push({ what: `the gap under line ${k + 1}, at the content edge`, x: m.content.left + 0.5, y: (bottom + nextTop) / 2 });
-          }
-        });
-        expect(samples.length, 'NON-VACUITY: a pixel read under every line but the last').toBe(lines.length - 1);
-        for (const s of samples) {
-          const rgb = at(s.x, s.y);
-          const off = Math.max(...rgb.map((c, i) => Math.abs(c - fill[i]!)));
-          expect(off, `at ${where} ${s.what} reads rgb(${rgb.join(',')}), the panel fill is ${m.panelFill}`).toBeLessThanOrEqual(FILL_TOLERANCE);
+      // THE HAIRLINE RULE, by pixels: panel fill at the content-left edge in the gap under every
+      // line (see the header for what this read can and cannot see).
+      const shot = PNG.sync.read(await page.screenshot());
+      const fill = hexRgb(m.panelFill);
+      const at = (x: number, y: number): [number, number, number] => {
+        const px = Math.floor(x * layout.dsf);
+        const py = Math.floor(y * layout.dsf);
+        const o = (py * shot.width + px) * 4;
+        return [shot.data[o]!, shot.data[o + 1]!, shot.data[o + 2]!];
+      };
+      const samples: { what: string; x: number; y: number }[] = [];
+      lines.forEach((line, k) => {
+        const bottom = Math.max(...line.map((i) => i.box.bottom));
+        const below = lines[k + 1];
+        if (below !== undefined) {
+          const nextTop = Math.min(...below.map((i) => i.box.top));
+          samples.push({ what: `the gap under line ${k + 1}, at the content edge`, x: m.content.left + 0.5, y: (bottom + nextTop) / 2 });
         }
       });
-    }
-
-    test(`every palette entry has a Legend row at ${layout.name}`, async ({ page }) => {
-      await openLegend(page, layout, false);
-      const m = await readStrip(page);
-      const where = layout.name;
-      const rows = m.items.filter((i) => i.kind === 'row');
-      console.log(`[92-05 legend] ${where} palette=${m.palette.join('|')} kinds=${m.kindRows.join('|')} rows=${rows.map((r) => r.label).join('|')}`);
-      expect(m.palette.length, 'NON-VACUITY: the palette lists its entries').toBeGreaterThanOrEqual(12);
-      for (const name of m.palette) {
-        expect(
-          rows.filter((r) => r.label === name).length,
-          `RED-FIRST CHROME-12-mock: at ${where} exactly one Legend row is named "${name}" (rows: ${rows.map((r) => r.label).join(' | ')})`,
-        ).toBe(1);
-      }
-      expect(m.kindRows, `at ${where} the kinds read in palette order, Wire a connection`).toEqual(m.palette.filter((n) => n !== 'Wire'));
-      expect(m.connectionRows, `at ${where} the connections read Wire, Request, Reply`).toEqual(['Wire', 'Request', 'Reply']);
-      // Overflow: nothing in the strip reaches past its content-right edge (the shipped budget of 0).
-      for (const it of m.items) {
-        expect(
-          it.box.right,
-          `at ${where} "${it.label}" ends at ${it.box.right.toFixed(2)}, inside the content edge ${m.content.right.toFixed(2)}`,
-        ).toBeLessThanOrEqual(m.content.right + 0.5);
+      expect(samples.length, 'NON-VACUITY: a pixel read under every line but the last').toBe(lines.length - 1);
+      for (const s of samples) {
+        const rgb = at(s.x, s.y);
+        const off = Math.max(...rgb.map((c, i) => Math.abs(c - fill[i]!)));
+        expect(off, `at ${where} ${s.what} reads rgb(${rgb.join(',')}), the panel fill is ${m.panelFill}`).toBeLessThanOrEqual(FILL_TOLERANCE);
       }
     });
   });

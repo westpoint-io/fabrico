@@ -279,7 +279,7 @@ const ITEM_DISABLED_STYLE = { filter: 'saturate(0) brightness(0.8)', cursor: 'no
  * the header is built from (phase 76): it sits `--fab-space-lg` from the top, and its one
  * row of `--fab-min-target` controls is padded `--fab-space-sm + --fab-bezel-ring` above
  * and below (`Toolbar.tsx`). 96px with the locked tokens. `palette-grouping.spec.ts`
- * MEASURES the header and asserts the Palette clears it at three viewports, so a header
+ * MEASURES the header and asserts the Palette clears it at 1024x768, so a header
  * that changes height without this line moving reddens there rather than hiding the
  * Palette's heading under the toolbar again.
  */
@@ -535,8 +535,8 @@ export function Palette({
             (above) from the two DRAWN tools below - the Belt tool (DrawBelt) and the
             Wire tool (DrawWire) - because neither is PLACED. role="separator" gives
             the divide accessible semantics. The `data-testid` still reads
-            `palette-belt-divider` DELIBERATELY: it is an e2e selector asserted at
-            toHaveCount(1) in palette-grouping.spec.ts, so only this comment moved. */}
+            `palette-belt-divider`, the name it had when it divided off the Belt alone;
+            Palette.test.tsx reads the group order. */}
         <div
           role="separator"
           aria-orientation="horizontal"
@@ -565,7 +565,7 @@ export function Palette({
           // ("connect machines") rather than only the gesture that draws them.
           // NOTE this string doubles as an e2e SELECTOR; the call sites in
           // frontend/e2e{,-live} match it by the `Draw belts` PREFIX for that
-          // reason (see e2e/palette-grouping.spec.ts), so appending or re-tailing
+          // reason (see e2e-live/support/oracle.ts), so appending or re-tailing
           // this copy is safe while re-leading it is not.
           title={offTitle ?? 'Draw belts to connect machines (click-drag a path)'}
           aria-pressed={beltArmed}

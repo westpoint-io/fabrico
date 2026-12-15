@@ -52,7 +52,7 @@
 // whose groups row starts 17 px (`md` + 1) left of it: a group that starts a line has its hairline
 // and lead clipped, so a hairline shows only between two groups on one line. At every checked width
 // the groups stack, so the headings do the grouping. `e2e/legend-lines.spec.ts` grades it by boxes
-// and pixels at five layouts. The glyphs come from MachineGlyphIcon, which is still the
+// and pixels at the two narrowest strips. The glyphs come from MachineGlyphIcon, which is still the
 // PIXEL-ERA `GLYPHS` matrix set: since plan 58-03 the canvas draws authored VECTOR
 // art (`render/assets/*.svg`) through `getAssetContext`, so the legend and the
 // canvas DIVERGE for the kind rows until CHROME-01 (Phase 59) points both at the
@@ -197,9 +197,9 @@ const STATE_CUES: StateCue[] = [
   // mechanism and 43-02's meaning. `tint` -> `outline` in plan 58-03 adds three
   // characters; it was RE-MEASURED at every viewport rather than estimated, and
   // `palette-grouping.spec.ts` still reports an overflow of 0. If you lengthen this
-  // again, re-run that spec - its budget is 0 at EVERY viewport and is meant to stay
-  // that way, and if it ever bleeds, shorten the MECHANISM half and never the
-  // `(on a request)` half.
+  // again, re-run that spec - its budget is 0 at 1024x768, the tightest viewport, and
+  // is meant to stay that way, and if it ever bleeds, shorten the MECHANISM half and
+  // never the `(on a request)` half.
   {
     name: 'Working',
     fill: colorToCss(chassisInk(state_tag.WORKING, LOCKED_SKIN)),
@@ -221,7 +221,7 @@ const STATE_CUES: StateCue[] = [
   // follow.
   //
   // THE CHARACTER COUNT IS NOT THE GATE. `palette-grouping.spec.ts` holds an overflow
-  // budget of 0 at EVERY viewport and it is the only thing that may declare this row
+  // budget of 0 at 1024x768, the tightest viewport, and it is the only thing that may declare this row
   // safe; it was RUN for this row rather than estimated, which is the discipline the
   // `Working` note above records after a wording measured 357px and bled onto the bezel.
   // If you lengthen this, re-run that spec and shorten the HINT, never the name.
@@ -412,7 +412,7 @@ export const LEGEND_HINT_MARK = '·';
  *  row is no wider than it was. Any added width wraps a group in the strip beside the inspector at
  *  1024 x 768 and the Legend grows a whole row over the board (measured: 318 to 344 px tall with a
  *  4 px gap kept each side), and the widest rows, `HTTP Handler` and `Working`, end at the content
- *  edge with a Factory selected (`legend-lines.spec.ts`, `palette-grouping.spec.ts`). */
+ *  edge with a Factory selected (`palette-grouping.spec.ts` holds the strip's overflow at 0 there). */
 const hintMarkStyle: CSSProperties = {
   color: 'var(--fab-ink)',
   marginInline: 'calc(-1 * var(--fab-space-sm))',

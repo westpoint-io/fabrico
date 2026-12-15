@@ -233,7 +233,7 @@ describe('HelpPanel render', () => {
     const boxes = walk(tree).filter((n) => n.props['data-fab-help-scroll'] !== undefined);
     expect(boxes).toHaveLength(1);
     // No fixed tab stop: the ref callback sets one while the list scrolls (the mock spec
-    // `help-panel-layout.spec.ts` grades both sides in a browser).
+    // `help-panel-layout.spec.ts` grades the scrolling side in a browser; this test reads both).
     expect(boxes[0]!.props.tabIndex).toBeUndefined();
     expect((boxes[0]!.props.style as { overflowY?: string }).overflowY).toBe('auto');
     const ref = boxes[0]!.props.ref as (el: unknown) => unknown;

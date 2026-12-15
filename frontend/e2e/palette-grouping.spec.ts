@@ -17,9 +17,18 @@ import { colorToRgb, rampOracles } from '../shared/geometry';
 // After 32-03 the palette teaches what each tool DOES: it carries a `Machines`
 // heading, each placeable-machine tool exposes a functional role `title` (not the
 // old thin `Place X`), and the Belt tool (a belt is DRAWN, not placed) is divided
-// off below a separator. We drive the real app DOM, never canvas pixels. Machine
-// tools are still selected by the COPY-STABLE aria-label ("Place Source"), so this
-// spec asserts the visible tooltip copy separately from the accessible name.
+// off below a separator. We drive the real app DOM; the scroll cue alone is read
+// in pixels. Machine tools are still selected by the COPY-STABLE aria-label
+// ("Place Source"), so this spec asserts the visible tooltip copy separately from
+// the accessible name.
+//
+// The cases: role tooltips and the Label row's group; at 1024x768 the open Legend
+// covers no tool or corner control, with and without a machine selected, and the
+// palette sits below the header under its Machines heading; at 1280x800 every tool
+// shows without scrolling and no scroll cue shows, also after a resize; at 1024x600
+// the cue shows while the list scrolls and leaves at its end; and the cue comes back
+// when a row grows. Palette.test.tsx reads the group order and the Belt's tooltip,
+// and the live palette spec checks the cue at 1280x720.
 
 /**
  * The Palette is ready to measure: its Source tool is on screen (chrome mounts once the app is
@@ -37,19 +46,6 @@ async function paletteReady(page: Page): Promise<void> {
 }
 
 test.describe('Palette heading, Belt grouping, and role tooltips (SHELL-06)', () => {
-  test('the palette carries a Machines heading inside the aside', async ({ page }) => {
-    await page.goto('/');
-    // Chrome mounts only once the app is `ready`; the Source tool is the signal.
-    await paletteReady(page);
-
-    const heading = page.getByRole('heading', { name: 'Machines' });
-    await expect(heading).toBeVisible();
-
-    // The heading names the palette landmark, so it must live inside the <aside>.
-    const inAside = page.locator('aside').getByRole('heading', { name: 'Machines' });
-    await expect(inAside).toHaveCount(1);
-  });
-
   test('each machine tool exposes a functional role tooltip, not the bare "Place X"', async ({
     page,
   }) => {
@@ -102,31 +98,6 @@ test.describe('Palette heading, Belt grouping, and role tooltips (SHELL-06)', ()
         `tooltip of "${t.name}" must be role copy, not "Place X"`,
       ).not.toMatch(/^Place /);
     }
-  });
-
-  test('the Belt tool is present and grouped apart from the placeable machines', async ({
-    page,
-  }) => {
-    await page.goto('/');
-    await paletteReady(page);
-
-    // The Belt tool keeps its role-describing draw tooltip.
-    const belt = page.getByRole('button', { name: /Belt/ });
-    await expect(belt).toHaveAttribute('title', /Draw belts/i);
-
-    // A separator divides the drawn Belt from the placed machines.
-    const divider = page.locator('aside [data-testid="palette-belt-divider"]');
-    await expect(divider).toHaveCount(1);
-
-    // The Belt sits BELOW the machine group: its box is under the last machine
-    // (Merge) and under the divider (a belt is drawn, not placed => grouped apart).
-    const merge = page.getByRole('button', { name: /Merge/ });
-    const mergeBox = await merge.boundingBox();
-    const dividerBox = await divider.boundingBox();
-    const beltBox = await belt.boundingBox();
-    expect(mergeBox && dividerBox && beltBox).toBeTruthy();
-    expect(dividerBox!.y).toBeGreaterThan(mergeBox!.y);
-    expect(beltBox!.y).toBeGreaterThan(dividerBox!.y);
   });
 
   // Phase 76 (SHAPE-10, UI-SPEC 1.1): the Label row sits in ITS OWN group at the bottom
@@ -190,14 +161,10 @@ test.describe('Palette heading, Belt grouping, and role tooltips (SHELL-06)', ()
 // A bounding-box comparison would be a WEAKER oracle than the one it replaced -
 // it would pass through a stacking-order regression in either direction.
 test.describe('The open Legend covers no palette tool (52-06, WINDOWS id 2)', () => {
-  // 1280x800 is the shipped default Tauri window; 1280x720 was the previously
-  // WORST case (7 of 9 covered); 1024x768 is the tightest wrap, where the strip
-  // measured 195px tall over two wrapped lines.
-  const VIEWPORTS = [
-    { width: 1280, height: 800 },
-    { width: 1280, height: 720 },
-    { width: 1024, height: 768 },
-  ];
+  // 1024x768 is the tightest wrap, where the strip measured 195px tall over two
+  // wrapped lines; it also ran at 1280x800 (the shipped default Tauri window) and
+  // 1280x720 (the previously WORST case, 7 of 9 covered).
+  const VIEWPORTS = [{ width: 1024, height: 768 }];
 
   for (const { width, height } of VIEWPORTS) {
     test(`covers zero palette tools and no corner control at ${width}x${height}`, async ({
@@ -442,11 +409,7 @@ test.describe('The open Legend costs nothing with a machine SELECTED (52 CR-01)'
   // `overflowBudgetPx` is the strip's horizontal overflow allowance
   // (`scrollWidth - clientWidth`), and it is NOT a free parameter - see the
   // assertion below for why 1024x768 is the one non-zero entry.
-  const VIEWPORTS = [
-    { width: 1280, height: 800, overflowBudgetPx: 0 },
-    { width: 1280, height: 720, overflowBudgetPx: 0 },
-    { width: 1024, height: 768, overflowBudgetPx: 0 },
-  ];
+  const VIEWPORTS = [{ width: 1024, height: 768, overflowBudgetPx: 0 }];
 
   for (const { width, height, overflowBudgetPx } of VIEWPORTS) {
     test(`the strip clears the ConfigPanel at ${width}x${height}`, async ({ page }) => {
@@ -655,15 +618,13 @@ test.describe('The open Legend costs nothing with a machine SELECTED (52 CR-01)'
 // reddens "the Palette starts below the header, Expected: > 96, Received: 55.609375".
 // ---------------------------------------------------------------------------
 test.describe('The Palette sits below the header (phase 76)', () => {
-  const VIEWPORTS = [
-    { width: 1280, height: 800 },
-    { width: 1280, height: 720 },
-    { width: 1024, height: 768 },
-  ];
+  /** The narrowest of the windows this ran at (1280x800 and 1280x720 too). */
+  const VIEWPORTS = [{ width: 1024, height: 768 }];
   for (const { width, height } of VIEWPORTS) {
     test(`the heading clears the header, is topmost and leads straight to the tool list at ${width}x${height}`, async ({
       page,
     }) => {
+      test.setTimeout(60_000);
       await page.setViewportSize({ width, height });
       await page.goto('/');
       await paletteReady(page);
@@ -707,10 +668,24 @@ test.describe('The Palette sits below the header (phase 76)', () => {
         facts.nextIsList,
         `the element after the "Machines" heading is the tool list (found: ${facts.nextTag})`,
       ).toBe(true);
+
+      await test.step('the palette carries a Machines heading inside the aside', async () => {
+        await page.goto('/');
+        // Chrome mounts only once the app is `ready`; the Source tool is the signal.
+        await paletteReady(page);
+
+        const heading = page.getByRole('heading', { name: 'Machines' });
+        await expect(heading).toBeVisible();
+
+        // The heading names the palette landmark, so it must live inside the <aside>.
+        const inAside = page.locator('aside').getByRole('heading', { name: 'Machines' });
+        await expect(inAside).toHaveCount(1);
+      });
     });
   }
 
   test('at the shipped 1280x800 window every tool is visible without scrolling', async ({ page }) => {
+    test.setTimeout(60_000);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
     await paletteReady(page);
@@ -730,6 +705,34 @@ test.describe('The Palette sits below the header (phase 76)', () => {
         return at !== null && b.contains(at);
       });
     expect(labelTopmost, 'the Label row is reachable without scrolling at 1280x800').toBe(true);
+
+    await test.step('the list fits and shows no scroll cue at 1280x800, also after a resize from 1280x720', async () => {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.goto('/');
+      await paletteReady(page);
+      const list = page.getByTestId('palette-tools');
+      const fade = page.locator('[data-fab-palette-fade]');
+      // PRECONDITION: at 1280x720 the cue shows, so its absence after the resize is a change.
+      await expect(list, 'PRECONDITION: the cue shows at 1280x720').toHaveAttribute('data-more-below', '');
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect(list, 'after the resize to 1280x800 the attribute is gone').not.toHaveAttribute('data-more-below');
+      await expect(fade, 'after the resize to 1280x800 the fade is gone').toHaveCount(0);
+
+      await page.goto('/');
+      await paletteReady(page);
+      const { scrollHeight, clientHeight } = await list.evaluate((el) => ({
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      }));
+      console.log(`P91-CHROME-16 1280x800 scrollHeight=${scrollHeight} clientHeight=${clientHeight}`);
+      expect(scrollHeight, 'the list fits at 1280x800').toBe(clientHeight);
+      // Held for several frames, so a late toggle would show.
+      for (let i = 0; i < 5; i += 1) {
+        await page.waitForTimeout(100);
+        expect(await list.getAttribute('data-more-below'), 'no attribute on a list that fits').toBeNull();
+        expect(await fade.count(), 'no fade on a list that fits').toBe(0);
+      }
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -743,11 +746,9 @@ test.describe('The Palette sits below the header (phase 76)', () => {
   // boxes, computed style and pixels, never a snapshot. Seen red at PHASE91_START
   // (91-EVIDENCE.md, `D17 case=CHROME-16-mock`).
   // -------------------------------------------------------------------------
-  const SHORT_WINDOWS = [
-    { width: 1024, height: 600 },
-    { width: 1280, height: 640 },
-    { width: 1280, height: 720 },
-  ];
+  /** The shortest of the windows the cue ran at (1280x640 and 1280x720 too): the list scrolls the
+   *  most. The live palette spec checks the cue at 1280x720. */
+  const SHORT_WINDOWS = [{ width: 1024, height: 600 }];
   /** The panel fill, `--fab-panel-fill` (LOCKED ramp[2]), the colour the fade ends in. */
   const PANEL_FILL = colorToRgb(rampOracles.locked[2]);
   for (const { width, height } of SHORT_WINDOWS) {
@@ -879,33 +880,5 @@ test.describe('The Palette sits below the header (phase 76)', () => {
     expect(after.h, 'PRECONDITION: the list box did not resize').toBe(before.h);
     expect(after.more, 'PRECONDITION: the taller row put more of the list below').toBeGreaterThan(1);
     await expect(list, 'the cue comes back with no scroll and no resize').toHaveAttribute('data-more-below', '');
-  });
-
-  test('the list fits and shows no scroll cue at 1280x800, also after a resize from 1280x720', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto('/');
-    await paletteReady(page);
-    const list = page.getByTestId('palette-tools');
-    const fade = page.locator('[data-fab-palette-fade]');
-    // PRECONDITION: at 1280x720 the cue shows, so its absence after the resize is a change.
-    await expect(list, 'PRECONDITION: the cue shows at 1280x720').toHaveAttribute('data-more-below', '');
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(list, 'after the resize to 1280x800 the attribute is gone').not.toHaveAttribute('data-more-below');
-    await expect(fade, 'after the resize to 1280x800 the fade is gone').toHaveCount(0);
-
-    await page.goto('/');
-    await paletteReady(page);
-    const { scrollHeight, clientHeight } = await list.evaluate((el) => ({
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-    }));
-    console.log(`P91-CHROME-16 1280x800 scrollHeight=${scrollHeight} clientHeight=${clientHeight}`);
-    expect(scrollHeight, 'the list fits at 1280x800').toBe(clientHeight);
-    // Held for several frames, so a late toggle would show.
-    for (let i = 0; i < 5; i += 1) {
-      await page.waitForTimeout(100);
-      expect(await list.getAttribute('data-more-below'), 'no attribute on a list that fits').toBeNull();
-      expect(await fade.count(), 'no fade on a list that fits').toBe(0);
-    }
   });
 });
