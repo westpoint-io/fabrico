@@ -1,4 +1,4 @@
-import type { Grade } from './boardMeasure';
+import type { FailKind, Grade } from './boardMeasure';
 import {
   FRACTIONAL_DPR,
   FULLSCREEN_BOOT_ZOOM,
@@ -17,13 +17,15 @@ import {
 // is a known defect that a later change is meant to fix. Each row here names one grading cell (a
 // property at one pixel ratio, antialiasing setting and zoom), the requirement whose fix makes it
 // pass (STRK-01 to STRK-04), the offenders a measured run at the revision that added the
-// row found in that cell (the grader's keys: `<node id>:<side>` for an outline side,
+// row found in that cell, the kinds of failure the row explains (`FailKind` in boardMeasure.ts:
+// `fringe`, `width`, `floor`, `gap`, `hole`, `blend`, `colour`, `seam`, `size`, `contrast`), and
+// why, with the widths that run measured. The offender keys are the grader's: `<node id>:<side>` for an outline side,
 // `<node id>:leg-<n>` for a glyph leg, `<node id>:fault-<port>` for a fault ring,
 // `<belt id>:tile-<n>` for a belt tile's dash, `<belt id>:rail` and `<belt id>:collar-<n>` for an end
 // cap, `<belt id>:band-<n>` for a belt tile's lane, `dot-<n>` for an item dot, `hover:<node id>:<side>`
 // and `selection:<node id>:<side>` for a side of the hover ring or the selection outline,
 // `rotate:<node id>` for the rotate handle's ring, `<node id>:alert-<side>` for a side of a faulted
-// machine's alert ring), and why, with the widths that run measured.
+// machine's alert ring.
 //
 // WHICH TAG. Fixed by property: outline-sides and glyph-strokes STRK-01 (even strokes at zoom 1 and
 // boot zoom), fault-ring, belt-dash, overlay-rings and alert-ring STRK-02 (no stroke under one screen
@@ -33,11 +35,16 @@ import {
 // every zoom).
 //
 // WHAT A ROW DOES. A declared grading test keeps CI green while it fails on exactly the offenders
-// its row names. If it starts passing, Playwright reports it as an unexpected pass and CI goes red,
-// so the change that fixes the defect has to remove the row. Anything else is a plain failure, never
-// a declared one: a crash, a missing manifest entry, a side that wasn't measured, a machine no tile
-// held whole, a declared offender that stopped failing while the cell still fails, or an offender
-// the row doesn't name. `runGradeCell` reaches the expected-failure mark (the spec's `test.fail()`)
+// its row names, each for a kind of failure the row names. If it starts passing, Playwright reports
+// it as an unexpected pass and CI goes red, so the change that fixes the defect has to remove the
+// row. Anything else is a plain failure, never a declared one: a crash, a missing manifest entry, a
+// side that wasn't measured, a machine no tile held whole, a declared offender that stopped failing
+// while the cell still fails, an offender the row doesn't name, or a named offender that fails for
+// a kind the row doesn't name. The kinds are what keep a row from hiding a worse defect on the same
+// keys: a row declared for a one-pixel grey fringe (`fringe`) still fails when a side's core comes
+// off the table width (`width`), and a row declared for the band-to-rail blends a page composites
+// on the lane row beside a rail (`blend`) still fails when the band stops drawing and the board
+// shows through (`colour` and `seam`). `runGradeCell` reaches the expected-failure mark (the spec's `test.fail()`)
 // only after `checkDeclared` finds the failure is exactly the declared one, so for any of those the
 // test is still expected to pass and is reported as failed.
 //
@@ -55,6 +62,8 @@ export interface DeclaredDefect {
   fixes: 'STRK-01' | 'STRK-02' | 'STRK-03' | 'STRK-04';
   /** The offender keys the measured run found in this cell, every one a measured side. */
   offenders: readonly string[];
+  /** The kinds of failure the row explains. An offender failing for any other kind fails the cell. */
+  kinds: readonly Exclude<FailKind, 'unmeasured'>[];
   /** Why the cell fails, with the widths the measured run read. */
   why: string;
 }
@@ -150,6 +159,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 'boot',
     fixes: 'STRK-01',
+    kinds: ['fringe'],
     offenders: [
       '1:bottom',
       '2:bottom',
@@ -170,6 +180,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-01',
+    kinds: ['fringe'],
     offenders: [
       '1:bottom',
       '2:bottom',
@@ -187,6 +198,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 'boot',
     fixes: 'STRK-01',
+    kinds: ['fringe'],
     offenders: [
       '1:bottom',
       '2:bottom',
@@ -207,6 +219,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-01',
+    kinds: ['fringe'],
     offenders: [
       '1:bottom',
       '2:bottom',
@@ -224,6 +237,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 'boot',
     fixes: 'STRK-01',
+    kinds: ['fringe'],
     offenders: [
       '1:leg-6', '1:leg-13',
       '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
@@ -236,6 +250,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-01',
+    kinds: ['fringe'],
     offenders: [
       '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
     ],
@@ -247,6 +262,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 'boot',
     fixes: 'STRK-01',
+    kinds: ['fringe'],
     offenders: [
       '1:leg-6', '1:leg-13',
       '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
@@ -259,6 +275,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-01',
+    kinds: ['fringe'],
     offenders: [
       '30:leg-0', '30:leg-2', '30:leg-4', '30:leg-6', '30:leg-7', '30:leg-9', '30:leg-11', '30:leg-13',
     ],
@@ -270,6 +287,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 0.5,
     fixes: 'STRK-02',
+    kinds: ['hole'],
     offenders: [
       '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
@@ -281,6 +299,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 0.5,
     fixes: 'STRK-02',
+    kinds: ['hole'],
     offenders: [
       '3:fault-1', '4:fault-1', '5:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
@@ -292,6 +311,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 0.5,
     fixes: 'STRK-02',
+    kinds: ['floor'],
     offenders: [
       '5:fault-1',
     ],
@@ -303,6 +323,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 0.75,
     fixes: 'STRK-02',
+    kinds: ['floor'],
     offenders: [
       '30:fault-2',
     ],
@@ -314,6 +335,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 0.5,
     fixes: 'STRK-02',
+    kinds: ['hole'],
     offenders: [
       '3:fault-1', '4:fault-1', '7:fault-4', '9:fault-1', '10:fault-1', '30:fault-2',
     ],
@@ -325,6 +347,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 0.25,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
       '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
@@ -339,6 +362,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 0.5,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
       '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
@@ -353,6 +377,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 0.75,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
       '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
@@ -367,6 +392,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 2,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '20:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
@@ -378,6 +404,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 4,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-4', '21:band-0', '21:band-1',
       '21:band-2', '22:band-0', '22:band-1', '22:band-2', '24:band-0', '24:band-1', '27:band-0', '27:band-1',
@@ -391,6 +418,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 'boot',
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
       '21:band-1', '21:band-2', '23:band-0', '23:band-1', '24:band-0', '24:band-1', '25:band-2', '25:band-3',
@@ -405,6 +433,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '21:band-0', '21:band-1', '21:band-2',
       '22:band-2', '25:band-2', '25:band-3', '25:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1',
@@ -418,6 +447,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 0.25,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
       '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
@@ -432,6 +462,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 0.5,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
       '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
@@ -446,6 +477,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 0.75,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
       '21:band-1', '21:band-2', '22:band-0', '22:band-1', '22:band-2', '23:band-0', '23:band-1', '24:band-0',
@@ -460,6 +492,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 2,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '20:band-2', '28:band-1', '28:band-3', '28:band-4',
     ],
@@ -471,6 +504,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 4,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-4', '21:band-0', '21:band-1',
       '21:band-2', '22:band-0', '22:band-1', '22:band-2', '24:band-0', '24:band-1', '27:band-0', '27:band-1',
@@ -484,6 +518,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 'boot',
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '20:band-2', '20:band-4', '21:band-0',
       '21:band-1', '21:band-2', '23:band-0', '23:band-1', '24:band-0', '24:band-1', '25:band-2', '25:band-3',
@@ -498,6 +533,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-04',
+    kinds: ['blend'],
     offenders: [
       '18:band-0', '18:band-1', '19:band-0', '19:band-1', '20:band-0', '21:band-0', '21:band-1', '21:band-2',
       '25:band-2', '25:band-3', '25:band-4', '27:band-0', '27:band-1', '27:band-2', '28:band-1', '28:band-3',
@@ -511,6 +547,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 'boot',
     fixes: 'STRK-02',
+    kinds: ['fringe'],
     offenders: ['selection:5:bottom'],
     why: "Ratio 1.1818, antialiasing as shipped, boot zoom (quantum 1.540), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 3 device px core with no fringe on its right and bottom sides at boot zoom, the table's width.",
   },
@@ -520,6 +557,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: 1,
     fixes: 'STRK-02',
+    kinds: ['fringe'],
     offenders: ['selection:5:bottom'],
     why: "Ratio 1.1818, antialiasing as shipped, zoom 1 (quantum 1.182), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 2 device px core with no fringe on its right and bottom sides at zoom 1, the table's width.",
   },
@@ -529,6 +567,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'shipped',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-02',
+    kinds: ['fringe'],
     offenders: ['selection:5:bottom'],
     why: "Ratio 1.1818, antialiasing as shipped, full-screen boot zoom (quantum 3.410), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. On the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 7 device px core with no fringe on its right and bottom sides at full-screen boot zoom, the table's width.",
   },
@@ -538,6 +577,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 'boot',
     fixes: 'STRK-02',
+    kinds: ['fringe'],
     offenders: ['selection:5:bottom'],
     why: "Ratio 1.1818, antialiasing on, boot zoom (quantum 1.540), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 3 device px core with no fringe on its right and bottom sides at boot zoom, the table's width.",
   },
@@ -547,6 +587,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 1,
     fixes: 'STRK-02',
+    kinds: ['fringe'],
     offenders: ['selection:5:bottom'],
     why: "Ratio 1.1818, antialiasing on, zoom 1 (quantum 1.182), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 2 device px core with no fringe on its right and bottom sides at zoom 1, the table's width.",
   },
@@ -556,6 +597,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: FULLSCREEN_BOOT_ZOOM,
     fixes: 'STRK-02',
+    kinds: ['fringe'],
     offenders: ['selection:5:bottom'],
     why: "Ratio 1.1818, antialiasing on, full-screen boot zoom (quantum 3.410), widths in device px. Machine 5's selection outline, bottom: a 1 px grey fringe below the band (fringe right 0, bottom 1); the hover ring, the selection's right side and the rotate ring pass. The selection outline is four filled rects on whole device pixels at the table width, and with antialiasing off the renderer can't draw a blended pixel, yet at this ratio every edge of it, and of the chassis beside it, reads blends of its ink with its neighbours. Those come from how Chromium composites the 1600.11 CSS px canvas at this ratio, as for the declared 1.1818 outline and glyph rows; the renderer is not bent to suit it. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 5's selection outline read a 7 device px core with no fringe on its right and bottom sides at full-screen boot zoom, the table's width.",
   },
@@ -565,6 +607,7 @@ export const DECLARED_DEFECTS: readonly DeclaredDefect[] = [
     aa: 'on',
     zoom: 0.5,
     fixes: 'STRK-02',
+    kinds: ['floor'],
     offenders: ['1:alert-top', '1:alert-right', '1:alert-bottom', '1:alert-left'],
     why: "Ratio 1.1818, antialiasing on, zoom 0.5 (quantum 0.591), widths in device px. Machine 1's alert ring is W(2u, q) = 1 device px of four filled rects on whole device pixels, continuous on every side, and the same ring with antialiasing as shipped passes. Read through the pinned blink alpha it measures top 0.908, right 0.942, bottom 0.897 and left 0.944 effective on some line, under 1: the page's compositing at this ratio spreads the one-pixel line over two rows, as for the declared 1.1818 outline and glyph rows. The renderer is not bent to suit it. The real app ships with antialiasing off and has no switch to turn it on, so its reading of this cell waits until antialiasing ships. As shipped, on the real WebKitGTK app at this ratio (an 1891 by 1182 device px window, GDK_DPI_SCALE 1.1818), machine 1's alert ring read a 1 device px core on all four sides at zoom 0.5, effective 0.995 through the blink alpha.",
   },
@@ -597,16 +640,22 @@ export function assertDeclaredRowsMatchCells(rows: readonly DeclaredDefect[] = D
 
 /**
  * Why `result` is not exactly the failure `row` declares: one reason for each offender that wasn't
- * measured, each row key the result doesn't hold, and each result key the row doesn't name. An empty
- * list means the cell fails on exactly its declared offenders, all of them measured.
+ * measured, each row key the result doesn't hold, each result key the row doesn't name, and each
+ * kind an offender fails for that the row doesn't name. An empty list means the cell fails on
+ * exactly its declared offenders, all of them measured, each for a declared kind.
  */
 export function checkDeclared(row: DeclaredDefect, result: Grade): string[] {
   const reasons: string[] = [];
   const keys = new Set(result.offenders.map((o) => o.key));
   const declared = new Set(row.offenders);
+  const kinds = new Set<FailKind>(row.kinds);
   for (const o of result.offenders) if (o.unmeasured) reasons.push(`${o.key} was not measured, so this cell can't be judged against its row: ${o.text}`);
   for (const k of row.offenders) if (!keys.has(k)) reasons.push(`${k} is declared but no longer fails`);
   for (const o of result.offenders) if (!declared.has(o.key)) reasons.push(`${o.key} fails but the row doesn't declare it: ${o.text}`);
+  for (const o of result.offenders) {
+    const other = o.kinds.filter((k) => k !== 'unmeasured' && !kinds.has(k));
+    if (other.length > 0) reasons.push(`${o.key} fails as ${other.join(', ')}, and the row declares only ${row.kinds.join(', ')}: ${o.text}`);
+  }
   return reasons;
 }
 

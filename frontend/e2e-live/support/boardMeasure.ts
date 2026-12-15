@@ -133,6 +133,9 @@ export function pixelAt(image: DecodedImage, x: number, y: number): Rgb {
 // One sample line
 // ---------------------------------------------------------------------------
 
+/** Why `readSampleLine` refuses a line whose two ends aren't the same floor. */
+const FLOOR_DIFFERS = 'the floor differs at the two ends of the line';
+
 export type LineReading =
   | { ok: true; core: number; fringe: number; effective: number }
   | { ok: false; reason: string };
@@ -146,7 +149,7 @@ export function readSampleLine(pixels: readonly Rgb[]): LineReading {
   if (n < 3) return { ok: false, reason: 'the line is shorter than 3 px' };
   const floorOut = pixels[0];
   const floorIn = pixels[n - 1];
-  if (dist(floorOut, floorIn) > FLOOR_AGREE) return { ok: false, reason: 'the floor differs at the two ends of the line' };
+  if (dist(floorOut, floorIn) > FLOOR_AGREE) return { ok: false, reason: FLOOR_DIFFERS };
   let peak = 1;
   for (let k = 2; k < n - 1; k++) if (dist(pixels[k], floorOut) > dist(pixels[peak], floorOut)) peak = k;
   const ink = pixels[peak];
@@ -640,13 +643,36 @@ export function measureCapture(image: DecodedImage, facts: CaptureFacts): Machin
  * declared row can list exactly the offenders it explains: `<node id>:<side>` for a side,
  * `<node id>:never-clear` for a machine no tile held whole, `capture:no-machine` for a capture with
  * no machine in it. `unmeasured` is true when nothing was read (a side not measured, a machine never
- * clear of chrome, no machine at all) and false for a measured side that broke the rule.
+ * clear of chrome, no machine at all) and false for a measured side that broke the rule. `kinds`
+ * says which rules the subject broke (see `FailKind`), so a declared row can say which failures
+ * it explains and a different failure on the same key still fails the cell.
  */
 export interface Offender {
   key: string;
   unmeasured: boolean;
+  kinds: FailKind[];
   text: string;
 }
+
+/**
+ * Which rule a subject broke:
+ *
+ * - `unmeasured`: nothing was read (a side not measured, a machine never clear of chrome).
+ * - `fringe`: a grey fringe beside a stroke.
+ * - `width`: a core or effective width off the size table, or unlike the subject's other sides
+ *   or legs, or a rail wider than the outline.
+ * - `floor`: a stroke under one device px somewhere (a core under 1, or an effective width under
+ *   1), with no gap.
+ * - `gap`: a break in a ring, a dash or a tick: a line or ray with no ink on it.
+ * - `hole`: a fault ring whose hole is filled on some ray.
+ * - `blend`: lane pixels off the band colour, every one a blend of the band towards the rail ink
+ *   that is still more band than rail.
+ * - `colour`: lane pixels of any other colour (the board, pure rail ink, anything else).
+ * - `seam`: a board-coloured column across a belt's lane.
+ * - `size`: a cap or dot wider than its cell or the size table's width.
+ * - `contrast`: a cap's centre too close to the band beside it.
+ */
+export type FailKind = 'unmeasured' | 'fringe' | 'width' | 'floor' | 'gap' | 'hole' | 'blend' | 'colour' | 'seam' | 'size' | 'contrast';
 
 export interface Grade {
   offenders: Offender[];
@@ -683,13 +709,8 @@ export function gradeOutlineSides(
   antialiased: boolean,
   neverClear: readonly SceneMachine[] = [],
 ): Grade {
-  const byKey = new Map<string, Offender>();
-  const add = (key: string, unmeasured: boolean, text: string) => {
-    const had = byKey.get(key);
-    if (had === undefined) byKey.set(key, { key, unmeasured, text });
-    else byKey.set(key, { key, unmeasured: had.unmeasured || unmeasured, text: `${had.text}; ${text}` });
-  };
-  if (results.length === 0 && neverClear.length === 0) add('capture:no-machine', true, 'no machine was measured in this capture');
+  const { add, list: offenderEntries } = offenderList();
+  if (results.length === 0 && neverClear.length === 0) add('capture:no-machine', 'unmeasured', 'no machine was measured in this capture');
   const machines = [
     ...neverClear.map((m) => ({ nodeId: m.nodeId, never: m, outline: undefined as MachineOutline | undefined })),
     ...results.map((m) => ({ nodeId: m.nodeId, never: undefined as SceneMachine | undefined, outline: m })),
@@ -697,7 +718,7 @@ export function gradeOutlineSides(
   for (const entry of machines) {
     if (entry.never !== undefined) {
       const m = entry.never;
-      add(`${m.nodeId}:never-clear`, true, `machine ${m.nodeId} (kind ${m.kind}): never clear of chrome (no tile held its whole outline on the canvas)`);
+      add(`${m.nodeId}:never-clear`, 'unmeasured', `machine ${m.nodeId} (kind ${m.kind}): never clear of chrome (no tile held its whole outline on the canvas)`);
       continue;
     }
     const m = entry.outline as MachineOutline;
@@ -705,7 +726,7 @@ export function gradeOutlineSides(
     const measured: { side: SideName; core: number; fringe: number; effective: number }[] = [];
     for (const side of SIDES) {
       const s = m.sides[side];
-      if (!s.measured) add(`${m.nodeId}:${side}`, true, `${who} ${side}: not measured (${s.reason})`);
+      if (!s.measured) add(`${m.nodeId}:${side}`, 'unmeasured', `${who} ${side}: not measured (${s.reason})`);
       else measured.push({ side, core: s.core, fringe: s.fringe, effective: s.effective });
     }
     if (measured.length < SIDES.length) continue;
@@ -717,14 +738,14 @@ export function gradeOutlineSides(
     const wantW = chassisOutlineW(m.quantum);
     for (const s of measured) {
       if (!antialiased && s.core !== wantW) {
-        add(`${m.nodeId}:${s.side}`, false, `${who} ${s.side}: core ${s.core} off the table width ${wantW} at quantum ${round3(m.quantum)}`);
+        add(`${m.nodeId}:${s.side}`, 'width', `${who} ${s.side}: core ${s.core} off the table width ${wantW} at quantum ${round3(m.quantum)}`);
       } else if (antialiased && Math.abs(s.effective - wantW) > AA_ON_TOLERANCE + 1e-9) {
-        add(`${m.nodeId}:${s.side}`, false, `${who} ${s.side}: effective width ${round3(s.effective)} off the table width ${wantW} at quantum ${round3(m.quantum)}`);
+        add(`${m.nodeId}:${s.side}`, 'width', `${who} ${s.side}: effective width ${round3(s.effective)} off the table width ${wantW} at quantum ${round3(m.quantum)}`);
       }
     }
     if (!antialiased) {
       for (const { side, v } of oddSides(measured.map((s) => ({ side: s.side, v: s.core })))) {
-        add(`${m.nodeId}:${side}`, false, `${who} ${side}: core ${v} against the other sides (${list((s) => s.core)})`);
+        add(`${m.nodeId}:${side}`, 'width', `${who} ${side}: core ${v} against the other sides (${list((s) => s.core)})`);
       }
     } else {
       const eff = measured.map((s) => s.effective);
@@ -733,7 +754,7 @@ export function gradeOutlineSides(
         const mid = median(eff);
         for (const s of measured) {
           if (Math.abs(s.effective - mid) > AA_ON_TOLERANCE / 2) {
-            add(`${m.nodeId}:${s.side}`, false, `${who} ${s.side}: effective widths spread ${round3(spread)} px, over ${AA_ON_TOLERANCE} (${list((x) => x.effective)})`);
+            add(`${m.nodeId}:${s.side}`, 'width', `${who} ${s.side}: effective widths spread ${round3(spread)} px, over ${AA_ON_TOLERANCE} (${list((x) => x.effective)})`);
           }
         }
       }
@@ -743,7 +764,7 @@ export function gradeOutlineSides(
     // texture), and the eye sees it all the same.
     if (cell.zoom === 1 || isBootZoom(cell.zoom)) {
       for (const s of measured) {
-        if (s.fringe !== 0) add(`${m.nodeId}:${s.side}`, false, `${who} ${s.side}: grey fringe at zoom ${zoomId(cell.zoom)} (fringe ${list((x) => x.fringe)}; core ${list((x) => x.core)})`);
+        if (s.fringe !== 0) add(`${m.nodeId}:${s.side}`, 'fringe', `${who} ${s.side}: grey fringe at zoom ${zoomId(cell.zoom)} (fringe ${list((x) => x.fringe)}; core ${list((x) => x.core)})`);
       }
     }
   }
@@ -752,7 +773,7 @@ export function gradeOutlineSides(
     const [id, part] = o.key.split(':');
     return [id === 'capture' ? -1 : Number(id), (SIDES as readonly string[]).indexOf(part)];
   };
-  const offenders = [...byKey.values()].sort((a, b) => {
+  const offenders = offenderEntries().sort((a, b) => {
     const [ia, sa] = rank(a);
     const [ib, sb] = rank(b);
     return ia - ib || sa - sb;
@@ -896,13 +917,22 @@ function deviceScale(facts: CaptureFacts): number {
   return facts.camera.scale * facts.dpr;
 }
 
-/** An offender list with one entry per key (texts merged), in the order keys were first added. */
-function offenderList(): { add: (key: string, unmeasured: boolean, text: string) => void; list: () => Offender[] } {
+/**
+ * An offender list with one entry per key (texts and kinds merged), in the order keys were first
+ * added. A key is unmeasured when any of its failures is `unmeasured`.
+ */
+function offenderList(): { add: (key: string, kind: FailKind, text: string) => void; list: () => Offender[] } {
   const byKey = new Map<string, Offender>();
   return {
-    add: (key, unmeasured, text) => {
+    add: (key, kind, text) => {
       const had = byKey.get(key);
-      byKey.set(key, had === undefined ? { key, unmeasured, text } : { key, unmeasured: had.unmeasured || unmeasured, text: `${had.text}; ${text}` });
+      const unmeasured = kind === 'unmeasured';
+      byKey.set(
+        key,
+        had === undefined
+          ? { key, unmeasured, kinds: [kind], text }
+          : { key, unmeasured: had.unmeasured || unmeasured, kinds: had.kinds.includes(kind) ? had.kinds : [...had.kinds, kind], text: `${had.text}; ${text}` },
+      );
     },
     list: () => [...byKey.values()],
   };
@@ -1146,7 +1176,7 @@ export function gradeGlyphStrokes(rows: readonly GlyphLegRow[], cell: CaptureCel
     const who = `machine ${id} glyph`;
     const measured: { leg: string; core: number; fringe: number; effective: number; want: number; quantum: number }[] = [];
     for (const r of legs) {
-      if (!r.width.measured) off.add(`${id}:${r.leg}`, true, `${who} ${r.leg} (${r.segment}): not measured (${r.width.reason})`);
+      if (!r.width.measured) off.add(`${id}:${r.leg}`, 'unmeasured', `${who} ${r.leg} (${r.segment}): not measured (${r.width.reason})`);
       else {
         const want = W(r.strokeWidth * r.fitScale, r.quantum);
         measured.push({ leg: r.leg, core: r.width.core, fringe: r.width.fringe, effective: r.width.effective, want, quantum: r.quantum });
@@ -1158,26 +1188,26 @@ export function gradeGlyphStrokes(rows: readonly GlyphLegRow[], cell: CaptureCel
     // heavier than every other glyph at this zoom.
     for (const s of measured) {
       if (!antialiased && s.core !== s.want) {
-        off.add(`${id}:${s.leg}`, false, `${who} ${s.leg}: core ${s.core} off the table width ${s.want} at quantum ${round3(s.quantum)}`);
+        off.add(`${id}:${s.leg}`, 'width', `${who} ${s.leg}: core ${s.core} off the table width ${s.want} at quantum ${round3(s.quantum)}`);
       } else if (antialiased && Math.abs(s.effective - s.want) > AA_ON_TOLERANCE + 1e-9) {
-        off.add(`${id}:${s.leg}`, false, `${who} ${s.leg}: effective width ${round3(s.effective)} off the table width ${s.want} at quantum ${round3(s.quantum)}`);
+        off.add(`${id}:${s.leg}`, 'width', `${who} ${s.leg}: effective width ${round3(s.effective)} off the table width ${s.want} at quantum ${round3(s.quantum)}`);
       }
     }
     if (!antialiased) {
       const { odd, ref } = oddOnes(measured.map((s) => ({ leg: s.leg, v: s.core })));
-      for (const { leg, v } of odd) off.add(`${id}:${leg}`, false, `${who} ${leg}: core ${v} against ${ref} on the other legs (${list((s) => s.core)})`);
+      for (const { leg, v } of odd) off.add(`${id}:${leg}`, 'width', `${who} ${leg}: core ${v} against ${ref} on the other legs (${list((s) => s.core)})`);
     } else {
       const eff = measured.map((s) => s.effective);
       const spreadPx = Math.max(...eff) - Math.min(...eff);
       if (spreadPx > AA_ON_TOLERANCE + 1e-9) {
         const mid = median(eff);
         for (const s of measured) {
-          if (Math.abs(s.effective - mid) > AA_ON_TOLERANCE / 2) off.add(`${id}:${s.leg}`, false, `${who} ${s.leg}: effective widths spread ${round3(spreadPx)} px, over ${AA_ON_TOLERANCE} (${list((x) => x.effective)})`);
+          if (Math.abs(s.effective - mid) > AA_ON_TOLERANCE / 2) off.add(`${id}:${s.leg}`, 'width', `${who} ${s.leg}: effective widths spread ${round3(spreadPx)} px, over ${AA_ON_TOLERANCE} (${list((x) => x.effective)})`);
         }
       }
     }
     if (cell.zoom === 1 || isBootZoom(cell.zoom)) {
-      for (const s of measured) if (s.fringe !== 0) off.add(`${id}:${s.leg}`, false, `${who} ${s.leg}: grey fringe ${s.fringe} at zoom ${zoomId(cell.zoom)} (core ${s.core})`);
+      for (const s of measured) if (s.fringe !== 0) off.add(`${id}:${s.leg}`, 'fringe', `${who} ${s.leg}: grey fringe ${s.fringe} at zoom ${zoomId(cell.zoom)} (core ${s.core})`);
     }
   }
   const offenders = off.list();
@@ -1366,13 +1396,13 @@ export function gradeFaultRing(rows: readonly FaultRingRow[], cell: CaptureCell,
     const who = `machine ${row.nodeId} fault port ${row.port}`;
     const r = row.ring;
     if (!r.measured) {
-      off.add(key, true, `${who}: not measured (${r.reason})`);
+      off.add(key, 'unmeasured', `${who}: not measured (${r.reason})`);
       continue;
     }
-    if (r.gaps > 0) off.add(key, false, `${who}: a gap in the ring on ${r.gaps} of ${r.rays} rays`);
-    if (r.holeClosed > 0) off.add(key, false, `${who}: the hole is filled on ${r.holeClosed} of ${r.rays} rays`);
-    if (!antialiased && r.minCore < 1) off.add(key, false, `${who}: radial core ${r.minCore} device px on some ray, under 1`);
-    if (antialiased && r.minEffective < 1) off.add(key, false, `${who}: effective width ${r.minEffective} device px on some ray, under 1`);
+    if (r.gaps > 0) off.add(key, 'gap', `${who}: a gap in the ring on ${r.gaps} of ${r.rays} rays`);
+    if (r.holeClosed > 0) off.add(key, 'hole', `${who}: the hole is filled on ${r.holeClosed} of ${r.rays} rays`);
+    if (!antialiased && r.minCore < 1) off.add(key, 'floor', `${who}: radial core ${r.minCore} device px on some ray, under 1`);
+    if (antialiased && r.minEffective < 1) off.add(key, 'floor', `${who}: effective width ${r.minEffective} device px on some ray, under 1`);
   }
   const offenders = off.list();
   return gradeOf(`fault rings at ${cellLabel(cell)}: ${rows.length} rings, ${offenders.length} offenders`, offenders);
@@ -1703,12 +1733,12 @@ export function gradeBeltDash(rows: readonly BeltDashRow[], cell: CaptureCell, a
     const who = `belt ${row.beltId} tile ${row.tile} (cell ${row.cell}, ${row.mode})`;
     const s = row.stroke;
     if (!s.measured) {
-      off.add(key, true, `${who}: not measured (${s.reason})`);
+      off.add(key, 'unmeasured', `${who}: not measured (${s.reason})`);
       continue;
     }
-    if (s.gaps > 0) off.add(key, false, `${who}: ${s.gaps} gap${s.gaps === 1 ? '' : 's'} in the ${row.mode}, the longest ${s.longestGapPx} device px (${s.readPx} px read)`);
-    else if (row.mode === 'tick' && !antialiased && s.core < 1) off.add(key, false, `${who}: the tick's core is ${s.core} device px, under 1`);
-    else if (row.mode === 'tick' && antialiased && s.effective < 1) off.add(key, false, `${who}: the tick's effective width is ${s.effective} device px, under 1`);
+    if (s.gaps > 0) off.add(key, 'gap', `${who}: ${s.gaps} gap${s.gaps === 1 ? '' : 's'} in the ${row.mode}, the longest ${s.longestGapPx} device px (${s.readPx} px read)`);
+    else if (row.mode === 'tick' && !antialiased && s.core < 1) off.add(key, 'floor', `${who}: the tick's core is ${s.core} device px, under 1`);
+    else if (row.mode === 'tick' && antialiased && s.effective < 1) off.add(key, 'floor', `${who}: the tick's effective width is ${s.effective} device px, under 1`);
   }
   const offenders = off.list();
   return gradeOf(`belt dash at ${cellLabel(cell)}: ${rows.length} straight tiles, ${offenders.length} offenders`, offenders);
@@ -1745,8 +1775,16 @@ export const BOARD_COLOUR = LOCKED_SKIN.palette.ramp[0];
 /** How far each channel may sit from the band (or board) colour and still read as it. */
 export const BAND_TOLERANCE = 8;
 
+/** The rail ink: the locked ramp's last step, which both rails are drawn in. */
+export const RAIL_INK = LOCKED_SKIN.palette.ramp[4];
+
+/**
+ * A lane read. `offPx` counts every pixel off the band colour, and `strayPx` the ones among them
+ * that aren't a band-to-rail blend (`isBandRailBlend`): the board showing through, pure rail ink,
+ * or anything else.
+ */
 export type BandResult =
-  | { measured: true; readPx: number; offPx: number; seamCols: number; offColours: string }
+  | { measured: true; readPx: number; offPx: number; strayPx: number; seamCols: number; offColours: string }
   | { measured: false; reason: string };
 
 /** One straight belt tile's lane, as measured. */
@@ -1767,6 +1805,21 @@ function near(p: Rgb, c: Rgb, tol: number): boolean {
 
 function hexOf(p: Rgb): string {
   return `0x${((p[0] << 16) | (p[1] << 8) | p[2]).toString(16).padStart(6, '0')}`;
+}
+
+/**
+ * True when `p` is the band colour blended part of the way towards the rail ink and is still more
+ * band than rail: it sits on the line from `BAND_COLOUR` to `RAIL_INK`, within `BAND_TOLERANCE` of
+ * it, past the band and short of half way. That is the colour a rail's edge leaves on the lane row
+ * beside it when the page composites the canvas. The board colour (the band missing), pure rail
+ * ink (a rail grown into the lane) and any other colour aren't.
+ */
+export function isBandRailBlend(p: Rgb): boolean {
+  const band = rgbOf(BAND_COLOUR);
+  const d = sub(rgbOf(RAIL_INK), band);
+  const t = dot(sub(p, band), d) / dot(d, d);
+  if (t <= 0 || t >= 0.5) return false;
+  return dist(p, [band[0] + d[0] * t, band[1] + d[1] * t, band[2] + d[2] * t]) <= BAND_TOLERANCE;
 }
 
 /**
@@ -1865,6 +1918,7 @@ export function measureBeltBand(
     const off = new Map<string, number>();
     let read = 0;
     let offPx = 0;
+    let strayPx = 0;
     let seamCols = 0;
     for (const col of columns) {
       let colRead = 0;
@@ -1886,6 +1940,7 @@ export function measureBeltBand(
         if (near(p, board, BAND_TOLERANCE)) colBoard++;
         if (!near(p, band, BAND_TOLERANCE)) {
           offPx++;
+          if (!isBandRailBlend(p)) strayPx++;
           const h = hexOf(p);
           off.set(h, (off.get(h) ?? 0) + 1);
         }
@@ -1901,14 +1956,16 @@ export function measureBeltBand(
       .slice(0, 3)
       .map(([h, c]) => `${h} x ${c}`)
       .join(', ');
-    rows.push({ ...base, band: { measured: true, readPx: read, offPx, seamCols, offColours } });
+    rows.push({ ...base, band: { measured: true, readPx: read, offPx, strayPx, seamCols, offColours } });
   });
   return rows;
 }
 
 /**
  * Grade the belt-band property: a tile fails on any lane pixel off the band colour or any
- * board-coloured column, and a tile that wasn't measured is an offender.
+ * board-coloured column, and a tile that wasn't measured is an offender. The failure says which:
+ * `seam` for a board-coloured column, `colour` for lane pixels that aren't a band-to-rail blend,
+ * `blend` for the rest.
  */
 export function gradeBeltBand(rows: readonly BeltBandRow[], cell: CaptureCell): Grade {
   const off = offenderList();
@@ -1917,13 +1974,13 @@ export function gradeBeltBand(rows: readonly BeltBandRow[], cell: CaptureCell): 
     const who = `belt ${row.beltId} tile ${row.tile} (cell ${row.cell})`;
     const b = row.band;
     if (!b.measured) {
-      off.add(key, true, `${who}: not measured (${b.reason})`);
+      off.add(key, 'unmeasured', `${who}: not measured (${b.reason})`);
       continue;
     }
-    if (b.offPx > 0 || b.seamCols > 0) {
-      const seams = b.seamCols === 0 ? '' : `; ${b.seamCols} board-coloured column${b.seamCols === 1 ? '' : 's'} along the run`;
-      off.add(key, false, `${who}: ${b.offPx} of ${b.readPx} lane px off the band colour ${hexOf(rgbOf(BAND_COLOUR))}, most often ${b.offColours}${seams}`);
-    }
+    if (b.seamCols > 0) off.add(key, 'seam', `${who}: ${b.seamCols} board-coloured column${b.seamCols === 1 ? '' : 's'} along the run`);
+    const blendPx = b.offPx - b.strayPx;
+    if (b.strayPx > 0) off.add(key, 'colour', `${who}: ${b.strayPx} of ${b.readPx} lane px off the band colour ${hexOf(rgbOf(BAND_COLOUR))} and not a blend towards the rail ink, of ${b.offPx} off it in all, most often ${b.offColours}`);
+    if (blendPx > 0) off.add(key, 'blend', `${who}: ${blendPx} of ${b.readPx} lane px blended from the band colour ${hexOf(rgbOf(BAND_COLOUR))} towards the rail ink ${hexOf(rgbOf(RAIL_INK))}${b.strayPx === 0 ? `, most often ${b.offColours}` : ''}`);
   }
   const offenders = off.list();
   return gradeOf(`belt band at ${cellLabel(cell)}: ${rows.length} straight tiles, ${offenders.length} offenders`, offenders);
@@ -2025,10 +2082,10 @@ export function gradeRailVsOutline(rows: readonly RailRow[], cell: CaptureCell):
   for (const row of rows) {
     const key = `${row.beltId}:rail`;
     const who = `belt ${row.beltId} rail`;
-    if (!row.rail.measured) off.add(key, true, `${who}: not measured (${row.rail.reason})`);
-    if (!row.outline.measured) off.add(key, true, `${who}: no outline to compare with (${row.outline.reason})`);
+    if (!row.rail.measured) off.add(key, 'unmeasured', `${who}: not measured (${row.rail.reason})`);
+    if (!row.outline.measured) off.add(key, 'unmeasured', `${who}: no outline to compare with (${row.outline.reason})`);
     if (!row.rail.measured || !row.outline.measured) continue;
-    if (row.rail.core > row.outline.core) off.add(key, false, `${who}: core ${row.rail.core} device px, wider than the outline's ${row.outline.core} (rail : outline ${row.ratio})`);
+    if (row.rail.core > row.outline.core) off.add(key, 'width', `${who}: core ${row.rail.core} device px, wider than the outline's ${row.outline.core} (rail : outline ${row.ratio})`);
     else notes.push(`${who} : outline ${row.ratio}`);
   }
   const offenders = off.list();
@@ -2377,15 +2434,15 @@ export function gradeCapInCell(rows: readonly CapRow[], cell: CaptureCell): Grad
   for (const row of rows) {
     const key = `${row.beltId}:collar-${row.n}`;
     const who = `belt ${row.beltId} ${row.end} ${row.mark}`;
-    if (!row.cap.measured) off.add(key, true, `${who}: not measured (${row.cap.reason})`);
+    if (!row.cap.measured) off.add(key, 'unmeasured', `${who}: not measured (${row.cap.reason})`);
     else {
-      if (row.cap.widthPx > row.cellPx) off.add(key, false, `${who}: ${row.cap.widthPx} device px wide in a cell of ${row.cellPx} px`);
-      if (sized && row.cap.widthPx > row.tablePx) off.add(key, false, `${who}: ${row.cap.widthPx} device px wide, over the size table's ${row.tablePx} px`);
+      if (row.cap.widthPx > row.cellPx) off.add(key, 'size', `${who}: ${row.cap.widthPx} device px wide in a cell of ${row.cellPx} px`);
+      if (sized && row.cap.widthPx > row.tablePx) off.add(key, 'size', `${who}: ${row.cap.widthPx} device px wide, over the size table's ${row.tablePx} px`);
     }
     if (row.band === undefined) continue;
-    if (!row.band.read) off.add(key, true, `${who}: band contrast not read (${row.band.reason})`);
+    if (!row.band.read) off.add(key, 'unmeasured', `${who}: band contrast not read (${row.band.reason})`);
     else if (row.band.distance < MIN_CONTRAST) {
-      off.add(key, false, `${who}: centre ${hexOf(rgbOf(row.band.centre))} is ${row.band.distance} from the band beside it along the belt (${hexOf(rgbOf(row.band.band))}), under ${MIN_CONTRAST}`);
+      off.add(key, 'contrast', `${who}: centre ${hexOf(rgbOf(row.band.centre))} is ${row.band.distance} from the band beside it along the belt (${hexOf(rgbOf(row.band.band))}), under ${MIN_CONTRAST}`);
     }
   }
   const offenders = off.list();
@@ -2521,12 +2578,12 @@ export function gradeDotInCell(rows: readonly DotRow[], cell: CaptureCell): Grad
     const key = `dot-${row.dot}`;
     const who = `item dot ${row.dot} at world (${round3(row.x)}, ${round3(row.y)})`;
     if (!row.width.measured) {
-      off.add(key, true, `${who}: not measured (${row.width.reason})`);
+      off.add(key, 'unmeasured', `${who}: not measured (${row.width.reason})`);
       continue;
     }
     const w = row.width;
     if (w.widthPx > row.tablePx) {
-      off.add(key, false, `${who}: ${w.atLeast ? 'at least ' : ''}${w.widthPx} device px wide, over the size table's ${row.tablePx} px in a cell of ${row.cellPx} px (row ${w.rowPx}, column ${w.columnPx})`);
+      off.add(key, 'size', `${who}: ${w.atLeast ? 'at least ' : ''}${w.widthPx} device px wide, over the size table's ${row.tablePx} px in a cell of ${row.cellPx} px (row ${w.rowPx}, column ${w.columnPx})`);
     }
   }
   const offenders = off.list();
@@ -2697,8 +2754,17 @@ function cellsBox(cells: readonly (readonly [number, number])[]): WorldBox {
   return { x0: Math.min(...xs) * CELL, y0: Math.min(...ys) * CELL, x1: (Math.max(...xs) + 1) * CELL, y1: (Math.max(...ys) + 1) * CELL };
 }
 
-/** A side result that also says when a port nub or a belt plug covers the whole side. */
-export type RingSideResult = SideResult | { measured: false; covered: true; reason: string };
+/**
+ * One side of the hover ring or the selection outline. Measured: the median core, fringe and
+ * effective width over the lines that carry the ring, the lines read, the lines that carry no ring
+ * at all (`gaps`, a missing stretch of the selection), and the thinnest core and effective width
+ * on any inked line. Not measured: why, and `covered` when a port nub or a belt plug covers the
+ * whole side.
+ */
+export type RingSideResult =
+  | { measured: true; core: number; fringe: number; effective: number; lines: number; skipped: number; gaps: number; minCore: number; minEffective: number }
+  | { measured: false; reason: string }
+  | { measured: false; covered: true; reason: string };
 
 /** One side of an axis-aligned ring, in device px, with the pixel range each sample line reads. */
 interface RingBand extends StrokeBand {
@@ -2797,18 +2863,31 @@ function ringBandPixels(image: DecodedImage, band: RingBand, masks: readonly Mas
   return { lines, skips };
 }
 
-/** A side's median core, fringe and effective width over the lines that read, or why none did. */
-function sideOf(band: RingBand, readings: readonly { core: number; fringe: number; effective: number }[], skips: Map<string, number>): RingSideResult {
+/**
+ * A side's median core, fringe and effective width over the inked lines that read, its gaps (lines
+ * read with no ring on them) and its thinnest inked line, or why no line read. A side with every
+ * line a gap reads core 0.
+ */
+function sideOf(
+  band: RingBand,
+  readings: readonly { core: number; fringe: number; effective: number; inked: boolean }[],
+  skips: Map<string, number>,
+): RingSideResult {
   if (band.covered !== undefined) return { measured: false, covered: true, reason: band.covered };
   if (band.lines.length === 0) return { measured: false, reason: band.noLines ?? 'no sample line' };
   if (readings.length === 0) return { measured: false, reason: `all ${band.lines.length} sample lines skipped: ${skipText(skips)}` };
+  const inked = readings.filter((r) => r.inked);
+  const of = (f: (r: (typeof inked)[number]) => number) => (inked.length === 0 ? 0 : median(inked.map(f)));
   return {
     measured: true,
-    core: median(readings.map((r) => r.core)),
-    fringe: median(readings.map((r) => r.fringe)),
-    effective: median(readings.map((r) => r.effective)),
+    core: of((r) => r.core),
+    fringe: of((r) => r.fringe),
+    effective: of((r) => r.effective),
     lines: readings.length,
     skipped: band.lines.length - readings.length,
+    gaps: readings.length - inked.length,
+    minCore: inked.length === 0 ? 0 : Math.min(...inked.map((r) => r.core)),
+    minEffective: inked.length === 0 ? 0 : round3(Math.min(...inked.map((r) => r.effective))),
   };
 }
 
@@ -2961,12 +3040,20 @@ export function measureOverlayRings(image: DecodedImage, facts: CaptureFacts, ta
       const box = cellsBox(node.cells);
       const sides = {} as Record<SideName, RingSideResult>;
       for (const side of SIDES) {
-        const band = ringBand(facts, node, box, side, { outerIn: 0, innerIn: chassisIn, alongIn: INSET + OVERLAY_RADIUS, marginOut: 0, marginIn: margin, every: false }, plugs);
+        // Each line starts on the device px the cell edge falls in (0.49 device px out, so an edge
+        // on a whole pixel keeps its pixel), where the board's grid line sits. Below zoom 1 the
+        // chassis inset is about one device px, and the ring can fill that pixel too: a line whose
+        // outer end reads as ring ink is read again one px further out, so it starts on floor.
+        const spec = { outerIn: -0.49 / q, innerIn: chassisIn, alongIn: INSET + OVERLAY_RADIUS, marginOut: 0, marginIn: margin, every: false };
+        const band = ringBand(facts, node, box, side, spec, plugs);
         const { lines, skips } = ringBandPixels(image, band, masks);
-        const readings: { core: number; fringe: number; effective: number }[] = [];
+        const wider = new Map(ringBandPixels(image, ringBand(facts, node, box, side, { ...spec, marginOut: 1 }, plugs), masks).lines.map((l) => [l.at, l.pixels]));
+        const readings: { core: number; fringe: number; effective: number; inked: boolean }[] = [];
         for (const l of lines) {
-          const r = readSampleLine(l.pixels);
-          if (r.ok) readings.push(r);
+          let r = readSampleLine(l.pixels);
+          const out = wider.get(l.at);
+          if (!r.ok && r.reason === FLOOR_DIFFERS && out !== undefined) r = readSampleLine(out);
+          if (r.ok) readings.push({ ...r, inked: true });
           else skips.set(r.reason, (skips.get(r.reason) ?? 0) + 1);
         }
         sides[side] = sideOf(band, readings, skips);
@@ -2993,7 +3080,7 @@ export function measureOverlayRings(image: DecodedImage, facts: CaptureFacts, ta
           plugs,
         );
         const { lines, skips } = ringBandPixels(image, band, masks);
-        const readings: { core: number; fringe: number; effective: number }[] = [];
+        const readings: { core: number; fringe: number; effective: number; inked: boolean }[] = [];
         for (const l of lines) {
           const r = readAccentLine(l.pixels, accent);
           if (r.ok) readings.push(r);
@@ -3133,13 +3220,17 @@ function gradeRingSides(
 }
 
 /**
- * Grade the overlay-rings property. At zoom 1 and the two boot zooms (`ringSidesPromisedAt`) the
- * hover ring and the selection outline are held side by side: every side that isn't covered must be
- * measured, read the table width (the hover ring's merged run: the chassis outline's `W` plus 1 up
- * to plus the ring's `W(1, q)`; the selection: `W(2, q)`), match the other sides, and carry no fringe.
- * At every rings zoom the rotate handle's ring must have no gap and be at least one device px on
- * every ray (a radial core with antialiasing as shipped, an effective width with it on). Keys:
- * `hover:<id>:<side>`, `selection:<id>:<side>`, `rotate:<id>`.
+ * Grade the overlay-rings property. At every rings zoom (`RINGS_ZOOMS`) each side of the hover ring
+ * and the selection outline that isn't covered must be measured and the ring must show on every
+ * line: the selection must have no gap and be at least one device px on every inked line (a core
+ * with antialiasing as shipped, an effective width with it on), and the hover ring, read merged
+ * with the chassis outline it touches, must add at least one device px past the chassis outline's
+ * `W` on every line. At zoom 1 and the two boot zooms (`ringSidesPromisedAt`) the sides are also
+ * held side by side: each must read the table width (the hover ring's merged run: the chassis
+ * outline's `W` plus 1 up to plus the ring's `W(1, q)`; the selection: `W(2, q)`), match the other
+ * sides, and carry no fringe. At every rings zoom the rotate handle's ring must have no gap and be
+ * at least one device px on every ray. Keys: `hover:<id>:<side>`, `selection:<id>:<side>`,
+ * `rotate:<id>`.
  */
 export function gradeOverlayRings(rows: readonly OverlayRingRow[], cell: CaptureCell, antialiased: boolean): Grade {
   const off = offenderList();
@@ -3150,37 +3241,55 @@ export function gradeOverlayRings(rows: readonly OverlayRingRow[], cell: Capture
       const who = `machine ${row.nodeId}'s rotate handle ring`;
       const r = row.ring;
       if (!r.measured) {
-        off.add(key, true, `${who}: not measured (${r.reason})`);
+        off.add(key, 'unmeasured', `${who}: not measured (${r.reason})`);
         continue;
       }
-      if (r.gaps > 0) off.add(key, false, `${who}: a gap in the ring on ${r.gaps} of ${r.rays} rays`);
-      if (!antialiased && r.minCore < 1) off.add(key, false, `${who}: radial core ${r.minCore} device px on some ray, under 1`);
-      if (antialiased && r.minEffective < 1) off.add(key, false, `${who}: effective width ${r.minEffective} device px on some ray, under 1`);
+      if (r.gaps > 0) off.add(key, 'gap', `${who}: a gap in the ring on ${r.gaps} of ${r.rays} rays`);
+      if (!antialiased && r.minCore < 1) off.add(key, 'floor', `${who}: radial core ${r.minCore} device px on some ray, under 1`);
+      if (antialiased && r.minEffective < 1) off.add(key, 'floor', `${who}: effective width ${r.minEffective} device px on some ray, under 1`);
       continue;
     }
-    if (!sidesHeld) continue;
     const prefix = `${row.subject}:${row.nodeId}`;
     const who = row.subject === 'hover' ? `machine ${row.nodeId}'s hover ring with its chassis` : `machine ${row.nodeId}'s selection outline`;
+    const chassisW = chassisOutlineW(row.quantum);
     const measured: { side: SideName; core: number; fringe: number; effective: number }[] = [];
     let covered = 0;
     for (const side of SIDES) {
+      const key = `${prefix}:${side}`;
       const s = row.sides[side];
-      if (!s.measured && 'covered' in s) covered++;
-      else if (!s.measured) off.add(`${prefix}:${side}`, true, `${who} ${side}: not measured (${s.reason})`);
-      else measured.push({ side, core: s.core, fringe: s.fringe, effective: s.effective });
+      if (!s.measured && 'covered' in s) {
+        covered++;
+        continue;
+      }
+      if (!s.measured) {
+        off.add(key, 'unmeasured', `${who} ${side}: not measured (${s.reason})`);
+        continue;
+      }
+      if (row.subject === 'hover') {
+        // Merged with the chassis, the hover ring is the run past the chassis outline's W: a line
+        // that reads no wider than that has no hover ring on it.
+        const floor = chassisW + 1;
+        if (!antialiased && s.minCore < floor) off.add(key, 'floor', `${who} ${side}: core ${s.minCore} device px on some line, under the chassis outline's ${chassisW} plus the ring's 1`);
+        if (antialiased && s.minEffective < floor - AA_ON_TOLERANCE - 1e-9) off.add(key, 'floor', `${who} ${side}: effective width ${s.minEffective} device px on some line, under the chassis outline's ${chassisW} plus the ring's 1`);
+      } else {
+        if (s.gaps > 0) off.add(key, 'gap', `${who} ${side}: a gap, no outline on ${s.gaps} of ${s.lines} lines along the side`);
+        if (!antialiased && s.gaps < s.lines && s.minCore < 1) off.add(key, 'floor', `${who} ${side}: core ${s.minCore} device px on some line, under 1`);
+        if (antialiased && s.gaps < s.lines && s.minEffective < 1 - 1e-9) off.add(key, 'floor', `${who} ${side}: effective width ${s.minEffective} device px on some line, under 1`);
+      }
+      if (s.gaps < s.lines) measured.push({ side, core: s.core, fringe: s.fringe, effective: s.effective });
     }
     if (covered === SIDES.length) {
-      off.add(`${prefix}:covered`, true, `${who}: every side is covered by a port nub or a belt plug, so nothing was read`);
+      off.add(`${prefix}:covered`, 'unmeasured', `${who}: every side is covered by a port nub or a belt plug, so nothing was read`);
       continue;
     }
-    const chassisW = chassisOutlineW(row.quantum);
+    if (!sidesHeld) continue;
     const want =
       row.subject === 'hover'
         ? { lo: chassisW + 1, hi: chassisW + W(HOVER_STROKE, row.quantum), what: `the chassis outline's ${chassisW} plus 1 to plus the hover ring's ${W(HOVER_STROKE, row.quantum)}` }
         : { lo: W(SELECTION_STROKE, row.quantum), hi: W(SELECTION_STROKE, row.quantum), what: 'the table width' };
-    gradeRingSides(measured, want, antialiased, (side, text) => off.add(`${prefix}:${side}`, false, `${who} ${side}: ${text} at quantum ${round3(row.quantum)}`));
+    gradeRingSides(measured, want, antialiased, (side, text) => off.add(`${prefix}:${side}`, 'width', `${who} ${side}: ${text} at quantum ${round3(row.quantum)}`));
     for (const s of measured) {
-      if (s.fringe !== 0) off.add(`${prefix}:${s.side}`, false, `${who} ${s.side}: grey fringe at zoom ${zoomId(cell.zoom)} (fringe ${sideList(measured.map((x) => ({ side: x.side, v: x.fringe })))})`);
+      if (s.fringe !== 0) off.add(`${prefix}:${s.side}`, 'fringe', `${who} ${s.side}: grey fringe at zoom ${zoomId(cell.zoom)} (fringe ${sideList(measured.map((x) => ({ side: x.side, v: x.fringe })))})`);
     }
   }
   const offenders = off.list();
@@ -3203,17 +3312,17 @@ export function gradeAlertRing(rows: readonly AlertRingRow[], cell: CaptureCell,
       const key = `${row.nodeId}:alert-${side}`;
       const s = row.sides[side];
       if (!s.measured) {
-        if (s.covered !== true) off.add(key, true, `${who} ${side}: not measured (${s.reason})`);
+        if (s.covered !== true) off.add(key, 'unmeasured', `${who} ${side}: not measured (${s.reason})`);
         continue;
       }
-      if (s.gaps > 0) off.add(key, false, `${who} ${side}: a gap, no ring on ${s.gaps} of ${s.lines} lines along the side`);
-      if (!antialiased && s.minCore < 1) off.add(key, false, `${who} ${side}: core ${s.minCore} device px on some line, under 1`);
-      if (antialiased && s.minEffective < 1 - ALERT_BLEND_ROUNDING) off.add(key, false, `${who} ${side}: effective width ${s.minEffective} device px on some line, under 1`);
+      if (s.gaps > 0) off.add(key, 'gap', `${who} ${side}: a gap, no ring on ${s.gaps} of ${s.lines} lines along the side`);
+      if (!antialiased && s.minCore < 1) off.add(key, 'floor', `${who} ${side}: core ${s.minCore} device px on some line, under 1`);
+      if (antialiased && s.minEffective < 1 - ALERT_BLEND_ROUNDING) off.add(key, 'floor', `${who} ${side}: effective width ${s.minEffective} device px on some line, under 1`);
       if (s.gaps < s.lines) measured.push({ side, core: s.core, effective: s.effective });
     }
     if (!sidesHeld) continue;
     const w = W(LOCKED_SKIN.strokeDetail * U_TO_PX, row.quantum);
-    gradeRingSides(measured, { lo: w, hi: w, what: 'the table width' }, antialiased, (side, text) => off.add(`${row.nodeId}:alert-${side}`, false, `${who} ${side}: ${text} at quantum ${round3(row.quantum)}`));
+    gradeRingSides(measured, { lo: w, hi: w, what: 'the table width' }, antialiased, (side, text) => off.add(`${row.nodeId}:alert-${side}`, 'width', `${who} ${side}: ${text} at quantum ${round3(row.quantum)}`));
   }
   const offenders = off.list();
   return gradeOf(`alert rings at ${cellLabel(cell)} (live antialias ${antialiased}): ${rows.length} rings, ${offenders.length} offenders`, offenders);
@@ -3475,12 +3584,12 @@ export function gradeCell(property: PropertyId, cell: CaptureCell, tiles: readon
   const missing = subjects.length === 0 ? NO_SUBJECT[property] : property === 'rail-vs-outline' && union('outline-sides').length === 0 ? 'no machine outline to compare a rail with' : null;
   if (missing !== null) {
     const text = `${property} at ${cellLabel(cell)}: ${missing} in any of its ${tiles.length} tiles, so this cell has nothing to grade`;
-    return { offenders: [{ key: 'no-subjects', unmeasured: true, text }], explain: text };
+    return { offenders: [{ key: 'no-subjects', unmeasured: true, kinds: ['unmeasured'], text }], explain: text };
   }
   const live = liveAntialias(tiles);
   if (typeof live === 'string') {
     const text = `${property} at ${cellLabel(cell)}: ${live}, so no rule can be chosen and nothing is graded`;
-    return { offenders: [{ key: 'antialias-unknown', unmeasured: true, text }], explain: text };
+    return { offenders: [{ key: 'antialias-unknown', unmeasured: true, kinds: ['unmeasured'], text }], explain: text };
   }
   if (property === 'outline-sides') {
     const { outlines, neverClear } = outlinesForCell(tiles.map((t) => ({ scene: t.scene, outlines: t.measurements['outline-sides'] })));
@@ -3500,7 +3609,7 @@ export function gradeCell(property: PropertyId, cell: CaptureCell, tiles: readon
         break;
       }
     }
-    if (rows.length === 0) neverClear.push({ key: `${subject}:never-clear`, unmeasured: true, text: `${subject}: never clear of chrome (no tile held its whole sampling area on the canvas)` });
+    if (rows.length === 0) neverClear.push({ key: `${subject}:never-clear`, unmeasured: true, kinds: ['unmeasured'], text: `${subject}: never clear of chrome (no tile held its whole sampling area on the canvas)` });
     else picked.push(...rows);
   }
   const graded =

@@ -33,6 +33,7 @@ import {
   gradeOutlineSides,
   gradeOverlayRings,
   gradeRailVsOutline,
+  isBandRailBlend,
   liveAntialias,
   measureAlertRing,
   measureBeltBand,
@@ -373,7 +374,7 @@ describe('what the measurer refuses to read', () => {
 
   it('grades a capture with no machine in it as an offender', () => {
     expect(gradeOutlineSides([], SHIPPED_AT_1, false).offenders).toEqual([
-      { key: 'capture:no-machine', unmeasured: true, text: 'no machine was measured in this capture' },
+      { key: 'capture:no-machine', unmeasured: true, kinds: ['unmeasured'], text: 'no machine was measured in this capture' },
     ]);
   });
 });
@@ -519,6 +520,7 @@ describe('runGradeCell', () => {
     zoom: 'boot',
     fixes: 'STRK-01',
     offenders: ['3:right'],
+    kinds: ['width'],
     why: 'machine 3 right reads core 3 against 4 on its other sides',
   };
   const side = (core: number | null) =>
@@ -619,6 +621,19 @@ describe('runGradeCell', () => {
     expect(reasons.some((r) => r.includes('3:right') && r.includes('declared'))).toBe(true);
     expect(checkDeclared(ROW, gradeOutlineSides([THIN3], CELL_BOOT, false))).toEqual([]);
   });
+
+  it('declared for a grey fringe, the same side comes off the table width instead: throws and never reaches the mark', () => {
+    // The 1.18 outline rows are declared for a 1 px fringe on sides at the table width. A side
+    // whose core regresses names the same key, and the row's kinds are what tell the two apart.
+    const fringeRow: DeclaredDefect = { ...ROW, kinds: ['fringe'], why: 'machine 3 right carries a 1 px grey fringe' };
+    const fringed = machine(3, 4, 4, 4, 4);
+    fringed.sides.right = { measured: true, core: 4, fringe: 1, effective: 4.5, lines: 5, skipped: 0 };
+    const atFringe = run(fringeRow, gradeOf([fringed, EVEN5]));
+    expect(atFringe.marked).toBe(true);
+    const atWidth = run(fringeRow, gradeOf([THIN3, EVEN5]));
+    expect(atWidth.error?.message).toMatch(/3:right fails as width, and the row declares only fringe/);
+    expect(atWidth.marked).toBe(false);
+  });
 });
 
 describe('the declared rows', () => {
@@ -629,6 +644,7 @@ describe('the declared rows', () => {
     zoom: 'boot',
     fixes: 'STRK-01',
     offenders: ['3:right'],
+    kinds: ['width'],
     why: 'machine 3 right reads core 3 against 4',
   };
 
@@ -1116,6 +1132,35 @@ describe('belt band: the lane between the rails reads one step off the board', (
       expect(o.text).toContain('0x1b1f27');
       expect(o.text).toMatch(/512 of 512/);
     }
+  });
+
+  it('says why a tile fails: board showing through is colour and seam, never a blend', () => {
+    const img = blank();
+    dashBelt(img);
+    const g = gradeBeltBand(measureBeltBand(img, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    for (const o of g.offenders) expect(o.kinds, o.key).toEqual(['seam', 'colour']);
+  });
+
+  it('tells a band-to-rail blend on the lane row beside a rail from pure rail ink there', () => {
+    // Row 39 is the lane row beside the top rail. 0x373d48 is one of the blends the page's
+    // compositing leaves there at ratio 1.18 (about a tenth of the way from the band to the rail ink).
+    const blended = blank();
+    bandBelt(blended);
+    for (let x = 70; x < 80; x++) paint(blended, x, 39, 0x373d48);
+    const b = gradeBeltBand(measureBeltBand(blended, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    expect(b.offenders.map((o) => [o.key, o.kinds])).toEqual([['7:band-1', ['blend']]]);
+    expect(b.offenders[0].text).toMatch(/10 of 512 lane px blended/);
+
+    const inked = blank();
+    bandBelt(inked);
+    for (let x = 70; x < 80; x++) paint(inked, x, 39, TREAD_INK);
+    const r = gradeBeltBand(measureBeltBand(inked, bandFacts(), DASH_BELT), SHIPPED_AT_1);
+    expect(r.offenders.map((o) => [o.key, o.kinds])).toEqual([['7:band-1', ['colour']]]);
+  });
+
+  it('isBandRailBlend: past the band and short of half way to the rail ink, on the line between them', () => {
+    for (const c of [0x373d48, 0x3a3f4b, 0x343945, 0x393e4a, 0x3d434f]) expect(isBandRailBlend(rgb(c)), c.toString(16)).toBe(true);
+    for (const c of [BAND_INK, FLOOR, TREAD_INK, 0x7a8291, 0xffb454, 0x2a2f60]) expect(isBandRailBlend(rgb(c)), c.toString(16)).toBe(false);
   });
 
   it('fails a run with one board-coloured column between two tiles, on that column, and passes its clean twin', () => {
@@ -1654,6 +1699,7 @@ describe('a cell with no subject for its property fails', () => {
       zoom: 'boot',
       fixes: 'STRK-01',
       offenders: ['1:leg-1'],
+      kinds: ['width'],
       why: 'machine 1 leg-1 reads core 2 against 3',
     };
     const empty = measureTileProperties(blank(), facts());
@@ -1878,6 +1924,28 @@ describe('overlay rings: the hover ring beside its chassis', () => {
     expect(g.offenders.every((o) => !o.unmeasured)).toBe(true);
   });
 
+  it('at zoom 0.5, where sides are not held equal, still fails a chassis with no hover ring beside it, and passes one with the ring', () => {
+    const bare = blank();
+    outline(bare, SOLID3, {}, 34, 61);
+    const g = gradeOverlayRings(measureOverlayRings(bare, facts({ nodes: [HOVER_NODE] }), { hover: HOVER_NODE.id }), AT_HALF, false);
+    expect(g.offenders.map((o) => [o.key, o.kinds])).toEqual(['top', 'right', 'bottom', 'left'].map((s) => [`hover:${HOVER_NODE.id}:${s}`, ['floor']]));
+    const ringed = blank();
+    outline(ringed, MERGED4, {}, 33, 62);
+    expect(gradeOverlayRings(measureOverlayRings(ringed, facts({ nodes: [HOVER_NODE] }), { hover: HOVER_NODE.id }), AT_HALF, false).offenders).toEqual([]);
+  });
+
+  it('reads a hover ring that fills the cell edge pixel from one px further out, where the floor is', () => {
+    // Below zoom 1 the chassis inset is about one device px, and the ring can reach the pixel the
+    // cell edge falls in (32 and 63 here). Those lines start on ring ink, so they're read again
+    // from one px outside the cell.
+    const img = blank();
+    outline(img, [HOVER_INK, HOVER_INK, HOVER_INK, HOVER_INK, HOVER_INK], {}, 32, 63);
+    const rows = measureOverlayRings(img, facts({ nodes: [HOVER_NODE] }), { hover: HOVER_NODE.id });
+    const hover = rows.find((r) => r.subject === 'hover') as OverlaySidesRow;
+    for (const side of ['top', 'right', 'bottom', 'left'] as const) expect(hover.sides[side], side).toMatchObject({ measured: true, core: 5, gaps: 0 });
+    expect(gradeOverlayRings(rows, AT_HALF, false).offenders).toEqual([]);
+  });
+
   it('leaves out a side whose straight part a docked belt plug covers, and grades the other three', () => {
     // An In port on the east edge, with a belt docked to it: its plug covers the side's straight part.
     const port = { index: 0, cell_x: 1, cell_y: 1, side: 1, role: 0 };
@@ -1925,6 +1993,25 @@ describe('overlay rings: the selection outline', () => {
     const g = gradeOverlayRings(rows, SHIPPED_AT_1, false);
     expect(g.offenders).toHaveLength(4);
     expect(g.offenders.every((o) => !o.unmeasured)).toBe(true);
+  });
+
+  it('at zoom 0.5, where sides are not held equal, still fails a missing selection, and one missing on part of a side, as a gap', () => {
+    const missing = blank();
+    outline(missing, SOLID3);
+    const none = gradeOverlayRings(measureOverlayRings(missing, facts(), { select: NODE.id }).filter((r) => r.subject === 'selection'), AT_HALF, false);
+    expect(none.offenders.map((o) => [o.key, o.kinds])).toEqual(['top', 'right', 'bottom', 'left'].map((s) => [`selection:${NODE.id}:${s}`, ['gap']]));
+
+    // The right side's outline painted over the floor again on rows 60 to 69 of its straight part.
+    const broken = blank();
+    selection(broken);
+    fillRect(broken, 93, 60, 94, 69, FLOOR);
+    const part = gradeOverlayRings(measureOverlayRings(broken, facts(), { select: NODE.id }).filter((r) => r.subject === 'selection'), AT_HALF, false);
+    expect(part.offenders.map((o) => [o.key, o.kinds])).toEqual([[`selection:${NODE.id}:right`, ['gap']]]);
+
+    // A fringe is held only at zoom 1 and the boot zooms, so the clean and the fringed outline pass here.
+    const fringed = blank();
+    selection(fringed, { right: [blend(BUILD, 0.5), BUILD, BUILD] });
+    expect(gradeOverlayRings(measureOverlayRings(fringed, facts(), { select: NODE.id }).filter((r) => r.subject === 'selection'), AT_HALF, false).offenders).toEqual([]);
   });
 });
 
