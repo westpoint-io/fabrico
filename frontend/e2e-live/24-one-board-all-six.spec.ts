@@ -2194,6 +2194,11 @@ test.describe('the walk: the done-test on ONE board, from EMPTY', () => {
     await pollScene(page, jamJunction, {
       message: 'the Disconnect took the junction off the board, read from both sides',
     }).toBe('0/0');
+    // The panel is still open on the downstream belt, and it says the run is one belt again.
+    await expect(
+      page.locator('#fab-belt-run'),
+      "the downstream belt is a run of ONE again, in the panel's own words",
+    ).toHaveText(RUN_SINGLE_COPY);
     // ...and then the two counts move in OPPOSITE directions, which is the whole
     // signature. The downstream keeps delivering into the Sink with nothing arriving,
     // so it empties; the upstream's head is dangling now, so it holds everything it
