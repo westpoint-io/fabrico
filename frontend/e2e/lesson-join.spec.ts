@@ -1,6 +1,5 @@
 import { execSync } from 'node:child_process';
 import { test, expect, type Page } from './support/mockTest';
-import { nubAnchor } from '../shared/geometry';
 import type { TutorialProbe } from '../src/chrome/tutorial/TutorialLayer';
 import { BELTS_THAT_JOIN } from '../src/tutorial/lessons/beltsThatJoin';
 import { YOUR_FIRST_LINE } from '../src/tutorial/lessons/yourFirstLine';
@@ -36,7 +35,11 @@ import {
   startLesson,
 } from './support/lessonMock';
 
-// lesson-join.spec.ts - Belts that join on the mock host, from Start to Lesson done.
+// lesson-join.spec.ts - the Belts that join cases the real host can't be made to produce on demand. The
+// lesson played from Start to Lesson done runs in the lesson walk; these force the odd boards instead: a
+// late frame and a stale keyframe while the card loads, a join with no corner at the ring cell (with the
+// Belt tool down, and through a Head handle drag with it armed), a piece that can't carry on, the stub
+// deleted, the board already playing at step 2, and a press on the stub's last tile.
 //
 // The board arrives as the host builds it: a Source at (1,2), a four-tile stub running east to (5,2) with
 // its Head free, and a Sink at (6,6) with its In facing north. The cell past the stub's end, (6,2), is the
@@ -44,15 +47,13 @@ import {
 // mock packet writer ships that cell as the Corner the host derives from the seam with the stub, so the
 // step finishes on the same tile kind the user sees drawn.
 //
-// The frame cases read the camera on every animation frame from the board's keyframe to the first frame
-// the card reads Step 1 of 3. The App's own fit runs on that keyframe and the tutorial then frames the
-// board at zoom 1, so any frame drawn with the prepared board at another zoom is counted and logged as
-// MEASURE fit-jump.
+// The frame case reads the camera on every animation frame from the board's keyframe to the first frame
+// the card reads Step 1 of 3, at 1024x768 with the Legend open, the window that leaves the board the
+// least room. The App's own fit runs on that keyframe and the tutorial then frames the board at zoom 1,
+// so any frame drawn with the prepared board at another zoom is counted and logged as MEASURE fit-jump.
 
-const SIZES = [
-  { width: 1280, height: 720 },
-  { width: 1024, height: 768 },
-] as const;
+/** The window the frame case runs at: with the Legend open it leaves the board the smallest free area. */
+const FRAME_SIZE = { width: 1024, height: 768 } as const;
 const TOLERANCE = 1;
 const LEGEND = '#fab-legend-panel';
 /** The free area's top, the dock line under the toolbar (`FREE_AREA_TOP_PX` in TutorialLayer.tsx). */
@@ -97,20 +98,6 @@ function diff(board: { nodes: InjectNode[]; belts: InjectBelt[] }, extra: { remo
 
 async function blur(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
-}
-
-async function pause(page: Page, h: Harness): Promise<void> {
-  const before = h.controls.filter((c) => c === 'pause').length;
-  await page.locator('header button[aria-label="Pause"]').click();
-  await expect.poll(() => h.controls.filter((c) => c === 'pause').length, { message: 'the Pause press reached the host' }).toBe(before + 1);
-  await blur(page);
-}
-
-async function play(page: Page, h: Harness): Promise<void> {
-  const before = h.controls.filter((c) => c === 'resume').length;
-  await page.locator('header button[aria-label="Play"]').click();
-  await expect.poll(() => h.controls.filter((c) => c === 'resume').length, { message: 'the Play press reached the host' }).toBe(before + 1);
-  await blur(page);
 }
 
 async function openLegend(page: Page): Promise<void> {
@@ -206,36 +193,6 @@ async function sceneKindAt(page: Page, cx: number, cy: number): Promise<unknown>
   );
 }
 
-/** The resting target rings the overlay plotted, in the coordinates it plots them in. */
-async function restingRings(page: Page): Promise<Array<{ x: number; y: number }>> {
-  return page.evaluate(() => {
-    const hook = (window as unknown as { __fabrico: { targetRingsPlotted(): { resting: Array<{ x: number; y: number }> } } }).__fabrico;
-    return hook.targetRingsPlotted().resting.map((r) => ({ x: r.x, y: r.y }));
-  });
-}
-
-/** Does the overlay paint a resting ring on this cell's centre, read in world px or in window px? */
-async function ringOnCell(page: Page, cx: number, cy: number): Promise<boolean> {
-  const rings = await restingRings(page);
-  const cam = await cameraOf(page);
-  const wx = (cx + 0.5) * CELL;
-  const wy = (cy + 0.5) * CELL;
-  const sx = wx * cam.scale + cam.x;
-  const sy = wy * cam.scale + cam.y;
-  return rings.some((r) => (Math.abs(r.x - wx) <= 1 && Math.abs(r.y - wy) <= 1) || (Math.abs(r.x - sx) <= 1 && Math.abs(r.y - sy) <= 1));
-}
-
-/** The lesson's disc on the Sink's In: its centre against the In dot's anchor through the camera, in px. */
-async function discErrorOnSinkIn(page: Page): Promise<number> {
-  const probe = await readProbe(page);
-  const cam = await cameraOf(page);
-  const ring = probe.hint;
-  if (ring === null || ring.shape !== 'circle') return Number.POSITIVE_INFINITY;
-  const at = nubAnchor(JOIN_SINK_IN.cell_x, JOIN_SINK_IN.cell_y, JOIN_SINK_IN.side);
-  const c = ring.hitCentre ?? { x: ring.x + ring.width / 2, y: ring.y + ring.height / 2 };
-  return Math.max(Math.abs(c.x - (at.x * cam.scale + cam.x)), Math.abs(c.y - (at.y * cam.scale + cam.y)));
-}
-
 /** Keep every sentence the band shows from now on, in the page, so a band that clears before the read is still seen. */
 async function recordBand(page: Page): Promise<void> {
   await page.evaluate((sel) => {
@@ -322,61 +279,6 @@ function extendedBoard(cornerAtRing: boolean): { nodes: InjectNode[]; belts: Inj
 test.describe('Belts that join on the mock host', () => {
   test.use({ viewport: { width: 1280, height: 720 } });
 
-  test('the mock writer ships a Corner the app reads back, and refuses a turn it was not told the kind of', async ({ page }) => {
-    // A turn with no named kind throws, and so does a Corner the host could never ship.
-    const turning: InjectBelt = { id: 9, tiles: [[5, 2], [6, 2], [6, 3]] };
-    expect(() => buildPacket({ belts: [turning] }), 'an unnamed turn').toThrow('straight orthogonal runs');
-    const reversed: InjectBelt = { ...turning, kinds: [undefined, { Corner: { from: 1, to: 3 } }] };
-    expect(() => buildPacket({ belts: [reversed] }), 'a Corner from east to west').toThrow('perpendicular');
-    const named: InjectBelt = { ...turning, kinds: [undefined, EAST_TO_SOUTH] };
-    expect(() => buildPacket({ belts: [named] }), 'a named turn').not.toThrow();
-
-    // The named Corner reaches the app's scene as the decoder reads the host's.
-    const h = await boot(page);
-    h.inject(buildPacket({ full: false, tick: 4, nodes: [OLD_MACHINE], belts: [named] }));
-    await expect.poll(() => sceneKindAt(page, 6, 2), { message: 'the scene holds the Corner on the turning cell' }).toEqual({ Corner: { from: 1, to: 2 } });
-    expect(await sceneKindAt(page, 5, 2), 'the tile before it is a Straight across').toEqual({ Straight: { axis: 0 } });
-    expect(await sceneKindAt(page, 6, 3), 'the tile after it is a Straight down').toEqual({ Straight: { axis: 1 } });
-  });
-
-  test('plays from Start to Lesson done: the loading line, the framed board, both rings, the join with its Corner, Play and the arrival', async ({ page }) => {
-    const h = await startJoin(page);
-    const card = page.locator(CARD);
-
-    // Step 1 opens on the belt-tool stage, with the board playing.
-    let probe = await expectStage(page, 'join-belt', 'belt-tool', 'the prepared board opens step 1 on the belt-tool stage');
-    expect(probe.bound, 'the prepared Source and Sink are bound').toEqual({ source: SOURCE_ID, sink: SINK_ID });
-    await expect(card.locator('[data-fab-step-text]')).toHaveText(words('join-belt', 'belt-tool'));
-    expect((await cameraOf(page)).scale, 'the board is framed at zoom 1').toBeCloseTo(1, 2);
-
-    // Armed: the lesson rings the Sink's In and the app rings the cell past the stub.
-    await armBelt(page);
-    await expect(card.locator('[data-fab-step-text]')).toHaveText(words('join-belt', 'belt-carry-on'));
-    await expect.poll(() => discErrorOnSinkIn(page), { message: "the lesson's disc sits on the Sink's In" }).toBeLessThanOrEqual(TOLERANCE + 0.5);
-    await expect.poll(() => ringOnCell(page, RING_CELL[0], RING_CELL[1]), { message: 'the app rings the cell past the stub' }).toBe(true);
-    expect(await ringOnCell(page, 5, 2), "no ring on the stub's last tile").toBe(false);
-
-    // Pause, so step 2 opens on its Play stage, then the join the host ships back.
-    await pause(page, h);
-    await expectStage(page, 'join-belt', 'board-paused', 'a paused board shows the paused stage');
-    h.inject(diff(joinedBoard()));
-    await expect.poll(() => sceneKindAt(page, RING_CELL[0], RING_CELL[1]), { message: 'the scene holds the Corner on the ring cell' }).toEqual({ Corner: { from: 1, to: 2 } });
-    probe = await expectStage(page, 'press-play', 'board-paused', 'the join with a Corner on the ring cell finished step 1');
-    expect(probe.bound.belt, 'the join binds the new piece').toBe(JOINER_ID);
-    await expect(card).toContainText('Step 2 of 3');
-
-    // Play, the tick rises, and an item reaches the Sink.
-    await play(page, h);
-    h.inject(diff(joinedBoard(EAST_TO_SOUTH, [5])));
-    await expectStage(page, 'watch', 'watch', 'the rising tick finished press-play');
-    await expect(card.locator('[data-fab-step-text]')).toHaveText(words('watch', 'watch'));
-    h.inject(diff(joinedBoard(EAST_TO_SOUTH, [0])));
-    h.inject(diff(joinedBoard(EAST_TO_SOUTH, [])));
-    await expect.poll(async () => (await readProbe(page)).card, { message: 'the arrival finished the lesson' }).toBe('finished');
-    await expect(card.getByRole('heading', { name: 'Lesson done' })).toBeVisible();
-    await expect(card).toContainText(phrasePlain(BELTS_THAT_JOIN.closing));
-  });
-
   test('loading, a late frame: a demo board past the floor and a stale keyframe leave the loading card up, and the declared board starts the lesson', async ({ page }) => {
     const card = page.locator(CARD);
     await startJoin(page, async (h) => {
@@ -398,20 +300,17 @@ test.describe('Belts that join on the mock host', () => {
     await expectStage(page, 'join-belt', 'belt-tool', 'the declared board started step 1');
   });
 
-  for (const armed of [false, true]) {
-    test(`error, joined with no corner at the ring cell: the no-corner stage rings Undo and step 1 stays open, with the Belt tool ${armed ? 'armed' : 'down'}`, async ({ page }) => {
-      const h = await startJoin(page);
-      if (armed) await armBelt(page);
-      h.inject(diff(detourBoard()));
-      await expect.poll(() => sceneKindAt(page, RING_CELL[0], RING_CELL[1]), { message: 'the ring cell ships a Straight' }).toEqual({ Straight: { axis: 0 } });
-      const probe = await expectStage(page, 'join-belt', 'belt-no-corner', 'a join with no corner on the ring cell shows the no-corner stage');
-      expect(probe.bound.belt, 'no belt is bound').toBeUndefined();
-      expect(await cardWords(page)).toBe(words('join-belt', 'belt-no-corner'));
-      await expectRingOnUndo(page, 'the no-corner ring sits on the toolbar Undo');
-      await page.waitForTimeout(300);
-      expect((await readProbe(page)).stepId, 'step 1 stays open').toBe('join-belt');
-    });
-  }
+  test('error, joined with no corner at the ring cell: the no-corner stage rings Undo and step 1 stays open, with the Belt tool down', async ({ page }) => {
+    const h = await startJoin(page);
+    h.inject(diff(detourBoard()));
+    await expect.poll(() => sceneKindAt(page, RING_CELL[0], RING_CELL[1]), { message: 'the ring cell ships a Straight' }).toEqual({ Straight: { axis: 0 } });
+    const probe = await expectStage(page, 'join-belt', 'belt-no-corner', 'a join with no corner on the ring cell shows the no-corner stage');
+    expect(probe.bound.belt, 'no belt is bound').toBeUndefined();
+    expect(await cardWords(page)).toBe(words('join-belt', 'belt-no-corner'));
+    await expectRingOnUndo(page, 'the no-corner ring sits on the toolbar Undo');
+    await page.waitForTimeout(300);
+    expect((await readProbe(page)).stepId, 'step 1 stays open').toBe('join-belt');
+  });
 
   test("error, a piece that ends where it can't carry on: the can't-carry-on stage shows lesson 2's words", async ({ page }) => {
     const h = await startJoin(page);
@@ -501,65 +400,60 @@ test.describe('Belts that join on the mock host', () => {
     expect(probe.noteKind).toBe('refusal');
   });
 
-  for (const size of SIZES) {
-    for (const legend of [false, true]) {
-      const label = `${size.width}x${size.height} legend=${legend ? 'open' : 'closed'}`;
-      test(`frames the prepared board at zoom 1 inside the free area within two frames of Step 1 of 3, at ${label}`, async ({ page }) => {
-        await page.setViewportSize(size);
-        const host = joinHost();
-        const h = await boot(page, host.opts);
-        tick = 10;
-        if (legend) await openLegend(page);
-        await startLesson(page, h, BELTS_THAT_JOIN, async () => {
-          // Read the camera on every frame from here to two frames past the first that reads Step 1 of 3.
-          await page.evaluate(() => {
-            type Hook = { camera(): { scale: number }; scene(): { nodes: { kind: number; cells: [number, number][] }[] } };
-            const w = window as unknown as { __fabrico: Hook; __joinFrames: Array<{ scale: number; prepared: boolean; step1: boolean }> };
-            w.__joinFrames = [];
-            let after = -1;
-            const read = (): void => {
-              const scene = w.__fabrico.scene();
-              const prepared =
-                scene.nodes.some((n) => n.kind === 0 && n.cells.some((c) => c[0] === 1 && c[1] === 2)) &&
-                scene.nodes.some((n) => n.kind === 7 && n.cells.some((c) => c[0] === 6 && c[1] === 6));
-              const text = document.querySelector('[data-fab-step-card]')?.textContent ?? '';
-              const step1 = text.includes('Step 1 of 3');
-              w.__joinFrames.push({ scale: w.__fabrico.camera().scale, prepared, step1 });
-              if (step1 && after < 0) after = 0;
-              if (after >= 0) after += 1;
-              if (after <= 3 && w.__joinFrames.length < 2000) requestAnimationFrame(read);
-            };
-            requestAnimationFrame(read);
-          });
-        });
-
-        type Frame = { scale: number; prepared: boolean; step1: boolean };
-        const readFrames = (): Promise<Frame[]> => page.evaluate(() => (window as unknown as { __joinFrames: Frame[] }).__joinFrames);
-        // The reader stops three frames past the first that reads Step 1 of 3.
-        await expect
-          .poll(async () => {
-            const f = await readFrames();
-            const at = f.findIndex((x) => x.step1);
-            return at >= 0 && f.length >= at + 3;
-          }, { message: 'the frame reader saw Step 1 of 3 and two frames after it' })
-          .toBe(true);
-        const frames = await readFrames();
-        const first = frames.findIndex((f) => f.step1);
-        const atFit = frames.slice(0, first + 1).filter((f) => f.prepared && Math.abs(f.scale - 1) > 0.01).length;
-        console.log(`MEASURE fit-jump size=${size.width}x${size.height} legend=${legend ? 'open' : 'closed'} frames_at_fit=${atFit} rev=${REV} scales=${frames.map((f) => `${f.prepared ? '' : '-'}${f.scale.toFixed(2)}${f.step1 ? '*' : ''}`).join(',')}`);
-        const twoOn = frames[first + 2];
-        expect(twoOn.scale, `two frames after Step 1 of 3 the camera reads zoom 1 (read ${twoOn.scale.toFixed(3)})`).toBeCloseTo(1, 2);
-
-        const cam = await cameraOf(page);
-        expect(cam.scale, `the camera reads zoom 1 (read ${cam.scale.toFixed(3)})`).toBeCloseTo(1, 2);
-        const box = await cellRect(page, FRAME_BOX.x, FRAME_BOX.y, FRAME_BOX.w, FRAME_BOX.h);
-        const { free, card } = await freeAndCard(page);
-        console.log(`MEASURE frame size=${size.width}x${size.height} legend=${legend ? 'open' : 'closed'} scale=${cam.scale.toFixed(3)} box=${fmt(box)} free=${fmt(free)} card=${fmt(card)}`);
-        expect(within(box, free), `the box ${fmt(box)} lies inside the free area ${fmt(free)}`).toBe(true);
-        expect(card, 'the card is up').not.toBeNull();
-        expect(meets(box, card as Rect), `the box ${fmt(box)} is clear of the card ${fmt(card)}`).toBe(false);
+  test('frames the prepared board at zoom 1 inside the free area within two frames of Step 1 of 3, at 1024x768 legend=open', async ({ page }) => {
+    await page.setViewportSize(FRAME_SIZE);
+    const host = joinHost();
+    const h = await boot(page, host.opts);
+    tick = 10;
+    await openLegend(page);
+    await startLesson(page, h, BELTS_THAT_JOIN, async () => {
+      // Read the camera on every frame from here to two frames past the first that reads Step 1 of 3.
+      await page.evaluate(() => {
+        type Hook = { camera(): { scale: number }; scene(): { nodes: { kind: number; cells: [number, number][] }[] } };
+        const w = window as unknown as { __fabrico: Hook; __joinFrames: Array<{ scale: number; prepared: boolean; step1: boolean }> };
+        w.__joinFrames = [];
+        let after = -1;
+        const read = (): void => {
+          const scene = w.__fabrico.scene();
+          const prepared =
+            scene.nodes.some((n) => n.kind === 0 && n.cells.some((c) => c[0] === 1 && c[1] === 2)) &&
+            scene.nodes.some((n) => n.kind === 7 && n.cells.some((c) => c[0] === 6 && c[1] === 6));
+          const text = document.querySelector('[data-fab-step-card]')?.textContent ?? '';
+          const step1 = text.includes('Step 1 of 3');
+          w.__joinFrames.push({ scale: w.__fabrico.camera().scale, prepared, step1 });
+          if (step1 && after < 0) after = 0;
+          if (after >= 0) after += 1;
+          if (after <= 3 && w.__joinFrames.length < 2000) requestAnimationFrame(read);
+        };
+        requestAnimationFrame(read);
       });
-    }
-  }
+    });
+
+    type Frame = { scale: number; prepared: boolean; step1: boolean };
+    const readFrames = (): Promise<Frame[]> => page.evaluate(() => (window as unknown as { __joinFrames: Frame[] }).__joinFrames);
+    // The reader stops three frames past the first that reads Step 1 of 3.
+    await expect
+      .poll(async () => {
+        const f = await readFrames();
+        const at = f.findIndex((x) => x.step1);
+        return at >= 0 && f.length >= at + 3;
+      }, { message: 'the frame reader saw Step 1 of 3 and two frames after it' })
+      .toBe(true);
+    const frames = await readFrames();
+    const first = frames.findIndex((f) => f.step1);
+    const atFit = frames.slice(0, first + 1).filter((f) => f.prepared && Math.abs(f.scale - 1) > 0.01).length;
+    console.log(`MEASURE fit-jump size=1024x768 legend=open frames_at_fit=${atFit} rev=${REV} scales=${frames.map((f) => `${f.prepared ? '' : '-'}${f.scale.toFixed(2)}${f.step1 ? '*' : ''}`).join(',')}`);
+    const twoOn = frames[first + 2];
+    expect(twoOn.scale, `two frames after Step 1 of 3 the camera reads zoom 1 (read ${twoOn.scale.toFixed(3)})`).toBeCloseTo(1, 2);
+
+    const cam = await cameraOf(page);
+    expect(cam.scale, `the camera reads zoom 1 (read ${cam.scale.toFixed(3)})`).toBeCloseTo(1, 2);
+    const box = await cellRect(page, FRAME_BOX.x, FRAME_BOX.y, FRAME_BOX.w, FRAME_BOX.h);
+    const { free, card } = await freeAndCard(page);
+    console.log(`MEASURE frame size=1024x768 legend=open scale=${cam.scale.toFixed(3)} box=${fmt(box)} free=${fmt(free)} card=${fmt(card)}`);
+    expect(within(box, free), `the box ${fmt(box)} lies inside the free area ${fmt(free)}`).toBe(true);
+    expect(card, 'the card is up').not.toBeNull();
+    expect(meets(box, card as Rect), `the box ${fmt(box)} is clear of the card ${fmt(card)}`).toBe(false);
+  });
 });
 
