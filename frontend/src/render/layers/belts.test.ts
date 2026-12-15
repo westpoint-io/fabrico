@@ -1366,6 +1366,26 @@ describe('belts - corner chirality + dominant dock cap (FLOW-05/07)', () => {
     }
   });
 
+  it('the plug stem puts both ends and both edges on whole device pixels, odd widths included', () => {
+    // The stem runs up from tile (2,5) to the nub on the machine's south side, so y carries its
+    // length and x its width. W(8, q) is 9 device px at 1.18 and 19 at 2.4, where a centreline on
+    // a whole pixel puts both edges on pixel centres.
+    const whole = (v: number) => Math.abs(v - Math.round(v)) < 1e-9;
+    for (const q of [1.181793212890625, 1.3027, 2.4]) {
+      const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => q, () => q);
+      layer.draw(dockedBeltScene(), 0);
+      const ops = (endsGraphics(layer) as unknown as { ops: Array<{ op: string; x?: number; y?: number; width?: number }> }).ops;
+      const w = ops.find((o) => o.op === 'stroke')!.width! * q;
+      const path = ops.filter((o) => o.op === 'moveTo' || o.op === 'lineTo');
+      expect(path, `quantum ${q}`).toHaveLength(2);
+      expect(path[0].x, `quantum ${q}: the stem is vertical`).toBe(path[1].x);
+      for (const p of path) {
+        expect(whole(p.y! * q), `quantum ${q}: end y ${p.y}`).toBe(true);
+        expect(whole(p.x! * q - w / 2) && whole(p.x! * q + w / 2), `quantum ${q}: edges of a ${w} px stem centred on ${p.x! * q}`).toBe(true);
+      }
+    }
+  });
+
   it('a zoom change below 1 at the same quantum no longer rebuilds the belt: the geoKey carries no zoom bucket', () => {
     let z = 0.5;
     const layer = createBeltLayer(LOCKED_SKIN, fakeCache(), () => z, () => 1);

@@ -454,14 +454,20 @@ describe('drawRoleNub at a device quantum: the one-pixel floor and a snapped cen
     expect([core[2], ring[2]]).toEqual([NUB_FAULT_CORE_R, NUB_FAULT_RING_R]);
   });
 
-  it("puts both ends of the Out stem on whole device pixels at quantum 1.3027", () => {
-    const q = 1.3027;
-    const g = draw(outNub, q);
-    const ends = g.calls.filter((c) => c.op === 'moveTo' || c.op === 'lineTo').map((c) => c.args as number[]);
-    expect(ends).toHaveLength(2);
-    for (const [x, y] of ends) {
-      expect(Math.abs(x * q - Math.round(x * q))).toBeLessThan(1e-9);
-      expect(Math.abs(y * q - Math.round(y * q))).toBeLessThan(1e-9);
+  it("puts both ends of the Out stem and both its edges on whole device pixels, odd widths included", () => {
+    // The stem runs down (ny 1), so y carries its length and x its width. Quanta 1 and 2.4 give
+    // odd widths (1 and 3 device px), where a centreline on a whole pixel puts both edges on
+    // pixel centres; 1.3027 and 3.41 give even ones.
+    const whole = (v: number) => Math.abs(v - Math.round(v)) < 1e-9;
+    for (const q of [1, 1.3027, 2.4, 1.181793212890625 * 2.8853387774251424]) {
+      const g = draw(outNub, q);
+      const w = strokeOf(g).width * q;
+      const ends = g.calls.filter((c) => c.op === 'moveTo' || c.op === 'lineTo').map((c) => c.args as number[]);
+      expect(ends).toHaveLength(2);
+      for (const [x, y] of ends) {
+        expect(whole(y * q), `quantum ${q}: end y ${y}`).toBe(true);
+        expect(whole(x * q - w / 2) && whole(x * q + w / 2), `quantum ${q}: edges of a ${w} px stem centred on ${x * q}`).toBe(true);
+      }
     }
   });
 

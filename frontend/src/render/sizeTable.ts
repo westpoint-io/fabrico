@@ -43,6 +43,17 @@ export function snapToDevicePixel(v: number, q: number): number {
 }
 
 /**
+ * Where a straight stroke `widthPx` device px wide is centred, nearest world coordinate `c`, so
+ * both its edges land on whole device pixels at quantum `q`: on a whole pixel for an even width
+ * and on a half pixel for an odd one. The glyph legs place their centrelines by the same rule
+ * (`glyphGeometry.legCentre`). A degenerate quantum reads as 1, as in `quantumOf`.
+ */
+export function strokeCentre(c: number, widthPx: number, q: number): number {
+  const qq = quantumOf(q);
+  return (Math.round(c * qq - widthPx / 2) + widthPx / 2) / qq;
+}
+
+/**
  * The quantum every rule uses. A quantum of 0, a negative number, NaN or Infinity reads as
  * 1: a live closure can hand a degenerate value during camera setup, and dividing by it would
  * throw geometry to Infinity inside the Pixi ticker and blank the board.

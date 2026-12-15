@@ -1986,6 +1986,29 @@ describe('the label box (phase 76)', () => {
     });
   });
 
+  it('draws the border as four rects with whole device edges at quanta where its width is odd, and keeps the fill rect', () => {
+    // W(2, q) is 3 device px at the boot quantum and 7 at Mark's full-screen boot (1.18 x 2.885):
+    // a stroke centred on the inset line would put both its edges on half pixels there.
+    for (const q of [1.3027, 1.181793212890625 * 2.8853387774251424, 1]) {
+      const layer = createMachineLayer(LOCKED_SKIN, () => q, countingBaker().make, () => q);
+      layer.draw(sceneWith(label()), 0);
+      const g = layer.layer.children.find((c) => c.label === 'label-box') as Graphics;
+      const fills = g.context.instructions.filter((ins) => ins.action === 'fill');
+      expect(fills, `q ${q}: the fill, then the border`).toHaveLength(2);
+      type Prim = { shape: { x: number; y: number; width: number; height: number } };
+      const sides = (fills[1].data as unknown as { path: { shapePath: { shapePrimitives: Prim[] } } }).path.shapePath.shapePrimitives.map((p) => p.shape);
+      expect(sides, `q ${q}`).toHaveLength(4);
+      const t = Math.max(1, Math.round(LOCKED_SKIN.strokeDetail * q));
+      for (const s of sides) {
+        for (const v of [g.position.x + s.x, g.position.x + s.x + s.width]) expect(Math.abs(v * q - Math.round(v * q)), `q ${q}: x edge ${v}`).toBeLessThan(1e-6);
+        for (const v of [g.position.y + s.y, g.position.y + s.y + s.height]) expect(Math.abs(v * q - Math.round(v * q)), `q ${q}: y edge ${v}`).toBeLessThan(1e-6);
+      }
+      const [top, bottom, left, right] = sides;
+      expect([top.height, bottom.height, left.width, right.width].map((v) => Math.round(v * q)), `q ${q}: one width on all four sides`).toEqual([t, t, t, t]);
+      expect(layer.labelBoxOn(7)?.rect, `q ${q}: the fill rect is the label's inset cells`).toEqual(RECT);
+    }
+  });
+
   it('draws no machine body, nubs or LOD sprite for a label, and drops the box when the label goes', () => {
     const layer = createMachineLayer(LOCKED_SKIN, () => 1);
     layer.draw(sceneWith(label()), 0);

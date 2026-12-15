@@ -63,7 +63,7 @@ import { makeEndpointPresenceBlock, makeLodBlocks } from './lodTints';
 import { SynthTextureCache, cacheKey, matrixToTexture, type MakeTexture } from '../synth/textureCache';
 import { GlyphContextCache, getAssetBox, getGlyphContext, type AssetName } from '../svgAssets';
 import { CHASSIS_INSET_U, drawChassis, uToPx } from './machineChassis';
-import { LOD_MIN_MACHINE_PX, curvedW, quantumOf, snapToDevicePixel, W } from '../sizeTable';
+import { LOD_MIN_MACHINE_PX, curvedW, quantumOf, snapToDevicePixel, strokeCentre, W } from '../sizeTable';
 import { glyphFit } from './glyphFit';
 import {
   alertRingAlpha,
@@ -368,7 +368,8 @@ export function nubColor(role: number, state: number, skin: Skin): number {
  * width, `curvedW(NUB_STROKE, q) / q` (never under 1.5 device px: a one-pixel ring rasterised
  * without antialiasing breaks up into gaps at zoom 0.75), so neither drops under one device pixel
  * at any zoom. The ring and core centre and the stem's two ends are snapped to whole device
- * pixels in the frame `g` is drawn in (the machine root, which sits on one). Disc and square sizes
+ * pixels in the frame `g` is drawn in (the machine root, which sits on one), and the stem's
+ * centreline sits where both its edges do (`strokeCentre`). Disc and square sizes
  * don't change. Without `q` the nub draws at the native width on the unsnapped
  * centre, for callers that don't track the quantum (the overlay's ghost nubs). A quantum of 0,
  * NaN or Infinity reads as 1, so the never-throws rule above holds for it too.
@@ -403,8 +404,15 @@ export function drawRoleNub(g: Graphics, spec: NubSpec, state: number, skin: Ski
     // holds `MAX_NUB_REACH_PX` at 7.625 and keeps the role modifier one thing rather
     // than two. On an electrical Out the square (half-extent 5) simply covers more of
     // its inner run than the disc (radius 3.5) did.
-    g.moveTo(snap(spec.x + spec.nx * NUB_R), snap(spec.y + spec.ny * NUB_R))
-      .lineTo(snap(spec.x + spec.nx * NUB_STEM), snap(spec.y + spec.ny * NUB_STEM))
+    // The stem runs along the side's normal, so one axis carries its length and the other its
+    // width. Its two ends snap to whole device pixels along the run, and its centreline across
+    // the run sits where both edges land on whole device pixels (a half pixel for an odd width,
+    // which a snapped centre would leave on pixel centres).
+    const across = (c: number): number => (qq === undefined ? c : strokeCentre(c, W(NUB_STROKE, qq), qq));
+    const sx = spec.nx === 0 ? across(spec.x) : undefined;
+    const sy = spec.ny === 0 ? across(spec.y) : undefined;
+    g.moveTo(sx ?? snap(spec.x + spec.nx * NUB_R), sy ?? snap(spec.y + spec.ny * NUB_R))
+      .lineTo(sx ?? snap(spec.x + spec.nx * NUB_STEM), sy ?? snap(spec.y + spec.ny * NUB_STEM))
       .stroke({ width: strokeWidth, color });
   } else if (spec.role === PORT_ROLE.FAULT) {
     const cx = snap(spec.x);
@@ -822,7 +830,11 @@ export interface DrawnNodesReadback {
   strays: number;
 }
 
-/** The plain-data read-back {@link MachineLayer.labelBoxOn} returns. */
+/**
+ * The plain-data read-back {@link MachineLayer.labelBoxOn} returns: the box's fill, its border
+ * as `stroke` (colour, alpha and thickness in world px, read off the border's filled rects), and
+ * the fill rect in board coordinates.
+ */
 export interface LabelBoxReadback {
   instructions: number;
   fill: { color: number; alpha: number } | null;
@@ -865,7 +877,14 @@ export function readLabelBox(g: Graphics): LabelBoxReadback {
     };
     const color = data.style?.color ?? -1;
     const alpha = data.style?.alpha ?? -1;
-    if (ins.action === 'fill' && fill === null) fill = { color, alpha };
+    if (ins.action === 'fill' && fill === null) {
+      fill = { color, alpha };
+    } else if (ins.action === 'fill' && stroke === null && data.path) {
+      // The border: the second fill, four rects one stroke width thick. Its width is read off
+      // the first rect the border plotted, the box's top side.
+      const side = (data.path.shapePath.shapePrimitives as Array<{ shape: { type: string; width: number; height: number } }>).find((p) => p.shape.type === 'rectangle');
+      stroke = { color, alpha, width: side === undefined ? -1 : Math.min(side.shape.width, side.shape.height) };
+    }
     if (ins.action === 'stroke' && stroke === null) {
       stroke = { color, alpha, width: data.style?.width ?? -1 };
     }
@@ -1067,9 +1086,10 @@ export function createMachineLayer(
    * Plot one label's box: the cell rect of its `w x h` cells inset on the centreline by
    * `CHASSIS_INSET_U` (exactly where a machine chassis would sit, so two neighbouring
    * labels show the same gap two machines do), filled with the label colour at
-   * `LABEL_FILL_ALPHA` and outlined in it at alpha 1 and `labelStrokeWidth`. No glyph,
-   * nubs, prongs, state pip, alert ring or LOD block. Re-plotted ONLY when its box,
-   * colour or stroke width changes (MOTION-05); per frame only its position is set.
+   * `LABEL_FILL_ALPHA` and outlined in it at alpha 1, `labelStrokeWidth` wide, as four
+   * filled rects on whole device pixels. No glyph, nubs, prongs, state pip, alert ring or
+   * LOD block. Re-plotted ONLY when its box, place, colour or the quantum changes
+   * (MOTION-05); per frame only its position is set.
    *
    * THE COLOUR IS THE HOST'S (plan 76-03, D-05): `NodeView.label.colour`, the byte the
    * host holds, through `LABEL_COLOURS` into `skin.palette.labels`. An absent label view
@@ -1090,19 +1110,37 @@ export function createMachineLayer(
       box = { g, sig: '' };
       labelBoxes.set(node.id, box);
     }
-    box.g.position.set(node.cell_x * CELL, node.cell_y * CELL);
+    const px = node.cell_x * CELL;
+    const py = node.cell_y * CELL;
+    box.g.position.set(px, py);
     const { ew, eh } = effectiveBox(node.w, node.h, node.rot);
     const colour = skin.palette.labels[LABEL_COLOURS[node.label?.colour ?? 0] ?? 'sand'];
-    // The width is in the signature, so a quantum that moves it re-plots the box.
-    const width = labelStrokeWidth(skin, quantum());
-    const sig = `${ew}|${eh}|${colour}|${width}`;
+    const q = quantumOf(quantum());
+    const width = labelStrokeWidth(skin, q);
+    // The border's device edges depend on where the box sits and on the quantum, so both are in
+    // the signature: a move or a zoom re-plots the box, a steady frame doesn't.
+    const sig = `${ew}|${eh}|${colour}|${px}|${py}|${q}`;
     if (sig === box.sig) return;
     const inset = uToPx(CHASSIS_INSET_U);
     box.g.clear();
+    // The fill covers the box inside the border's centreline, at the label's own cells.
+    box.g.rect(inset, inset, ew * CELL - 2 * inset, eh * CELL - 2 * inset).fill({ color: colour, alpha: LABEL_FILL_ALPHA });
+    // The border is four filled rects whose edges are whole device pixels, as the chassis is:
+    // each side's centreline sits nearest the inset line where both its edges land on whole
+    // device pixels (`strokeCentre`), placed in the board's frame since the box's own position
+    // isn't snapped. A centred stroke on the inset line put an odd width's edges on half pixels.
+    const t = Math.round(width * q);
+    const tw = width;
+    const left = strokeCentre(px + inset, t, q) - px;
+    const right = strokeCentre(px + ew * CELL - inset, t, q) - px;
+    const top = strokeCentre(py + inset, t, q) - py;
+    const bottom = strokeCentre(py + eh * CELL - inset, t, q) - py;
     box.g
-      .rect(inset, inset, ew * CELL - 2 * inset, eh * CELL - 2 * inset)
-      .fill({ color: colour, alpha: LABEL_FILL_ALPHA })
-      .stroke({ color: colour, alpha: 1, width });
+      .rect(left - tw / 2, top - tw / 2, right - left + tw, tw)
+      .rect(left - tw / 2, bottom - tw / 2, right - left + tw, tw)
+      .rect(left - tw / 2, top + tw / 2, tw, bottom - top - tw)
+      .rect(right - tw / 2, top + tw / 2, tw, bottom - top - tw)
+      .fill({ color: colour, alpha: 1 });
     box.sig = sig;
   };
 

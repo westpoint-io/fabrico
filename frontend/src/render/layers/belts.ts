@@ -83,6 +83,8 @@ import {
   faultCapRingRadius,
   faultCapRingStroke,
   plugStemWidth,
+  quantumOf,
+  strokeCentre,
 } from '../sizeTable';
 
 const HALF = CELL / 2;
@@ -1144,8 +1146,19 @@ export function createBeltLayer(
       // stay, and the tread shows between them.
       if (tiles.length > 1) {
         const [cx, cy] = beltEndCell(tiles, end);
-        g.moveTo(cx * CELL + HALF, cy * CELL + HALF)
-          .lineTo(anchor.x, anchor.y)
+        // The stem runs straight from the end tile's centre to the nub, along one axis. Its
+        // two ends snap to whole device pixels along that axis, and its centreline across it
+        // sits where both edges land on whole device pixels (`strokeCentre`: a half pixel for
+        // an odd width). A stem that isn't axis-aligned keeps only its snapped ends.
+        const x0 = cx * CELL + HALF;
+        const y0 = cy * CELL + HALF;
+        const widthPx = Math.round(plugStemWidth(q) * quantumOf(q));
+        const alongX = Math.abs(anchor.y - y0) < 1e-9;
+        const alongY = Math.abs(anchor.x - x0) < 1e-9;
+        const ax = alongY ? strokeCentre(x0, widthPx, q) : undefined;
+        const ay = alongX ? strokeCentre(y0, widthPx, q) : undefined;
+        g.moveTo(ax ?? snapToDevicePixel(x0, q), ay ?? snapToDevicePixel(y0, q))
+          .lineTo(ax ?? snapToDevicePixel(anchor.x, q), ay ?? snapToDevicePixel(anchor.y, q))
           .stroke({ width: plugStemWidth(q), color: stem, alpha: 1, cap: 'round' });
       }
       // Dominant role cap, colour STRICTLY from plugCapColor (never a hex), center
