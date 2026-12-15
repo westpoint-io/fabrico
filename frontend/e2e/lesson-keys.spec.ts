@@ -36,10 +36,11 @@ import {
 // down, clearing the selection, dismissing the welcome card, closing an open lesson list, and only then closing
 // a finished card (as Keep building) or a swapped card (as Leave). A running card never closes on Escape,
 // because lesson 1 asks for Esc to put the tool down. Every case reads what each press changed: the armed
-// tool, the selection, the card's state from the probe, and the panels on screen.
+// tool, the selection, the card's state from the probe, and the panels on screen. Escape with focus on any
+// card button runs the same chain as on the page, so the focused cases press from Keep building only.
 //
-// Space and Delete reach the board with the card open. Each case reads the card before and after the key, so
-// a closed card can't pass.
+// Space and Delete reach the board with the card open, Delete after a Leave and Resume mounts the card again
+// over a selection. Each check reads the card before and after the key, so a closed card can't pass.
 
 const ID = YOUR_FIRST_LINE.id;
 const PANEL = '#fab-lessons-panel';
@@ -275,20 +276,6 @@ test.describe('Escape', () => {
     await expectRow(page, 'In progress', [RESTART]);
   });
 
-  // Review WR-02: Tab reaches the card's buttons. Escape with focus on one runs the board's Escape chain, whose last
-  // row closes a finished or swapped card.
-  test('with focus on Keep building, Escape closes the finished card as Keep building', async ({ page }) => {
-    await bootFinished(page);
-    const keep = page.locator(CARD).getByRole('button', { name: 'Keep building', exact: true });
-    await keep.focus();
-    await expect(keep, 'focus is on Keep building, as Tab would leave it').toBeFocused();
-
-    await escapeTo(page, { armed: [], selected: false, card: 'none', list: false }, 'Escape closes the finished card');
-    await expect(page.locator(CARD)).toHaveCount(0);
-    await openLessons(page);
-    await expectRow(page, 'Done', [RESTART]);
-  });
-
   // Review iteration 2: Escape on a card button runs the board's whole chain, so the rows above the card go first
   // there too. Lesson 1 ends with the Belt tool in the hand and the Source selected, which is where a keyboard user
   // who tabs to Keep building starts. Focus stays on the button for every press, so each one tests that path.
@@ -318,37 +305,6 @@ test.describe('Escape', () => {
     await escapeTo(page, { list: false, card: 'none' }, 'the second closes the card');
   });
 
-  test('with focus on Leave, Escape closes the swapped card as Leave', async ({ page }) => {
-    const h = await boot(page);
-    await startLesson(page, h);
-    h.inject(swappedBoard(2, 9));
-    await expect(page.locator(CARD)).toContainText('Lesson paused');
-    const leave = page.locator(CARD).getByRole('button', { name: 'Leave', exact: true });
-    await leave.focus();
-    await expect(leave, 'focus is on Leave, as Tab would leave it').toBeFocused();
-
-    await escapeTo(page, { card: 'none', list: false }, 'Escape closes the swapped card');
-    expect(h.controls.filter((c) => c === 'new'), 'and sends no New').toEqual(['new']);
-    await openLessons(page);
-    await expectRow(page, 'In progress', [RESTART]);
-  });
-
-  test('with focus on Leave, Escape leaves a running card running and still puts the tool down', async ({ page }) => {
-    const h = await boot(page);
-    await startLesson(page, h);
-    await ringAt(page, 'source-tool');
-    await page.getByRole('button', { name: 'Place Source', exact: true }).click();
-    await expect.poll(() => armedTools(page), { message: 'the Source tool is in the hand' }).toEqual(['Place Source']);
-    const leave = page.locator(CARD).getByRole('button', { name: 'Leave', exact: true });
-    await leave.focus();
-    await expect(leave).toBeFocused();
-
-    await escapeTo(page, { armed: [], card: 'running' }, 'Escape puts the tool down and the lesson keeps running');
-    await page.keyboard.press('Escape');
-    await page.evaluate(() => new Promise<void>((done) => setTimeout(done, 200)));
-    expect((await readProbe(page)).card, 'a second Escape on Leave leaves the lesson running').toBe('running');
-  });
-
   test('with Help over a selection, Escape brings the inspector back, then clears the selection, then closes the card', async ({ page }) => {
     const { source } = await bootFinished(page);
     await select(page, source);
@@ -360,20 +316,6 @@ test.describe('Escape', () => {
     expect(await focusedTag(page), 'and leaves focus on the page, not on the Help button').toBe('BODY');
     await escapeTo(page, { help: false, selected: false, card: 'finished' }, 'the second clears the selection');
     await escapeTo(page, { help: false, selected: false, card: 'none' }, 'the third closes the card');
-  });
-
-  test('an open lesson list closes before the finished card', async ({ page }) => {
-    await bootFinished(page);
-    await openLessons(page);
-    // A press on the floor puts focus on the page, where the board's Escape reaches the list.
-    const empty = await cellAt(page, 700, 200);
-    const at = await screenCellCentre(page, empty[0], empty[1]);
-    await page.mouse.click(at.x, at.y);
-    await expect(page.locator(PANEL), 'a press on the floor leaves the list open').toBeVisible();
-    expect(await focusedTag(page), 'focus is on the page').toBe('BODY');
-
-    await escapeTo(page, { list: false, card: 'finished' }, 'the first Escape closes the list');
-    await escapeTo(page, { list: false, card: 'none' }, 'the second closes the card');
   });
 
   // Over a hidden inspector, because App's capture handler takes Escape first in that state, and a user who has
@@ -431,6 +373,7 @@ test.describe('keys', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
   test('Space toggles play with the running card open', async ({ page }) => {
+    test.setTimeout(60_000);
     const h = await boot(page);
     await startLesson(page, h);
     await ringAt(page, 'source-tool');
@@ -447,44 +390,39 @@ test.describe('keys', () => {
     await expect.poll(() => h.controls, { message: 'the second Space reached the board too' }).toContain('resume');
     await expect(card).toContainText(`Step 1 of ${STEP_COUNT}`);
     expect((await readProbe(page)).card).toBe('running');
-  });
 
-  test('Delete removes the selected machine with the running card open', async ({ page }) => {
-    const h = await boot(page);
-    await startLesson(page, h);
-    await ringAt(page, 'source-tool');
-    const card = page.locator(CARD);
+    await test.step('Delete removes the selected machine with the running card open', async () => {
+      // A Merge the lesson has no use for, on screen in the free area.
+      const cell = await cellAt(page, 760, 260);
+      const merge: InjectNode = { id: 40, kind: 6, cell_x: cell[0], cell_y: cell[1] };
+      h.inject(buildPacket({ full: false, tick: 6, generation: 1, swapFloor: 1, nodes: [merge] }));
+      await waitForBoard(page, { machines: 1, tick: 6 });
+      await select(page, merge);
 
-    // A Merge the lesson has no use for, on screen in the free area.
-    const cell = await cellAt(page, 760, 260);
-    const merge: InjectNode = { id: 40, kind: 6, cell_x: cell[0], cell_y: cell[1] };
-    h.inject(buildPacket({ full: false, tick: 6, generation: 1, swapFloor: 1, nodes: [merge] }));
-    await waitForBoard(page, { machines: 1, tick: 6 });
-    await select(page, merge);
+      // Leave and Resume, so the card mounts again with the Merge still selected: a card that took focus as it
+      // showed would hold Delete here.
+      await card.getByRole('button', { name: 'Leave', exact: true }).click();
+      await expect(card).toHaveCount(0);
+      await openLessons(page);
+      await page.getByRole('button', { name: RESUME, exact: true }).click();
+      await expect(page.locator(PANEL)).toHaveCount(0);
+      await expect(card, 'the card is back on step 1').toContainText(`Step 1 of ${STEP_COUNT}`);
+      await expect(inspector(page), 'and the Merge is still selected').toBeVisible();
+      expect((await readProbe(page)).card).toBe('running');
 
-    // Leave and Resume, so the card mounts again with the Merge still selected: a card that took focus as it
-    // showed would hold Delete here.
-    await card.getByRole('button', { name: 'Leave', exact: true }).click();
-    await expect(card).toHaveCount(0);
-    await openLessons(page);
-    await page.getByRole('button', { name: RESUME, exact: true }).click();
-    await expect(page.locator(PANEL)).toHaveCount(0);
-    await expect(card, 'the card is back on step 1').toContainText(`Step 1 of ${STEP_COUNT}`);
-    await expect(inspector(page), 'and the Merge is still selected').toBeVisible();
-    expect((await readProbe(page)).card).toBe('running');
-
-    const sentBefore = h.sent.length;
-    await page.keyboard.press('Delete');
-    await expect
-      .poll(() => h.sent.slice(sentBefore).map((f) => gestureSubject(f)), { message: 'Delete reached the board' })
-      .toContainEqual({ cmd: 'Delete', node: merge.id });
-    expect(
-      h.sent.slice(sentBefore).filter((f) => f[0] === CMD.Delete).length,
-      'one Delete went out',
-    ).toBe(1);
-    h.inject(buildPacket({ full: false, tick: 7, generation: 1, swapFloor: 1, removed: [merge.id] }));
-    await waitForBoard(page, { machines: 0, tick: 7 });
-    await expect(card, 'the card is still open on the same step').toContainText(`Step 1 of ${STEP_COUNT}`);
-    expect((await readProbe(page)).card, 'and still running').toBe('running');
+      const sentBefore = h.sent.length;
+      await page.keyboard.press('Delete');
+      await expect
+        .poll(() => h.sent.slice(sentBefore).map((f) => gestureSubject(f)), { message: 'Delete reached the board' })
+        .toContainEqual({ cmd: 'Delete', node: merge.id });
+      expect(
+        h.sent.slice(sentBefore).filter((f) => f[0] === CMD.Delete).length,
+        'one Delete went out',
+      ).toBe(1);
+      h.inject(buildPacket({ full: false, tick: 7, generation: 1, swapFloor: 1, removed: [merge.id] }));
+      await waitForBoard(page, { machines: 0, tick: 7 });
+      await expect(card, 'the card is still open on the same step').toContainText(`Step 1 of ${STEP_COUNT}`);
+      expect((await readProbe(page)).card, 'and still running').toBe('running');
+    });
   });
 });

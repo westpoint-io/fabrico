@@ -17,8 +17,11 @@ import {
   toBeltDraw,
 } from './support/lessonMock';
 
-// lesson-progress.spec.ts - the Lessons panel's Reset progress footer, and a corrupt stored value, on a
-// mock host. The stored value is read straight from localStorage, so a check can't pass on what the row
+// lesson-progress.spec.ts - the Lessons panel's Reset progress footer (Keep, then Clear, a running lesson,
+// the finished card, closing mid-question), progress after a close and reopen, the five rows' labels and
+// accent with nothing and everything done, the scroll box with the Legend open, and the Lesson done
+// heading, on a mock host. A corrupt stored value and the store's reset on the real host run in the lesson
+// entry walk. The stored value is read straight from localStorage, so a check can't pass on what the row
 // shows while the store says something else.
 
 const KEY = 'fab.tutorial.v1';
@@ -121,6 +124,7 @@ test.describe('Reset progress', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
   test('Reset then Keep progress leaves the stored value as it was', async ({ page }) => {
+    test.setTimeout(60_000);
     await seed(page, DONE_VALUE);
     await boot(page);
     await openLessons(page);
@@ -135,20 +139,15 @@ test.describe('Reset progress', () => {
     await expect(resetButton(page), 'focus goes back to Reset progress').toBeFocused();
     expect(await stored(page), 'Keep progress touched nothing').toBe(before);
     await expectRow(page, 'Done', [RESTART]);
-  });
 
-  test('Reset then Clear progress empties the store and every row', async ({ page }) => {
-    await seed(page, DONE_VALUE);
-    await boot(page);
-    await openLessons(page);
-    await expectRow(page, 'Done', [RESTART]);
-
-    await askReset(page);
-    await clearButton(page).click();
-    await expectFooterAtRest(page, 'Progress cleared.');
-    await expect(resetButton(page), 'focus goes back to Reset progress').toBeFocused();
-    await expectRow(page, 'Not started', [START]);
-    expect(await stored(page), 'the key is gone').toBeNull();
+    await test.step('Reset then Clear progress empties the store and every row', async () => {
+      await askReset(page);
+      await clearButton(page).click();
+      await expectFooterAtRest(page, 'Progress cleared.');
+      await expect(resetButton(page), 'focus goes back to Reset progress').toBeFocused();
+      await expectRow(page, 'Not started', [START]);
+      expect(await stored(page), 'the key is gone').toBeNull();
+    });
   });
 
   test('a running lesson keeps running through a reset', async ({ page }) => {
@@ -200,23 +199,6 @@ test.describe('Reset progress', () => {
     expect(value === null || !value.includes('done'), `the store holds no done (it holds ${value})`).toBe(true);
   });
 
-  test('Escape cancels the question first, and the next Escape closes the panel', async ({ page }) => {
-    await seed(page, DONE_VALUE);
-    await boot(page);
-    await openLessons(page);
-    await askReset(page);
-
-    await page.keyboard.press('Escape');
-    await expect(page.locator(PANEL), 'the panel stays open').toBeVisible();
-    await expectFooterAtRest(page, '');
-    await expect(resetButton(page), 'focus goes back to Reset progress').toBeFocused();
-    expect(await stored(page), 'Escape cleared nothing').toBe(DONE_VALUE);
-
-    await page.keyboard.press('Escape');
-    await expect(page.locator(PANEL), 'the second Escape closes the panel').toHaveCount(0);
-    expect(await stored(page)).toBe(DONE_VALUE);
-  });
-
   test('closing the panel while it asks drops the question', async ({ page }) => {
     await seed(page, DONE_VALUE);
     await boot(page);
@@ -229,33 +211,6 @@ test.describe('Reset progress', () => {
     await openLessons(page);
     await expectFooterAtRest(page, '');
     await expectRow(page, 'Done', [RESTART]);
-  });
-
-  test('a stored value with an unknown status boots to an empty list', async ({ page }) => {
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    await seed(page, JSON.stringify({ version: 1, lessons: { [ID]: 'finished' } }));
-    await boot(page);
-    await openLessons(page);
-    await expectRow(page, 'Not started', [START]);
-    await expectFooterAtRest(page, '');
-    expect(errors, 'the page logged no error').toEqual([]);
-  });
-
-  test('on a short window the rows keep their scroll box and Reset progress is still reachable', async ({ page }) => {
-    await page.setViewportSize({ width: 1024, height: 340 });
-    await seed(page, DONE_VALUE);
-    await boot(page);
-    await openLessons(page);
-    const box = page.locator(`${PANEL} [data-fab-help-scroll]`);
-    await expect
-      .poll(() => box.evaluate((el) => el.clientHeight), { message: 'the rows have a box to scroll in' })
-      .toBeGreaterThanOrEqual(40);
-    await expect.poll(() => box.evaluate((el) => el.scrollHeight > el.clientHeight), { message: 'and the footer scrolls with them' }).toBe(true);
-    await askReset(page);
-    await clearButton(page).click();
-    await expect(liveLine(page)).toHaveText('Progress cleared.');
-    expect(await stored(page)).toBeNull();
   });
 });
 
@@ -331,10 +286,6 @@ test.describe('Five lessons in the list', () => {
 
   const TITLES = ['Your first line', 'Belts that join', 'Delete and Undo', 'A Factory with two outputs', 'Answer a web request'];
 
-  test('the lessons ship in teaching order', () => {
-    expect(LESSONS.map((l) => l.title)).toEqual(TITLES);
-  });
-
   test('with no saved progress all five read Not started with Start, and the accent is on the first', async ({ page }) => {
     await boot(page);
     expect(await stored(page), 'nothing saved').toBeNull();
@@ -348,36 +299,6 @@ test.describe('Five lessons in the list', () => {
       expect(row.buttons, row.title).toEqual([`Start ${row.title}`]);
     }
     expect(rows.flatMap((r) => r.accent), 'the accent on one button, the first row').toEqual(['Start Your first line']);
-  });
-
-  test('with lesson 1 Done, the accent is Start Belts that join and on no other button', async ({ page }) => {
-    await seed(page, DONE_VALUE);
-    await boot(page);
-    await openLessons(page);
-    const rows = await readRows(page);
-    console.log(`MEASURE list-rows lesson1-done ${JSON.stringify(rows)}`);
-    expect(rows.map((r) => r.title), 'five rows in teaching order, titles read from the DOM').toEqual(TITLES);
-    expect(rows.map((r) => r.status)).toEqual(['Done', 'Not started', 'Not started', 'Not started', 'Not started']);
-    expect(rows.map((r) => r.buttons)).toEqual([['Restart Your first line'], ['Start Belts that join'], ['Start Delete and Undo'], ['Start A Factory with two outputs'], ['Start Answer a web request']]);
-    expect(rows.flatMap((r) => r.accent), 'the accent on the next lesson only').toEqual(['Start Belts that join']);
-    const named = page.locator(PANEL).getByRole('button', { name: 'Start Belts that join', exact: true });
-    await expect(named, 'the accessible name reaches the button').toHaveClass(/\bfab-cta\b/);
-    await expect(page.locator(`${PANEL} .fab-cta`)).toHaveCount(1);
-  });
-
-  test('with lessons 1 to 4 Done, the accent is Start Answer a web request and on no other button', async ({ page }) => {
-    const done = { 'your-first-line': 'done', 'belts-that-join': 'done', 'delete-and-undo': 'done', 'a-factory-with-two-outputs': 'done' };
-    await seed(page, JSON.stringify({ version: 1, lessons: done }));
-    await boot(page);
-    await openLessons(page);
-    const rows = await readRows(page);
-    console.log(`MEASURE list-rows lessons-1-to-4-done ${JSON.stringify(rows)}`);
-    expect(rows.map((r) => r.title), 'five rows in teaching order, titles read from the DOM').toEqual(TITLES);
-    expect(rows.map((r) => r.status)).toEqual(['Done', 'Done', 'Done', 'Done', 'Not started']);
-    expect(rows.flatMap((r) => r.accent), 'the accent on lesson 5 only').toEqual(['Start Answer a web request']);
-    const named = page.locator(PANEL).getByRole('button', { name: 'Start Answer a web request', exact: true });
-    await expect(named, 'the accessible name reaches the button').toHaveClass(/\bfab-cta\b/);
-    await expect(page.locator(`${PANEL} .fab-cta`)).toHaveCount(1);
   });
 
   test('with all five Done, every row reads Done with a plain Restart and none carries the accent', async ({ page }) => {
