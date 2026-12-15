@@ -388,7 +388,7 @@ export async function bootPixi(container: HTMLElement, opts: BootOptions): Promi
   snapCamera();
   app.ticker.add(snapCamera, undefined, UPDATE_PRIORITY.HIGH);
 
-  redrawGrid = (): void => grid.redraw(cam, app.screen.width, app.screen.height, app.renderer.resolution);
+  redrawGrid = (): void => grid.redraw(cam, app.screen.width, app.screen.height);
 
   // rAF dirty-flag coalescer (NAV-06): a burst of camera/resize changes within one
   // frame collapses into a single grid re-tile. It rebuilds the Graphics geometry
@@ -404,7 +404,7 @@ export async function bootPixi(container: HTMLElement, opts: BootOptions): Promi
       gridRaf = 0;
       if (!gridDirty) return;
       gridDirty = false;
-      grid.redraw(cam, app.screen.width, app.screen.height, app.renderer.resolution);
+      grid.redraw(cam, app.screen.width, app.screen.height);
     });
   };
 
