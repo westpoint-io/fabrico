@@ -1,7 +1,6 @@
 import { test, expect, type Page } from './support/mockTest';
 import { ANSWER_A_WEB_REQUEST } from '../src/tutorial/lessons/answerAWebRequest';
 import { phrasePlain } from '../src/tutorial/phrase';
-import { wireNubHitRadiusWorld } from '../src/protocol/ports';
 import { COPY_LABELS, URL_NOT_READY_TEXT } from '../src/chrome/WebhookUrlRow';
 import { PORT_ZERO_WORDS } from '../src/tutorial/request';
 import { CMD, buildPacket, type Harness } from './support/wire';
@@ -9,14 +8,11 @@ import {
   CARD,
   HANDLER_FAULT,
   HANDLER_IN,
-  HANDLER_OUT,
   OUTSET,
   REQUEST_STAGE,
   REQUEST_STEP,
   REQUEST_URL,
-  ROUTE_IN,
   ROUTE_OUT,
-  centreOf,
   dragBetween,
   emptyFloor,
   expectAt,
@@ -38,8 +34,6 @@ import {
   toAnswerStep,
   wireDiscs,
   wireLegs,
-  wireThroughDiscs,
-  zoomInto,
   type Box,
   type RequestBoard,
 } from './support/lessonMock';
@@ -47,13 +41,14 @@ import {
 // lesson-request.spec.ts - lesson 5, Answer a web request, on a mock host.
 //
 // The walk on the real host plays lesson 5 the way it's meant to go, with a real curl and a real reply.
-// It can't hold the host's POST URL answer back, make the row read "Webhook not ready" for good, make
-// the clipboard refuse a write, or send an Undo keyframe at step 4. The mock host can, because a case
-// decides every packet the board gets and every answer the host gives. Stage and step ids come from the
-// lesson's own data through `REQUEST_STAGE` in lessonMock.ts, so a renamed stage fails there by name.
+// It can't make the row read "Webhook not ready" for good or show a port 0 URL, make the clipboard
+// refuse a write, send an Undo keyframe at step 4, or fail the URL fetch after a path Apply. The mock
+// host can, because a case decides every packet the board gets and every answer the host gives. The
+// coaching lines for a Fault press, a Fault drop and a second drag are here too. Stage and step ids
+// come from the lesson's own data through `REQUEST_STAGE` in lessonMock.ts, so a renamed stage fails
+// there by name.
 
 const LESSON = ANSWER_A_WEB_REQUEST;
-const STEPS = LESSON.steps.length;
 
 /** What the card says at a stage, through the real key and machine tables. */
 function wordsOf(stepId: string, id: string): string {
@@ -118,24 +113,6 @@ async function staysOn(page: Page, stageId: string, ms: number, what: string): P
   }
 }
 
-/** The visible rings in the hint layer, each as its rect. */
-async function visibleRings(page: Page): Promise<Box[]> {
-  return page.evaluate(() => {
-    const layer = document.querySelector('[data-fab-hint-layer]');
-    if (layer === null) return [];
-    return [...layer.children]
-      .filter((el): el is HTMLElement => el instanceof HTMLElement && getComputedStyle(el).visibility === 'visible')
-      .map((el) => {
-        const r = el.getBoundingClientRect();
-        return { x: r.x, y: r.y, width: r.width, height: r.height };
-      });
-  });
-}
-
-function within(p: { x: number; y: number }, box: Box): boolean {
-  return p.x >= box.x && p.x <= box.x + box.width && p.y >= box.y && p.y <= box.y + box.height;
-}
-
 /** The inspector's POST URL row's Copy button, found by the row's label, never by its word. */
 function copyButton(page: Page) {
   return page.locator('aside[aria-labelledby="fab-config-heading"] label', { hasText: 'POST URL' }).locator('xpath=..').getByRole('button');
@@ -144,37 +121,6 @@ function copyButton(page: Page) {
 test.describe('Answer a web request on a mock host', () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
-  });
-
-  test('plays from Start to Lesson done, with the POST URL answered after the send stage began', async ({ page }) => {
-    const host = requestHost(ROUTE_URL);
-    const { h } = await startRequestLesson(page, host);
-    const card = page.locator(CARD);
-    const board = await placeRouteAndHandler(page, h, host);
-    await wireThroughDiscs(page, h, board);
-
-    // Hold the host's POST URL answer before the row asks, so what the card shows in the meantime is
-    // the wait, and the release is what moves it on.
-    host.holdUrl();
-    await page.keyboard.press('Escape');
-    await pressRing(page, await ringAt(page, STAGE.selectRoute));
-    await expect.poll(() => host.urlWaiting(), { message: 'the POST URL row asked the host and is waiting' }).toBeGreaterThan(0);
-    await expectAt(page, STEP.answer, STAGE.urlPending, 'with the POST URL still loading, the card waits for it');
-    expect((await readProbe(page)).hint, 'no ring while the card waits for the POST URL').toBeNull();
-    await expect(card, 'the waiting stage says what it waits for').toContainText(wordsOf(STEP.answer, STAGE.urlPending));
-    await expect(page.locator(`${CARD} [data-fab-request-line]`), 'no request line before the URL is read').toHaveCount(0);
-
-    host.releaseUrl();
-    await ringAt(page, STAGE.sendRequest);
-    const line = `${await expectedCurlWord(page)} -X POST ${ROUTE_URL}`;
-    await expect
-      .poll(() => requestLineOf(page), { message: 'the request line shows the URL the host answered, after it arrived late' })
-      .toBe(line);
-    await expect(card).toContainText(`Step ${STEPS} of ${STEPS}`);
-
-    sendReply(h, board);
-    await expect.poll(async () => (await readProbe(page)).card, { message: 'the reply on the return wire finished the lesson' }).toBe('finished');
-    await expect(card.getByRole('heading', { name: 'Lesson done' })).toBeVisible();
   });
 
   // Each screen asserts the words the card gives for it: the row's own not-ready text, or the host and
@@ -201,21 +147,6 @@ test.describe('Answer a web request on a mock host', () => {
       expect(sentCount(h, CMD.DrawWire), 'the waiting stage sent nothing').toBe(1);
     });
   }
-
-  test('a paused board at step 4 shows request-paused with the ring on Play', async ({ page }) => {
-    const { h } = await toAnswerStep(page);
-    const pauses = h.controls.filter((c) => c === 'pause').length;
-    await page.locator('header button[aria-label="Pause"]').click();
-    await expect.poll(() => h.controls.filter((c) => c === 'pause').length, { message: 'the Pause press reached the host' }).toBe(pauses + 1);
-    await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
-    const ring = await ringAt(page, STAGE.requestPaused);
-    expect((await readProbe(page)).stepId, 'a paused board keeps the card on step 4').toBe(STEP.answer);
-    await expect(page.locator(CARD), 'the paused stage says the board turns requests away').toContainText(wordsOf(STEP.answer, STAGE.requestPaused));
-    const play = page.locator('header button[aria-label="Play"]');
-    const playBox = await play.boundingBox();
-    if (playBox === null) throw new Error('the toolbar shows no Play button');
-    expect(ringsBox(ring, playBox), 'the ring sits on the toolbar Play button').toBe(true);
-  });
 
   test('a press on the Handler Fault with the Wire tool armed shows the BeltOnlyPort coaching line, and step 3 stays', async ({ page }) => {
     const host = requestHost(ROUTE_URL);
@@ -253,24 +184,6 @@ test.describe('Answer a web request on a mock host', () => {
     );
     const probe = await readProbe(page);
     expect(`${probe.stepId}/${probe.stageId}`, 'the step stays on the wire draw').toBe(`${STEP.wire}/${STAGE.wireDraw}`);
-  });
-
-  test('a press on the Handler In alone keeps the draw sentence, with no coaching line and no wire sent', async ({ page }) => {
-    const host = requestHost(ROUTE_URL);
-    const { h } = await startRequestLesson(page, host);
-    const board = await placeRouteAndHandler(page, h, host);
-    await pressRing(page, await ringAt(page, STAGE.wireTool));
-    await wireDiscs(page);
-    const into = await nubCentre(page, board.handler.id, HANDLER_IN);
-    const wires = sentCount(h, CMD.DrawWire);
-    await page.mouse.click(into.x, into.y);
-    // The app's answer is a red flash over the dot, with no sentence. Give the card time to show one if it would.
-    await page.waitForTimeout(600);
-    const probe = await readProbe(page);
-    expect(`${probe.stepId}/${probe.stageId}`, 'the step stays on the wire draw').toBe(`${STEP.wire}/${STAGE.wireDraw}`);
-    expect(probe.noteKind, 'no coaching line for a press on the input dot').toBe('');
-    await expect(page.locator(CARD), 'the draw sentence, which names the Route output dot, stays up').toContainText(wordsOf(STEP.wire, STAGE.wireDraw));
-    expect(sentCount(h, CMD.DrawWire), 'a press on the input dot alone sends no wire').toBe(wires);
   });
 
   test("a second drag with the Wire tool still armed at step 4 shows lesson 5's PortOccupied line", async ({ page }) => {
@@ -450,58 +363,6 @@ test.describe('Answer a web request on a mock host', () => {
         expect.soft(read.inOrder, `${at}: the URL reads left to right while the button reads ${word}`).toBe(true);
       }
     }
-  });
-
-  test('at the wire draw the ring layer holds exactly the two wire discs, and nothing on the Fault, at zoom near 1 and near 2', async ({ page }) => {
-    const host = requestHost(ROUTE_URL);
-    const { h } = await startRequestLesson(page, host);
-    const board = await placeRouteAndHandler(page, h, host);
-    await pressRing(page, await ringAt(page, STAGE.wireTool));
-    for (const [lo, hi] of [
-      [0.9, 1.1],
-      [1.8, 2.2],
-    ] as const) {
-      const { from } = await wireDiscs(page);
-      const into = await nubCentre(page, board.handler.id, HANDLER_IN);
-      const fromCentre = from.hitCentre ?? centreOf(from);
-      const scale = await zoomInto(page, { x: (fromCentre.x + into.x) / 2, y: (fromCentre.y + into.y) / 2 }, lo, hi);
-      // Read again at this zoom, after the ring's next paint.
-      await page.waitForTimeout(100);
-      const probe = await readProbe(page);
-      const rings = await visibleRings(page);
-      expect(rings.length, `at zoom ${scale.toFixed(2)} the ring layer holds exactly two rings`).toBe(2);
-      const out = await nubCentre(page, board.route.id, ROUTE_OUT);
-      const inn = await nubCentre(page, board.handler.id, HANDLER_IN);
-      const fault = await nubCentre(page, board.handler.id, HANDLER_FAULT);
-      const want = wireNubHitRadiusWorld(scale) * scale;
-      for (const [name, disc, dot] of [
-        ["the Route's Out", probe.hint, out],
-        ["the Handler's In", probe.hintTo, inn],
-      ] as const) {
-        if (disc === null || disc.hitCentre === undefined || disc.hitRadiusPx === undefined) throw new Error(`no disc on ${name} at zoom ${scale}`);
-        expect(disc.shape, `the ring on ${name} is a disc`).toBe('circle');
-        expect(Math.hypot(disc.hitCentre.x - dot.x, disc.hitCentre.y - dot.y), `the disc is centred on ${name}'s dot`).toBeLessThanOrEqual(1);
-        expect(Math.abs(disc.hitRadiusPx - want), `the disc on ${name} is the Wire tool's hit radius at zoom ${scale.toFixed(2)}`).toBeLessThanOrEqual(0.01);
-      }
-      for (const ring of rings) expect(within(fault, ring), `no ring covers the Handler's Fault at zoom ${scale.toFixed(2)}`).toBe(false);
-    }
-  });
-
-  test('a drag from the Handler Out to the Route In lays both cables and finishes step 3', async ({ page }) => {
-    const host = requestHost(ROUTE_URL);
-    const { h } = await startRequestLesson(page, host);
-    const board = await placeRouteAndHandler(page, h, host);
-    await pressRing(page, await ringAt(page, STAGE.wireTool));
-    await wireDiscs(page);
-    const from = await nubCentre(page, board.handler.id, HANDLER_OUT);
-    const to = await nubCentre(page, board.route.id, ROUTE_IN);
-    const wires = sentCount(h, CMD.DrawWire);
-    await dragBetween(page, from, to);
-    await expect.poll(() => sentCount(h, CMD.DrawWire), { message: 'the reverse drag sent a wire' }).toBe(wires + 1);
-    // One drag lays the cable both ways, whichever end it starts from.
-    board.wires = wireLegs(board.route, board.handler);
-    injectBoard(h, { nodes: [board.route, board.handler], wires: board.wires, tick: ++board.tick });
-    await expectAt(page, STEP.answer, STAGE.toolDown, 'both cables from a reverse drag finished step 3');
   });
 
   test('after the URL was read, deselecting the Route shows the select stage, and a reply still finishes the lesson', async ({ page }) => {

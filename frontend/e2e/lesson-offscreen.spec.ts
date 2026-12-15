@@ -14,7 +14,6 @@ import {
   placeBoth,
   placeRouteAndHandler,
   pressRing,
-  pressTimer,
   readProbe,
   requestHost,
   ringAt,
@@ -29,11 +28,13 @@ import {
 
 // lesson-offscreen.spec.ts - the step card says when its ring is out of view (HINT-03), on the mock host.
 //
-// Out of view is the locked rule from 103-CONTEXT, "Off-screen target": the ring's box (for a drag,
-// either ring's) shares no area with the free area, right of the palette, left of the inspector
-// reserve, under the toolbar and above the card. A panel target never counts. Each case reads the
-// probe's `offScreen`, the card's `data-fab-offscreen` and the row's visibility, at a floor, a machine
-// and a port stage with the flag both on and off. The real-host checks are plan 103-05's.
+// Out of view is the locked rule, "Off-screen target": the ring's box (for a drag, either ring's)
+// shares no area with the free area, right of the palette, left of the inspector reserve, under the
+// toolbar and above the card. A panel target never counts (view.test.ts checks that). Each case reads
+// the probe's `offScreen`, the card's `data-fab-offscreen` and the row's visibility, at a floor or a
+// port stage; a machine stage reads the same flag and moves the same camera as a port stage. The walk
+// in `e2e-live/lesson-hints.walk.ts` reads a floor spot out of view and brings it back with Show me
+// on the real host.
 //
 // Show me moves the camera and nothing else. Each Show me case reads what the app has sent before the
 // press and checks those counts first, then the board, and only then the camera and the ring, so a
@@ -129,22 +130,6 @@ async function ringAfterMove(page: Page, stageId: string, cam: CameraSnapshot): 
   return ring!;
 }
 
-/**
- * Read the probe on each of `frames` animation frames and report whether any read had the flag on,
- * so a flag that blinks on for one frame can't pass as off.
- */
-async function anyFrameOffScreen(page: Page, frames: number): Promise<boolean> {
-  return page.evaluate(async (n) => {
-    const hook = (window as unknown as { __fabrico: { tutorial(): TutorialProbe } }).__fabrico;
-    let seen = false;
-    for (let i = 0; i < n; i++) {
-      await new Promise((r) => requestAnimationFrame(() => r(undefined)));
-      seen ||= hook.tutorial().offScreen;
-    }
-    return seen;
-  }, frames);
-}
-
 /** Start lesson 1 at zoom about 2, place the Source on its ring, and arm the Sink. */
 async function toSinkFloorAtZoom2(page: Page, h: Awaited<ReturnType<typeof boot>>): Promise<HintRect> {
   await startLesson(page, h);
@@ -208,49 +193,6 @@ async function pushFarRingOut(page: Page): Promise<void> {
 test.describe('flag', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('a floor stage: the Sink spot under the palette reads out of view, and back in view after a pan', async ({ page }) => {
-    const h = await boot(page);
-    // At 1280 wide and zoom 2 the Sink's spot six cells east of the Source passes the free area's
-    // right edge, so floorSpot puts it six cells west, under the palette (102 deferred items). No pan
-    // is needed to put it out; the assertion below says so if that ever changes.
-    const ring = await toSinkFloorAtZoom2(page, h);
-    const free = await freeAreaOf(page);
-    expect(ring.x + ring.width, 'the Sink spot lands left of the free area').toBeLessThanOrEqual(free.left);
-    await expectFlag(page, true, 'with the Sink spot under the palette');
-    const cardOut = await boxOf(page.locator(CARD), 'the card, flag on');
-
-    const dx = Math.round(free.left - ring.x + 40);
-    await panBy(page, dx, 0);
-    const moved = await ringAfterMove(page, 'sink-floor', await cameraOf(page));
-    expect(inside(moved, free), 'the ring is inside the free area after the pan').toBe(true);
-    await expectFlag(page, false, 'with the ring panned into view');
-    const cardIn = await boxOf(page.locator(CARD), 'the card, flag off');
-    for (const key of ['x', 'y', 'width', 'height'] as const) {
-      expect(Math.abs(cardIn[key] - cardOut[key]), `the card's ${key} holds as the flag flips`).toBeLessThanOrEqual(TOLERANCE);
-    }
-  });
-
-  test('a machine stage: the Source panned out of view and back', async ({ page }) => {
-    const h = await boot(page);
-    await startLesson(page, h);
-    await placeBoth(page, h);
-    await ringAt(page, 'tool-down');
-    await page.keyboard.press('Escape');
-    const ring = await ringAt(page, 'select-source');
-    const free = await freeAreaOf(page);
-    expect(inside(ring, free), 'the Source starts in view').toBe(true);
-    await expectFlag(page, false, 'with the Source in view');
-
-    const dx = Math.round(free.left - (ring.x + ring.width) - 20);
-    await panBy(page, dx, 0);
-    const out = await ringAfterMove(page, 'select-source', await cameraOf(page));
-    expect(sharesArea(out, free), 'the Source ring left the free area').toBe(false);
-    await expectFlag(page, true, 'with the Source panned out');
-
-    await panBy(page, -dx, 0);
-    await expectFlag(page, false, 'with the Source panned back');
-  });
-
   // Review WR-03: a lesson note held back while the row shows used to leave the accessibility tree with
   // `visibility: hidden`. Inside the card's atomic live region, its coming back read the whole step out again
   // on every pan across the edge. The region's tree has to read the same with the flag on and off.
@@ -289,27 +231,6 @@ test.describe('flag', () => {
   test('a port stage: one ring of the drag out of view is enough', async ({ page }) => {
     await toBeltDrawWithSinkOut(page);
     await expectFlag(page, true, "with only the Sink's In disc out of view");
-  });
-
-  test('a panel stage never reads out of view, with the board panned far away', async ({ page }) => {
-    const host = configuredHost();
-    const h = await boot(page, host.opts);
-    await startLesson(page, h);
-    const { source } = await placeBoth(page, h);
-    await pressTimer(page);
-    await pressRing(page, await ringAt(page, 'apply-timer'));
-    host.set({ kind: 'Timer', interval_ticks: 60 });
-    await ringAt(page, 'belt-tool');
-    await panBy(page, -500, 0);
-    await panBy(page, -500, 0);
-    const free = await freeAreaOf(page);
-    const cam = await cameraOf(page);
-    const size = CELL * cam.scale;
-    const sourceBox = { x: source.cell_x * size + cam.x, y: source.cell_y * size + cam.y, width: size, height: size };
-    expect(sharesArea(sourceBox, free), 'the board is far enough away that a machine ring would read out of view').toBe(false);
-    expect((await readProbe(page)).stageId, 'still the panel stage').toBe('belt-tool');
-    expect(await anyFrameOffScreen(page, 20), 'no frame read the panel target as out of view').toBe(false);
-    await expectFlag(page, false, 'at the panel stage');
   });
 
   test('the locked rule: a floor ring right of the inspector reserve reads out of view with the inspector closed', async ({ page }) => {
@@ -377,15 +298,6 @@ async function expectFramed(page: Page, stageId: string, scale: number | null, w
 test.describe('show me', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('a floor stage: Show me brings the Sink spot into view at the same zoom and sends nothing', async ({ page }) => {
-    const h = await boot(page);
-    await toSinkFloorAtZoom2(page, h);
-    await expectFlag(page, true, 'with the Sink spot under the palette');
-    const { scale } = await cameraOf(page);
-    await showMeSendsNothing(page, h, () => page.locator(SHOW_ME).click());
-    await expectFramed(page, 'sink-floor', scale, 'the floor stage');
-  });
-
   test('with the Legend open, a floor ring under the Legend reads out of view, and Show me frames it above the Legend', async ({ page }) => {
     const h = await boot(page);
     await startLesson(page, h);
@@ -417,21 +329,6 @@ test.describe('show me', () => {
     await expectFramed(page, 'source-floor', scale, 'the floor stage under the Legend');
     const framed = (await readProbe(page)).hint!;
     expect(framed.y + framed.height, "after Show me the ring ends above the Legend's top").toBeLessThanOrEqual((await boxOf(legend, 'the Legend')).y);
-  });
-
-  test('a machine stage: Show me brings the Source back and sends nothing', async ({ page }) => {
-    const h = await boot(page);
-    await startLesson(page, h);
-    await placeBoth(page, h);
-    await ringAt(page, 'tool-down');
-    await page.keyboard.press('Escape');
-    const ring = await ringAt(page, 'select-source');
-    const free = await freeAreaOf(page);
-    await panBy(page, Math.round(free.left - (ring.x + ring.width) - 20), 0);
-    await expectFlag(page, true, 'with the Source panned out');
-    const { scale } = await cameraOf(page);
-    await showMeSendsNothing(page, h, () => page.locator(SHOW_ME).click());
-    await expectFramed(page, 'select-source', scale, 'the machine stage');
   });
 
   test('a port stage: Show me frames both belt-draw rings and sends nothing', async ({ page }) => {
