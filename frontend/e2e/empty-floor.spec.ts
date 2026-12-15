@@ -106,9 +106,8 @@ test.describe('the empty-board hint shows only on an empty board', () => {
   });
 
   // Plan 77-04: the hint reads every node, so a board holding only a note is not an empty floor.
-  // The machine counts below are `waitForBoard`'s own readiness rule (labels left out, owned by
-  // `wait-for-board.spec.ts`); no app surface counts machines since plan 91-03 (review IN-C04), so
-  // what these cases grade is the hint.
+  // The machine count below is `waitForBoard`'s own readiness rule (labels left out); no app
+  // surface counts machines any more, so what this case grades is the hint.
   test('a label alone hides the hint (a note is not an empty floor)', async ({ page }) => {
     const h = await mockRenderSocket(page);
     await page.goto('/');

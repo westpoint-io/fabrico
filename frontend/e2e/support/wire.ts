@@ -984,8 +984,8 @@ const LAST_GRADED_TICK = '__fabricoWaitForBoardTick';
  * pass the toolbar leg at once and grade no redraw. So a wait naming such a tick is refused before
  * any poll, and a tickless wait polls for a board at a tick PAST the last graded one (which also
  * stops it matching the previous board when a new packet leaves the machine count unchanged).
- * Name a later packet tick. `e2e/wait-for-board.spec.ts` proves both legs: the wait cannot pass
- * before its packet, and it cannot pass before the chrome has drawn it.
+ * Name a later packet tick. With both legs, the wait cannot pass before its packet lands, and it
+ * cannot pass before the chrome has drawn that packet's tick.
  */
 export async function waitForBoard(
   page: Page,
