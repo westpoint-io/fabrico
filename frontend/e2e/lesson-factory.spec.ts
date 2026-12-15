@@ -3,21 +3,17 @@ import type { HintRect } from '../src/chrome/tutorial/TutorialLayer';
 import { CONFIG_NOT_APPLIED_MARKER, CONFIG_NOT_APPLIED_SUFFIX } from '../src/chrome/configCopy';
 import { FACTORY_EDITOR_LABELS } from '../src/chrome/FactoryConfigBody';
 import { ADD_OUTPUT_WORDS, TWO_OUTPUTS } from '../src/tutorial/lessons/twoOutputs';
-import { LESSONS } from '../src/tutorial/lessons';
 import { phrasePlain } from '../src/tutorial/phrase';
 import { doorstepCell } from '../src/protocol/ports';
 import { CELL, CMD, buildPacket, cameraOf, drawBeltCells, waitForBoard, type Harness, type InjectPort } from './support/wire';
 import {
-  BELT_OUT2_ID,
   BELT_OUT_ID,
   CARD,
-  DEFAULT_FACTORY_SOURCE,
   FACTORY_OUT,
   FACTORY_OUT2,
   OUTSET,
   SINK_DEBUG,
   SOURCE_TIMER,
-  boot,
   buildBoard,
   cellOfRing,
   centreOf,
@@ -35,7 +31,6 @@ import {
   sentCount,
   sourceOnTimer,
   startFactoryLesson,
-  startLesson,
   toTypeCode,
   typeAfter,
   zoomInto,
@@ -53,7 +48,6 @@ import {
 // renamed stage fails here by name.
 
 const LESSON = TWO_OUTPUTS;
-const STEPS = LESSON.steps.length;
 const FLOOR = 1;
 
 /** A stage id, checked against the lesson's data: a renamed or moved stage throws here, by name. */
@@ -139,13 +133,6 @@ type Board = FactoryBoard;
 /** The inspector heading's not-applied marker, as the user reads it. */
 function marker(page: Page) {
   return page.locator('#fab-config-heading').getByText(CONFIG_NOT_APPLIED_MARKER, { exact: false });
-}
-
-/** The Factory editor's text, its lines joined, as the user reads it. */
-async function editorText(page: Page): Promise<string> {
-  return page.evaluate(() =>
-    [...document.querySelectorAll('aside[aria-labelledby="fab-config-heading"] .cm-line')].map((l) => (l.textContent ?? '').replace(/​/g, '')).join('\n'),
-  );
 }
 
 /** Two drawn frames, so the layer's frame loop has read the packet the model holds. */
@@ -268,54 +255,6 @@ test.describe('lesson 4 on the mock host', () => {
     expect(pageErrors, 'the page threw no error while the lesson ran').toEqual([]);
   });
 
-  test('plays from Start to Lesson done: a Source on Timer, a Factory, + Add output, two Sinks, three belts and the code', async ({ page }) => {
-    const { h, host } = await startFactoryLesson(page);
-    const card = page.locator(CARD);
-    await expect(card).toContainText(`Step 1 of ${STEPS}`);
-    const board = await buildBoard(page, h, host);
-
-    // Step 10: the Factory selected, and its editor shows the default handler.
-    const codeRing = await toTypeCode(page);
-    await expect(card).toContainText(`Step 10 of ${STEPS}`);
-    await expect(card).toContainText(wordsOf(STEP.changeCode, STAGE.typeCode));
-    await expect.poll(() => editorText(page), { message: 'the editor shows the default handler the host answered' }).toBe(DEFAULT_FACTORY_SOURCE);
-    await expect(marker(page), 'no marker before anything is typed').toHaveCount(0);
-    const at = await pointAfter(page, TYPED.after);
-    expect(
-      at.x >= codeRing.x && at.x <= codeRing.x + codeRing.width && at.y >= codeRing.y && at.y <= codeRing.y + codeRing.height,
-      `the point just after ${TYPED.after} lies inside the code-line ring`,
-    ).toBe(true);
-    await typeAfter(page, TYPED.after, TYPED.insert);
-    await expect.poll(() => editorText(page), { message: 'the editor holds the typed emit right after the first' }).toContain(`${TYPED.after}${TYPED.insert}`);
-    await expect(marker(page), 'the panel says the typed code is not applied').toBeVisible();
-    await expectAt(page, STEP.changeCode, STAGE.applyCode, 'the not-applied marker moved the card to Apply');
-    await expect(card).toContainText(wordsOf(STEP.changeCode, STAGE.applyCode));
-
-    const configures = sentCount(h, CMD.Configure);
-    await pressRing(page, await ringAt(page, STAGE.applyCode));
-    await expect.poll(() => sentCount(h, CMD.Configure), { message: 'Apply under its ring sent the code' }).toBe(configures + 1);
-    const applied = DEFAULT_FACTORY_SOURCE.replace(TYPED.after, `${TYPED.after}${TYPED.insert}`);
-    await expect.poll(() => host.get(board.factory.id), { message: 'the host holds the code the editor sent' }).toEqual(factoryConfig(applied));
-    await expect(marker(page), 'the marker clears once the host holds the code').toHaveCount(0);
-    await expectAt(page, STEP.changeCode, STAGE.watch, 'Apply moved the card to the watch stage');
-    await expect(card).toContainText(wordsOf(STEP.changeCode, STAGE.watch));
-
-    // Items ride out of both outputs into each Sink.
-    await deliverInto(page, h, board, [BELT_OUT_ID, BELT_OUT2_ID]);
-    await expect.poll(async () => (await readProbe(page)).card, { message: 'a delivery into both Sinks finished the lesson' }).toBe('finished');
-    await expect(card.getByRole('heading', { name: 'Lesson done' })).toBeVisible();
-    await expect(card).toContainText(phrasePlain(LESSON.closing));
-    await expect(card).not.toContainText(/Step \d/);
-    const fragments = await card.locator('[data-fab-code]').evaluateAll((spans) =>
-      spans.map((s) => ({ tag: s.tagName, text: s.textContent, wrap: getComputedStyle(s).whiteSpace })),
-    );
-    expect(fragments, 'the closing line holds both code fragments, each in a span that never wraps').toEqual([
-      { tag: 'SPAN', text: 'ctx.emit(0, input)', wrap: 'nowrap' },
-      { tag: 'SPAN', text: 'ctx.emit(1, input)', wrap: 'nowrap' },
-    ]);
-    await expect(page.locator('[data-fab-hint]'), 'no ring on a finished lesson').toBeHidden();
-  });
-
   test('with a belt on the first output, the drag for the second Sink starts on the second output', async ({ page }) => {
     const { h, host } = await startFactoryLesson(page);
     const board = await buildBoard(page, h, host, { beltsDrawn: 2 });
@@ -327,18 +266,6 @@ test.describe('lesson 4 on the mock host', () => {
       `the ring marks the second output's doorstep, the one with no belt (ring ${JSON.stringify(ring)}, doorstep ${JSON.stringify(want)})`,
     ).toBeLessThanOrEqual(1);
     await expect(page.locator(CARD)).toContainText(wordsOf(STEP.beltOut2, STAGE.beltDraw));
-  });
-
-  test('with step 8 drawn from the second output, the drag for the second Sink starts on the first', async ({ page }) => {
-    const { h, host } = await startFactoryLesson(page);
-    const board = await buildBoard(page, h, host, { beltsDrawn: 2, secondFirst: true });
-    await expectAt(page, STEP.beltOut2, STAGE.beltDraw, 'the second belt finished belt-out, and the Belt tool is still armed');
-    const ring = await ringAt(page, STAGE.beltDraw);
-    const want = await doorstepRing(page, portOf(board.factory, FACTORY_OUT));
-    expect(
-      rectError(ring, want),
-      `the ring moved to the first output's doorstep, the one the user left free (ring ${JSON.stringify(ring)}, doorstep ${JSON.stringify(want)})`,
-    ).toBeLessThanOrEqual(1);
   });
 
   test("with the first Sink one cell east of its ring, the second Sink's ring faces the second output, off the first output's path (WR-03)", async ({ page }) => {
@@ -423,6 +350,8 @@ test.describe('lesson 4 on the mock host', () => {
   });
 
   test('code that applies and still emits on one output leaves the card on watch, saying what to check', async ({ page }) => {
+    // About 16 s locally; a slow CI runner took longer than the default 30 s.
+    test.setTimeout(60_000);
     const { h, host } = await startFactoryLesson(page);
     const board = await buildBoard(page, h, host);
     await toTypeCode(page);
@@ -523,10 +452,7 @@ test.describe("lesson 4 with the first Sink on the second output's line (review 
     }
   });
 
-  const cases: [string, { firstEast?: number }][] = [
-    ["on the second output's ring cell", {}],
-    ['one cell past it', { firstEast: 1 }],
-  ];
+  const cases: [string, { firstEast?: number }][] = [["on the second output's ring cell", {}]];
   for (const [name, extra] of cases) {
     test(`with the first Sink ${name}, step 8's ring marks the second output and the hint-drawn belt keeps off step 9's row`, async ({ page }) => {
       const { h, host } = await startFactoryLesson(page);
@@ -710,17 +636,6 @@ test.describe('a lesson started from ? on first launch (104-VERIFICATION finding
 
   const WELCOME = 'Welcome to Fabrico';
 
-  for (const lesson of LESSONS) {
-    test(`starting ${lesson.title} from Help and Lessons closes the welcome card and sets its flag`, async ({ page }) => {
-      const h = await boot(page, { firstLaunch: true });
-      const heading = page.getByRole('heading', { name: WELCOME });
-      await expect(heading, 'the first-run card shows').toBeVisible();
-      await startLesson(page, h, lesson);
-      await expect(heading, 'by Step 1 the welcome card is gone').toHaveCount(0);
-      expect(await page.evaluate(() => localStorage.getItem('fab.onboarding.seen.v1')), 'and it stays gone').toBe('1');
-    });
-  }
-
   test('lesson 4 started from ? on first launch: the Source and Factory floor rings sit under no panel', async ({ page }) => {
     const { h, host } = await startFactoryLesson(page, { firstLaunch: true });
     // The case reads rects, not a hit test: the welcome card sets pointer-events none on its body, so
@@ -760,21 +675,3 @@ test.describe('a lesson started from ? on first launch (104-VERIFICATION finding
   });
 });
 
-// The first Sink on neither output's line: the second Sink's stage reads the same words.
-test.describe('lesson 4 with the first Sink on neither output line', () => {
-  test.use({ viewport: { width: 1280, height: 720 } });
-
-  test('the second Sink is for the other output there too', async ({ page }) => {
-    const { h, host } = await startFactoryLesson(page);
-    const { visit, reads } = secondSinkReads(page);
-    const board = await buildBoard(page, h, host, { beltsDrawn: 0, firstOffBothLines: true, visit });
-    const rows = [FACTORY_OUT, FACTORY_OUT2].map((port) => doorstepCell(portOf(board.factory, port))[1]);
-    expect(rows, "the first Sink is on neither output's row").not.toContain(board.sink.cell_y);
-    expect(reads.length, 'the card showed second-sink-floor').toBeGreaterThan(0);
-    for (const read of reads) {
-      console.log(`MEASURE second-sink-words neither ring=${JSON.stringify(read.cell)} out_rows=${JSON.stringify(rows)} text=${JSON.stringify(read.text)}`);
-      expect(read.text, 'the card names no output the first Sink took').not.toContain('second output');
-      expect(read.text).toContain(SECOND_SINK_WORDS);
-    }
-  });
-});

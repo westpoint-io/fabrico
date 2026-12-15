@@ -271,7 +271,7 @@ test.describe('Escape', () => {
     await expect(page.locator(CARD)).toHaveCount(0);
     expect(h.controls.filter((c) => c === 'new'), 'and sends no New').toEqual(['new']);
     await openLessons(page);
-    // The row Leave on a swapped card leaves (lessons.spec.ts 'Leave on a swapped card leaves Restart alone in the row').
+    // Leave on a swapped card leaves Restart alone in the row.
     await expectRow(page, 'In progress', [RESTART]);
   });
 

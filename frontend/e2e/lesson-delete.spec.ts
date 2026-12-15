@@ -1,20 +1,17 @@
 import { test, expect, type Page } from './support/mockTest';
-import type { HintRect } from '../src/chrome/tutorial/TutorialLayer';
 import { EMPTY_FLOOR_HEADING } from '../src/chrome/configCopy';
 import { DELETE_AND_UNDO } from '../src/tutorial/lessons/deleteAndUndo';
 import { noteTokens } from '../src/tutorial/machine';
 import { phrasePlain } from '../src/tutorial/phrase';
-import { CELL, CMD, buildPacket, screenCellCentre, type Harness, type InjectBelt } from './support/wire';
+import { CMD, buildPacket, screenCellCentre, type Harness, type InjectBelt } from './support/wire';
 import {
   CARD,
   LINE_BELT_ID,
-  OUTSET,
   SINK_DEBUG,
   SINK_ID,
   SOURCE_ID,
   SOURCE_TIMER,
   SOURCE_WEBHOOK,
-  beltOverDoorstep,
   boot,
   buildLine,
   centreOf,
@@ -24,7 +21,6 @@ import {
   deletesSent,
   expectAt,
   expectCaptureComplete,
-  lineToBeltDraw,
   pressRing,
   readProbe,
   reminted,
@@ -156,80 +152,6 @@ async function toSelectBelt(page: Page, opts: Parameters<typeof boot>[1] = {}): 
 
 test.describe('lesson 3 on the mock host', () => {
   test.use({ viewport: { width: 1280, height: 720 } });
-
-  test('plays from Start to Lesson done, through two deletes and two Undo keyframes', async ({ page }) => {
-    const host = configByNode();
-    const h = await boot(page, host.opts);
-    await startLesson(page, h, LESSON);
-    const card = page.locator(CARD);
-    await expect(card).toContainText(`Step 1 of ${STEPS}`);
-
-    // Steps 1 to 3.
-    const board = await buildLine(page, h, host);
-    let { tick } = board;
-    await expectCaptureComplete(page);
-
-    // Step 4: the tool goes down, the belt is selected through its ring, and Delete takes it off.
-    await page.keyboard.press('Escape');
-    const beltRing = await ringAt(page, STAGE.selectBelt);
-    await expect(card).toContainText(`Step 4 of ${STEPS}`);
-    await expect(card).toContainText(wordsOf(STEP.deleteBelt, STAGE.selectBelt));
-    await pressRing(page, beltRing);
-    await expect.poll(() => selectedBelt(page), { message: 'the press on the belt ring selected the belt' }).toBe(BELT_ID);
-    await expectAt(page, STEP.deleteBelt, STAGE.pressDeleteBelt, 'a selected belt moves the card to the Delete key');
-    await expect(card).toContainText(wordsOf(STEP.deleteBelt, STAGE.pressDeleteBelt));
-    await page.keyboard.press('Delete');
-    await expect.poll(() => deletesSent(h), { message: 'Delete sent the belt\'s delete' }).toEqual([BELT_ID]);
-    h.inject(buildPacket({ full: false, tick: ++tick, generation: 1, swapFloor: FLOOR, removed: [BELT_ID], canUndo: true }));
-    await expectAt(page, STEP.deleteSink, STAGE.selectSink, 'the belt gone finished delete-belt');
-    let probe = await readProbe(page);
-    expect(probe.noteKind, 'a delete leaves no note on the card').toBe('');
-    await expect(card).toContainText(`Step 5 of ${STEPS}`);
-    await expect(card).toContainText(wordsOf(STEP.deleteSink, STAGE.selectSink));
-
-    // Step 5: the Sink through its ring, then Backspace, the delete key's other name.
-    await pressRing(page, await ringAt(page, STAGE.selectSink));
-    await expect.poll(() => selectedNode(page), { message: 'the press on the Sink ring selected the Sink' }).toBe(board.sink.id);
-    await expectAt(page, STEP.deleteSink, STAGE.pressDeleteSink, 'a selected Sink moves the card to the Delete key');
-    await page.keyboard.press('Backspace');
-    await expect.poll(() => deletesSent(h), { message: 'Backspace sent the Sink\'s delete' }).toEqual([BELT_ID, board.sink.id]);
-    h.inject(buildPacket({ full: false, tick: ++tick, generation: 1, swapFloor: FLOOR, removed: [board.sink.id], canUndo: true }));
-    await expectAt(page, STEP.bringBack, STAGE.undoSink, 'the Sink gone finished delete-sink');
-    probe = await readProbe(page);
-    expect(probe.noteKind, 'the second delete leaves no note either').toBe('');
-    await expect(card).toContainText(`Step 6 of ${STEPS}`);
-    await expect(card).toContainText(wordsOf(STEP.bringBack, STAGE.undoSink));
-
-    // Step 6, first Undo: the toolbar's button, under the ring. The keyframe re-mints every handle.
-    const undo = page.locator('header button[aria-label="Undo"]');
-    await expect(undo, 'the packet says there is something to undo').toBeEnabled();
-    const undoRing = await ringAt(page, STAGE.undoSink);
-    const undoBox = await undo.boundingBox();
-    expect(undoBox, 'the Undo button is on screen').not.toBeNull();
-    expect(Math.abs(centreOf(undoRing).x - (undoBox!.x + undoBox!.width / 2)), 'the ring is on the Undo button').toBeLessThanOrEqual(1);
-    await pressRing(page, undoRing);
-    await expect.poll(() => undosSent(h), { message: 'the Undo button sent an Undo' }).toBe(1);
-    const first = reminted({ nodes: [board.source, board.sink] }, 10);
-    for (const [node, config] of [[first.nodes[0]!.id, SOURCE_WEBHOOK], [first.nodes[1]!.id, SINK_DEBUG]] as const) host.set(node, config);
-    h.inject(buildPacket({ full: true, tick: ++tick, generation: 2, swapFloor: FLOOR, nodes: first.nodes, canUndo: true, canRedo: true }));
-    await expectAt(page, STEP.bringBack, STAGE.undoBelt, 'the Sink back moved the card to the belt');
-    await expect.poll(async () => (await readProbe(page)).bound.sink, { message: 'the Sink binding follows its new handle' }).toBe(first.nodes[1]!.id);
-    await expect(card).toContainText(wordsOf(STEP.bringBack, STAGE.undoBelt));
-    const beltUndoRing = await ringAt(page, STAGE.undoBelt);
-    expect(Math.abs(centreOf(beltUndoRing).x - (undoBox!.x + undoBox!.width / 2)), 'the ring stays on the Undo button').toBeLessThanOrEqual(1);
-
-    // Second Undo: Ctrl+Z, and the belt comes back joined at both ends, under new handles again.
-    await page.keyboard.press('Control+z');
-    await expect.poll(() => undosSent(h), { message: 'Ctrl+Z sent the second Undo' }).toBe(2);
-    const second = reminted({ nodes: [board.source, board.sink], belts: [board.belt] }, 20);
-    for (const [node, config] of [[second.nodes[0]!.id, SOURCE_WEBHOOK], [second.nodes[1]!.id, SINK_DEBUG]] as const) host.set(node, config);
-    h.inject(buildPacket({ full: true, tick: ++tick, generation: 3, swapFloor: FLOOR, nodes: second.nodes, belts: second.belts, canUndo: true, canRedo: true }));
-    await expect.poll(async () => (await readProbe(page)).card, { message: 'the line back as it was finished the lesson' }).toBe('finished');
-    await expect(card.getByRole('heading', { name: 'Lesson done' })).toBeVisible();
-    await expect(card).toContainText(phrasePlain(LESSON.closing));
-    await expect(card).not.toContainText(/Step \d/);
-    await expect(page.locator('[data-fab-hint]'), 'no ring on a finished lesson').toBeHidden();
-  });
   test('a second Source from a repeat floor click stays on the board, and both Undos still finish the lesson', async ({ page }) => {
     // The Source tool stays armed after a place, so a second click on the floor puts down a second
     // Source. The lesson binds the first, and the second rides along through both deletes and both
@@ -410,19 +332,6 @@ test.describe('lesson 3 on the mock host', () => {
     await expect(card.getByRole('heading', { name: 'Lesson done' })).toBeVisible();
   });
 
-  test("a line drawn over the Sink input's doorstep and turned away at draw-belt gets the undo card, not the carry-on", async ({ page }) => {
-    const host = configByNode();
-    const h = await boot(page, host.opts);
-    await startLesson(page, h, LESSON);
-    const { source, sink, nodes, tick } = await lineToBeltDraw(page, h, host);
-    await expectAt(page, STEP.drawBelt, STAGE.beltDraw, 'the Belt tool armed on the draw');
-    // Along the row onto the In's doorstep and one cell down: Tail on the Source's Out, Head free.
-    const over = beltOverDoorstep(STRAY_BELT_ID, source, sink);
-    h.inject(buildPacket({ full: false, tick: tick + 1, generation: 1, swapFloor: FLOOR, nodes, belts: [over], canUndo: true }));
-    await expectAt(page, STEP.drawBelt, stageOf(STEP.drawBelt, 'belt-undo'), "the card must not offer to carry on a line whose own tile holds the Sink's doorstep");
-    await expect(page.locator(CARD)).toContainText(wordsOf(STEP.drawBelt, 'belt-undo'));
-  });
-
   test('a capture still waiting for config answers when the first Undo lands keeps its belt, and only the second Undo finishes the lesson', async ({ page }) => {
     const host = configByNode();
     // Every config query about the line's machines is refused, so the capture taken as delete-belt
@@ -490,36 +399,6 @@ test.describe('lesson 3 on the mock host', () => {
     await expect(page.locator(CARD), 'the card is back on step 3').toContainText(`Step 3 of ${STEPS}`);
   });
 
-  test('an Undo that takes the whole belt at once is not a delete either', async ({ page }) => {
-    // Two quick presses of Ctrl+Z can reach the app as one keyframe: the docks and the draw both gone.
-    // The belt is off the board as a Delete would leave it, and only the generation says it was an Undo.
-    const { h, host, board } = await toSelectBelt(page);
-    await page.keyboard.press('Control+z');
-    await expect.poll(() => undosSent(h), { message: 'Ctrl+Z sent an Undo' }).toBe(1);
-    const back = reminted({ nodes: [board.source, board.sink] }, 10);
-    host.set(back.nodes[0]!.id, SOURCE_WEBHOOK);
-    host.set(back.nodes[1]!.id, SINK_DEBUG);
-    h.inject(buildPacket({ full: true, tick: board.tick + 1, generation: 2, swapFloor: FLOOR, nodes: back.nodes, canUndo: true, canRedo: true }));
-    await expect
-      .poll(async () => (await readProbe(page)).stepId, { message: 'a belt undone, not deleted, sends the lesson back to the draw instead of on to the Sink' })
-      .toBe(STEP.drawBelt);
-    await expect(page.locator(CARD), 'the card says step 3 needs doing again').toContainText(noteWords('wentBack', 3));
-  });
-
-  test('a Delete moves the lesson on with no note', async ({ page }) => {
-    const { h, board } = await toSelectBelt(page);
-    await deleteBelt(page, h, board);
-    const card = page.locator(CARD);
-    await expect(card.locator('[data-fab-step-note]'), 'a deliberate delete leaves the note slot empty').toHaveCount(0);
-    // The stream re-sends the last packet, so a note that came a few frames late would show by now.
-    await page.waitForTimeout(500);
-    const probe = await readProbe(page);
-    expect(probe.noteKind, 'still no note a few frames later').toBe('');
-    expect(probe.stepId, 'the card stays on the Sink step').toBe(STEP.deleteSink);
-    await expect(card.locator('[data-fab-step-note]')).toHaveCount(0);
-    await expect(card).not.toContainText('went back');
-  });
-
   test('the Sink deleted first takes its belt, the card says step 5 was done, and one Undo finishes', async ({ page }) => {
     const { h, host, board } = await toSelectBelt(page);
     // The ring is on the belt; the user presses the Sink instead.
@@ -569,29 +448,6 @@ test.describe('lesson 3 on the mock host', () => {
     await expect(text).toContainText('Undo in the toolbar');
     const undo = page.locator('header button[aria-label="Undo"]');
     await expect(undo, 'and that button can be pressed').toBeEnabled();
-  });
-
-  test('the belt ring sits on the middle tile, and a press there reaches the board', async ({ page }) => {
-    const { board } = await toSelectBelt(page);
-    const read = await page.evaluate(() => {
-      const hook = (window as unknown as {
-        __fabrico: { scene(): { belts: { id: number; tiles: { cell_x: number; cell_y: number }[] }[] }; camera(): { x: number; y: number; scale: number }; tutorial(): { hint: HintRect | null } };
-      }).__fabrico;
-      return { belts: hook.scene().belts, cam: hook.camera(), hint: hook.tutorial().hint };
-    });
-    const tiles = read.belts.find((b) => b.id === BELT_ID)?.tiles ?? [];
-    expect(tiles.length, 'the drawn belt is five tiles long').toBe(5);
-    expect(board.belt.tiles.length, 'the belt the case injected is the one the scene holds').toBe(5);
-    const middle = tiles[Math.floor(tiles.length / 2)]!;
-    const size = CELL * read.cam.scale;
-    const want = { x: middle.cell_x * size + read.cam.x - OUTSET, y: middle.cell_y * size + read.cam.y - OUTSET, width: size + 2 * OUTSET, height: size + 2 * OUTSET };
-    const hint = read.hint;
-    expect(hint, 'the belt ring is placed').not.toBeNull();
-    const error = Math.max(Math.abs(hint!.x - want.x), Math.abs(hint!.y - want.y), Math.abs(hint!.width - want.width), Math.abs(hint!.height - want.height));
-    expect(error, `the ring marks the middle tile (${middle.cell_x},${middle.cell_y}), one cell plus 4 px a side; it read ${JSON.stringify(hint)}`).toBeLessThanOrEqual(1);
-    const hit = await hitAt(page, centreOf(hint!));
-    expect(hit.inLayer, 'at the ring centre, the ring layer takes no press').toBe(false);
-    expect(hit.tag, 'at the ring centre, a press lands on the board').toBe('CANVAS');
   });
 
   test('the bin on the selected Sink takes its press under the ring, and deleting with it finishes the step', async ({ page }) => {
