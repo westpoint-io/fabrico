@@ -37,10 +37,15 @@ import {
 // those facts; the test asserts them afterwards under messages starting `PRECONDITION`,
 // so a run where the click missed the window cannot pass as a green.
 //
-// The defect test has a positive control that arms the same listener on a diff packet
-// and must see exactly one Delete, so a listener that never clicks cannot pass either.
-// Plan 76-16 adds the delete guard's two outcomes (Delete anyway, Drain first) through
-// `armInBetween`; plan 76-17 adds the panel (a label's Apply, at the end of this file).
+// Each "sends nothing" test runs its positive control as its first step, on the same boot:
+// the control arms the same listener on a diff packet and must see the click act (one
+// Delete, one Configure, one run-pace frame), so a listener that never clicks cannot pass
+// either. Between the steps a keyframe of the starting board puts the board back and
+// clears the selection, and the next step selects again. The file has 11 tests: the delete
+// control, its painted position (two keyframe shapes as steps after one control), the
+// delete guard's Delete anyway and Drain first, a label's Apply, a label size step, a belt
+// pace Apply, a reselect of a label and of a belt on the reminted handle, a Factory Apply
+// with validate in flight, and a selection change replacing the panel.
 
 /** The board: a Source on handle 0 at (4,4) and a Source on handle 1 at (12,8). */
 const BOARD: InjectNode[] = [
@@ -163,14 +168,14 @@ function deletesSince(h: Harness, from: number): { cmd?: string; node?: number }
 }
 
 /**
- * Boot the real App on the routed socket, inject the two-Source board, select handle 1
- * with a click on its cell, and return the harness and the delete control's element.
+ * Boot the real App on the routed socket and return the harness. `selectHandle1` injects
+ * the board, so a test whose steps share this boot can put the board back between them.
  */
-async function bootAndSelect(
+async function bootBoard(
   page: Page,
   errors: string[],
   opts: { holdReact?: boolean } = {},
-): Promise<{ h: Harness; control: ElementHandle<Element> }> {
+): Promise<Harness> {
   page.on('pageerror', (e) => errors.push(`${e.message}\n${e.stack ?? '(no stack)'}`));
   const h = await mockRenderSocket(page);
   await recordSockets(page);
@@ -178,9 +183,21 @@ async function bootAndSelect(
   await page.goto('/');
   await waitForChrome(page);
   await h.connected;
+  return h;
+}
 
-  h.inject(buildPacket({ tick: 1, nodes: BOARD }));
-  await waitForBoard(page, { machines: 2 });
+/**
+ * Inject the two-Source board as a keyframe at `tick`, which also clears a selection an
+ * earlier step left. Select handle 1 with a click on its cell, and return the delete
+ * control's element.
+ */
+async function selectHandle1(page: Page, h: Harness, tick: number): Promise<ElementHandle<Element>> {
+  h.inject(buildPacket({ tick, nodes: BOARD }));
+  await waitForBoard(page, { machines: 2, tick });
+  await expect
+    .poll(() => selectedNode(page), { message: 'PRECONDITION: nothing is selected on the fresh board' })
+    .toBeNull();
+  await expect(page.getByRole('button', { name: 'Delete machine' })).toHaveCount(0);
 
   const at = await screenCellCentre(page, 12, 8);
   await page.mouse.move(at.x, at.y);
@@ -193,55 +210,58 @@ async function bootAndSelect(
   await expect(button).toBeVisible();
   const control = await button.elementHandle();
   if (!control) throw new Error('the delete control has no element');
-  return { h, control };
+  return control;
 }
 
 test.describe('a control clicked between a keyframe and React commit (CR-01)', () => {
-  test('positive control: a delete clicked on a diff frame sends one Delete', async ({ page }) => {
-    const errors: string[] = [];
-    const { h, control } = await bootAndSelect(page, errors);
-
-    await armInBetween(page, control);
-    const sentAtArm = h.sent.length;
-    h.inject(buildPacket({ tick: 2, full: false }));
-    const facts = await inBetweenFacts(page);
-
-    expect(facts.connected, 'PRECONDITION: the control was connected when clicked').toBe(true);
-    expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
-    await expect.poll(() => deletesSince(h, sentAtArm).length).toBe(1);
-    await page.waitForTimeout(500);
-    expect(
-      deletesSince(h, sentAtArm),
-      'POSITIVE CONTROL: a click on a diff frame sends exactly one Delete, naming handle 1',
-    ).toEqual([{ cmd: 'Delete', node: 1 }]);
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
-
   test('a delete clicked on the keyframe frame sends nothing', async ({ page }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
     const errors: string[] = [];
-    const { h, control } = await bootAndSelect(page, errors);
+    const h = await bootBoard(page, errors);
 
-    await armInBetween(page, control);
-    const sentAtArm = h.sent.length;
-    h.inject(buildPacket({ tick: 2, full: true, nodes: REMINTED }));
-    const facts = await inBetweenFacts(page);
+    await test.step('positive control: a delete clicked on a diff frame sends one Delete', async () => {
+      const control = await selectHandle1(page, h, 1);
+      await armInBetween(page, control);
+      const sentAtArm = h.sent.length;
+      h.inject(buildPacket({ tick: 2, full: false }));
+      const facts = await inBetweenFacts(page);
 
-    expect(
-      facts.node1,
-      'PRECONDITION (keyframe applied): inside the listener the scene showed handle 1 as the reminted Sink at (20,8)',
-    ).toEqual({ kind: 7, cells: [[20, 8]] });
-    expect(
-      facts.connected,
-      'PRECONDITION (React not committed): the delete control was still connected when clicked',
-    ).toBe(true);
+      expect(facts.connected, 'PRECONDITION: the control was connected when clicked').toBe(true);
+      expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
+      await expect.poll(() => deletesSince(h, sentAtArm).length).toBe(1);
+      await page.waitForTimeout(500);
+      expect(
+        deletesSince(h, sentAtArm),
+        'POSITIVE CONTROL: a click on a diff frame sends exactly one Delete, naming handle 1',
+      ).toEqual([{ cmd: 'Delete', node: 1 }]);
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
 
-    await expect(page.getByRole('button', { name: 'Delete machine' })).toHaveCount(0);
-    await page.waitForTimeout(500);
-    expect(
-      deletesSince(h, sentAtArm),
-      'a delete clicked on the frame a keyframe reminted the selected handle sends no Delete',
-    ).toEqual([]);
-    expect(errors, 'no uncaught page error').toEqual([]);
+    await test.step('a delete clicked on the keyframe frame sends nothing', async () => {
+      const control = await selectHandle1(page, h, 3);
+      await armInBetween(page, control);
+      const sentAtArm = h.sent.length;
+      h.inject(buildPacket({ tick: 4, full: true, nodes: REMINTED }));
+      const facts = await inBetweenFacts(page);
+
+      expect(
+        facts.node1,
+        'PRECONDITION (keyframe applied): inside the listener the scene showed handle 1 as the reminted Sink at (20,8)',
+      ).toEqual({ kind: 7, cells: [[20, 8]] });
+      expect(
+        facts.connected,
+        'PRECONDITION (React not committed): the delete control was still connected when clicked',
+      ).toBe(true);
+
+      await expect(page.getByRole('button', { name: 'Delete machine' })).toHaveCount(0);
+      await page.waitForTimeout(500);
+      expect(
+        deletesSince(h, sentAtArm),
+        'a delete clicked on the frame a keyframe reminted the selected handle sends no Delete',
+      ).toEqual([]);
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
   });
 });
 
@@ -264,8 +284,9 @@ test.describe('a control clicked between a keyframe and React commit (CR-01)', (
 // projection used to skip its whole write when the scene held no node on the handle,
 // leaving the anchor visible at the vanished machine's old position.
 //
-// The positive control holds React the same way across a diff packet and must read the
-// anchor visible at its unchanged position, so a reading that always says hidden fails.
+// The positive control, the test's first step, holds React the same way across a diff
+// packet and must read the anchor visible at its unchanged position, so a reading that
+// always says hidden fails. The two keyframe shapes follow as steps on the same boot.
 
 /** The keyframe an Undo of handle 1's Place sends: handle 1 names nothing any more. */
 const VANISHED: InjectNode[] = [{ id: 0, kind: 0, cell_x: 4, cell_y: 4 }];
@@ -399,76 +420,78 @@ function expectHeldInBetween(a: PaintedAnchor): void {
 }
 
 test.describe('the delete control as painted between a keyframe and React commit (CR-01, D3)', () => {
-  test('positive control: on painted frames after a diff the control is shown where it stood', async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    const { h } = await bootAndSelect(page, errors, { holdReact: true });
-    const before = await anchorTransform(page);
-
-    const a = await paintedAnchor(page, h, buildPacket({ tick: 2, full: false }), BOARD.length);
-    await releaseReactWork(page);
-
-    expect(a.connected, 'PRECONDITION: the delete control was mounted').toBe(true);
-    expect(a.ref, 'PRECONDITION: handle 1 is still the live selection').toBe(1);
-    expect(a.frames, 'PRECONDITION: four animation frames painted in the window').toBe(4);
-    expect(a.visibility, 'POSITIVE CONTROL: the control is shown on a diff frame').toBe('visible');
-    expect(a.transform, 'POSITIVE CONTROL: the control stays at handle 1').toBe(before);
-    await expectRenderAlive(page, h, 2, 'after the held diff');
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
-
   test('on painted frames after a keyframe reminted its handle the control is hidden and not moved', async ({
     page,
   }) => {
+    // Three parts, 30 s each by default: the positive control, the reminted handle, and the
+    // handle a keyframe left with nothing on it.
+    test.setTimeout(90_000);
     const errors: string[] = [];
-    const { h } = await bootAndSelect(page, errors, { holdReact: true });
-    const before = await anchorTransform(page);
+    const h = await bootBoard(page, errors, { holdReact: true });
+    let tick = 1;
 
-    const a = await paintedAnchor(
-      page,
-      h,
-      buildPacket({ tick: 2, full: true, nodes: REMINTED }),
-      REMINTED.length,
-    );
-    await releaseReactWork(page);
+    await test.step('positive control: on painted frames after a diff the control is shown where it stood', async () => {
+      await selectHandle1(page, h, tick);
+      const before = await anchorTransform(page);
 
-    expectHeldInBetween(a);
-    expect(
-      a.visibility,
-      'the delete control is hidden on the frames after a keyframe reminted the selected handle',
-    ).toBe('hidden');
-    expect(
-      a.transform,
-      'the hidden control is not moved onto the Sink the keyframe put on handle 1',
-    ).toBe(before);
-    await expect(page.getByRole('button', { name: 'Delete machine' })).toHaveCount(0);
-    await expectRenderAlive(page, h, 2, 'after the held keyframe');
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
+      const a = await paintedAnchor(page, h, buildPacket({ tick: tick + 1, full: false }), BOARD.length);
+      await releaseReactWork(page);
 
-  test('on painted frames after a keyframe left nothing on its handle the control is hidden', async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    const { h } = await bootAndSelect(page, errors, { holdReact: true });
+      expect(a.connected, 'PRECONDITION: the delete control was mounted').toBe(true);
+      expect(a.ref, 'PRECONDITION: handle 1 is still the live selection').toBe(1);
+      expect(a.frames, 'PRECONDITION: four animation frames painted in the window').toBe(4);
+      expect(a.visibility, 'POSITIVE CONTROL: the control is shown on a diff frame').toBe('visible');
+      expect(a.transform, 'POSITIVE CONTROL: the control stays at handle 1').toBe(before);
+      tick = await expectRenderAlive(page, h, tick + 1, 'after the held diff');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
 
-    const a = await paintedAnchor(
-      page,
-      h,
-      buildPacket({ tick: 2, full: true, nodes: VANISHED }),
-      VANISHED.length,
-    );
-    await releaseReactWork(page);
+    await test.step('on painted frames after a keyframe reminted its handle the control is hidden and not moved', async () => {
+      await selectHandle1(page, h, tick + 1);
+      const before = await anchorTransform(page);
 
-    expectHeldInBetween(a);
-    expect(
-      a.visibility,
-      'the delete control is hidden on the frames after a keyframe removed the selected machine',
-    ).toBe('hidden');
-    await expect(page.getByRole('button', { name: 'Delete machine' })).toHaveCount(0);
-    await expectRenderAlive(page, h, 2, 'after the held keyframe');
-    expect(errors, 'no uncaught page error').toEqual([]);
+      const a = await paintedAnchor(
+        page,
+        h,
+        buildPacket({ tick: tick + 2, full: true, nodes: REMINTED }),
+        REMINTED.length,
+      );
+      await releaseReactWork(page);
+
+      expectHeldInBetween(a);
+      expect(
+        a.visibility,
+        'the delete control is hidden on the frames after a keyframe reminted the selected handle',
+      ).toBe('hidden');
+      expect(
+        a.transform,
+        'the hidden control is not moved onto the Sink the keyframe put on handle 1',
+      ).toBe(before);
+      await expect(page.getByRole('button', { name: 'Delete machine' })).toHaveCount(0);
+      tick = await expectRenderAlive(page, h, tick + 2, 'after the held keyframe');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
+
+    await test.step('on painted frames after a keyframe left nothing on its handle the control is hidden', async () => {
+      await selectHandle1(page, h, tick + 1);
+
+      const a = await paintedAnchor(
+        page,
+        h,
+        buildPacket({ tick: tick + 2, full: true, nodes: VANISHED }),
+        VANISHED.length,
+      );
+      await releaseReactWork(page);
+
+      expectHeldInBetween(a);
+      expect(
+        a.visibility,
+        'the delete control is hidden on the frames after a keyframe removed the selected machine',
+      ).toBe('hidden');
+      await expect(page.getByRole('button', { name: 'Delete machine' })).toHaveCount(0);
+      await expectRenderAlive(page, h, tick + 2, 'after the held keyframe');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
   });
 });
 
@@ -506,25 +529,36 @@ const GUARD_BELT: InjectBelt = {
 /** The keyframe that remints handle 1 to a Sink (kind 7) at (20,8), with no belts. */
 const GUARD_REMINTED: InjectNode[] = [{ id: 1, kind: 7, cell_x: 20, cell_y: 8 }];
 
-/**
- * Boot the real App on the routed socket, inject the guard fixture, select handle 1 and
- * press Delete, so the guard opens with no command sent. Returns the harness and the
- * element of the guard button named `name` (found by role and exact name).
- */
-async function bootAndOpenGuard(
-  page: Page,
-  errors: string[],
-  name: 'Delete anyway' | 'Drain first',
-): Promise<{ h: Harness; button: ElementHandle<Element> }> {
+/** Boot the real App on the routed socket and return the harness; `openGuard` injects the fixture. */
+async function bootGuard(page: Page, errors: string[]): Promise<Harness> {
   page.on('pageerror', (e) => errors.push(`${e.message}\n${e.stack ?? '(no stack)'}`));
   const h = await mockRenderSocket(page);
   await recordSockets(page);
   await page.goto('/');
   await waitForChrome(page);
   await h.connected;
+  return h;
+}
 
-  h.inject(buildPacket({ tick: 1, nodes: [GUARD_MACHINE], belts: [GUARD_BELT] }));
-  await waitForBoard(page, { machines: 1 });
+/**
+ * Inject the guard fixture as a keyframe at `tick`, which also closes a guard and clears a
+ * selection an earlier step left. Select handle 1 and press Delete, so the guard opens
+ * with no command sent. Returns the element of the guard button named `name` (found by
+ * role and exact name).
+ */
+async function openGuard(
+  page: Page,
+  h: Harness,
+  tick: number,
+  name: 'Delete anyway' | 'Drain first',
+): Promise<ElementHandle<Element>> {
+  h.inject(buildPacket({ tick, nodes: [GUARD_MACHINE], belts: [GUARD_BELT] }));
+  await waitForBoard(page, { machines: 1, tick });
+  await expect
+    .poll(() => selectedNode(page), { message: 'PRECONDITION: nothing is selected on the fresh board' })
+    .toBeNull();
+  await expect(page.locator('.fab-dialog-panel'), 'PRECONDITION: no guard is open').toBeHidden();
+  const sentAtOpen = h.sent.length;
 
   const at = await screenCellCentre(page, 12, 8);
   await page.mouse.move(at.x, at.y);
@@ -538,7 +572,7 @@ async function bootAndOpenGuard(
   );
   await page.waitForTimeout(150);
   expect(
-    deletesSince(h, 0),
+    deletesSince(h, sentAtOpen),
     'PRECONDITION: the guard opened and no Delete was sent before a choice',
   ).toEqual([]);
 
@@ -546,12 +580,12 @@ async function bootAndOpenGuard(
   await expect(locator).toBeVisible();
   const button = await locator.elementHandle();
   if (!button) throw new Error(`the guard's ${name} button has no element`);
-  return { h, button };
+  return button;
 }
 
-/** Inject the keyframe that remints handle 1 and check the listener ran inside its window. */
-async function keyframeAndCheckWindow(page: Page, h: Harness): Promise<void> {
-  h.inject(buildPacket({ tick: 2, full: true, nodes: GUARD_REMINTED }));
+/** Inject, at `tick`, the keyframe that remints handle 1, and check the listener ran inside its window. */
+async function keyframeAndCheckWindow(page: Page, h: Harness, tick: number): Promise<void> {
+  h.inject(buildPacket({ tick, full: true, nodes: GUARD_REMINTED }));
   const facts = await inBetweenFacts(page);
   expect(
     facts.node1,
@@ -564,95 +598,98 @@ async function keyframeAndCheckWindow(page: Page, h: Harness): Promise<void> {
 }
 
 test.describe('a delete-guard outcome clicked between a keyframe and React commit (CR-01)', () => {
-  test('positive control: Delete anyway clicked on a diff frame sends one Delete', async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    const { h, button } = await bootAndOpenGuard(page, errors, 'Delete anyway');
-
-    await armInBetween(page, button);
-    const sentAtArm = h.sent.length;
-    h.inject(buildPacket({ tick: 2, full: false }));
-    const facts = await inBetweenFacts(page);
-
-    expect(facts.connected, 'PRECONDITION: the button was connected when clicked').toBe(true);
-    expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
-    await expect.poll(() => deletesSince(h, sentAtArm).length).toBe(1);
-    await page.waitForTimeout(500);
-    expect(
-      deletesSince(h, sentAtArm),
-      'POSITIVE CONTROL: Delete anyway on a diff frame sends exactly one Delete, naming handle 1',
-    ).toEqual([{ cmd: 'Delete', node: 1 }]);
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
-
   test('Delete anyway clicked on the keyframe frame sends nothing', async ({ page }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
     const errors: string[] = [];
-    const { h, button } = await bootAndOpenGuard(page, errors, 'Delete anyway');
+    const h = await bootGuard(page, errors);
 
-    await armInBetween(page, button);
-    const sentAtArm = h.sent.length;
-    await keyframeAndCheckWindow(page, h);
+    await test.step('positive control: Delete anyway clicked on a diff frame sends one Delete', async () => {
+      const button = await openGuard(page, h, 1, 'Delete anyway');
+      await armInBetween(page, button);
+      const sentAtArm = h.sent.length;
+      h.inject(buildPacket({ tick: 2, full: false }));
+      const facts = await inBetweenFacts(page);
 
-    await expect(page.locator('.fab-dialog-panel')).toBeHidden();
-    await page.waitForTimeout(500);
-    expect(
-      deletesSince(h, sentAtArm),
-      'Delete anyway clicked on the frame a keyframe reminted the guard handle sends no Delete',
-    ).toEqual([]);
-    await expect(
-      page.locator('.fab-dialog-panel'),
-      'the guard is closed and stays closed after a 500 ms settle',
-    ).toBeHidden();
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
+      expect(facts.connected, 'PRECONDITION: the button was connected when clicked').toBe(true);
+      expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
+      await expect.poll(() => deletesSince(h, sentAtArm).length).toBe(1);
+      await page.waitForTimeout(500);
+      expect(
+        deletesSince(h, sentAtArm),
+        'POSITIVE CONTROL: Delete anyway on a diff frame sends exactly one Delete, naming handle 1',
+      ).toEqual([{ cmd: 'Delete', node: 1 }]);
+      await expect(page.locator('.fab-dialog-panel')).toBeHidden();
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
 
-  test('positive control: Drain first clicked on a diff frame starts the drain', async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    const { h, button } = await bootAndOpenGuard(page, errors, 'Drain first');
+    await test.step('Delete anyway clicked on the keyframe frame sends nothing', async () => {
+      const button = await openGuard(page, h, 3, 'Delete anyway');
+      await armInBetween(page, button);
+      const sentAtArm = h.sent.length;
+      await keyframeAndCheckWindow(page, h, 4);
 
-    await armInBetween(page, button);
-    const sentAtArm = h.sent.length;
-    h.inject(buildPacket({ tick: 2, full: false }));
-    const facts = await inBetweenFacts(page);
-
-    expect(facts.connected, 'PRECONDITION: the button was connected when clicked').toBe(true);
-    expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
-    await expect(
-      page.locator('.fab-dialog-panel'),
-      'POSITIVE CONTROL: Drain first on a diff frame shows the draining readout for belt 3',
-    ).toContainText('2 left');
-    await page.waitForTimeout(500);
-    expect(
-      deletesSince(h, sentAtArm),
-      'POSITIVE CONTROL: no Delete while the docked belt still carries 2 items',
-    ).toEqual([]);
-    expect(errors, 'no uncaught page error').toEqual([]);
+      await expect(page.locator('.fab-dialog-panel')).toBeHidden();
+      await page.waitForTimeout(500);
+      expect(
+        deletesSince(h, sentAtArm),
+        'Delete anyway clicked on the frame a keyframe reminted the guard handle sends no Delete',
+      ).toEqual([]);
+      await expect(
+        page.locator('.fab-dialog-panel'),
+        'the guard is closed and stays closed after a 500 ms settle',
+      ).toBeHidden();
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
   });
 
   test('Drain first clicked on the keyframe frame sends nothing and the guard stays closed', async ({
     page,
   }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
     const errors: string[] = [];
-    const { h, button } = await bootAndOpenGuard(page, errors, 'Drain first');
+    const h = await bootGuard(page, errors);
 
-    await armInBetween(page, button);
-    const sentAtArm = h.sent.length;
-    await keyframeAndCheckWindow(page, h);
+    await test.step('positive control: Drain first clicked on a diff frame starts the drain', async () => {
+      const button = await openGuard(page, h, 1, 'Drain first');
+      await armInBetween(page, button);
+      const sentAtArm = h.sent.length;
+      h.inject(buildPacket({ tick: 2, full: false }));
+      const facts = await inBetweenFacts(page);
 
-    await page.waitForTimeout(500);
-    expect(
-      deletesSince(h, sentAtArm),
-      'Drain first clicked on the frame a keyframe reminted the guard handle: no drain loop sends a Delete',
-    ).toEqual([]);
-    await expect(
-      page.locator('.fab-dialog-panel'),
-      'the guard is closed and stays closed after a 500 ms settle',
-    ).toBeHidden();
-    expect(errors, 'no uncaught page error').toEqual([]);
+      expect(facts.connected, 'PRECONDITION: the button was connected when clicked').toBe(true);
+      expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
+      await expect(
+        page.locator('.fab-dialog-panel'),
+        'POSITIVE CONTROL: Drain first on a diff frame shows the draining readout for belt 3',
+      ).toContainText('2 left');
+      await page.waitForTimeout(500);
+      expect(
+        deletesSince(h, sentAtArm),
+        'POSITIVE CONTROL: no Delete while the docked belt still carries 2 items',
+      ).toEqual([]);
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
+
+    await test.step('Drain first clicked on the keyframe frame sends nothing and the guard stays closed', async () => {
+      // The fresh board's keyframe cancels the drain the control started (WR-06).
+      const button = await openGuard(page, h, 3, 'Drain first');
+      await armInBetween(page, button);
+      const sentAtArm = h.sent.length;
+      await keyframeAndCheckWindow(page, h, 4);
+
+      await page.waitForTimeout(500);
+      expect(
+        deletesSince(h, sentAtArm),
+        'Drain first clicked on the frame a keyframe reminted the guard handle: no drain loop sends a Delete',
+      ).toEqual([]);
+      await expect(
+        page.locator('.fab-dialog-panel'),
+        'the guard is closed and stays closed after a 500 ms settle',
+      ).toBeHidden();
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
   });
 });
 
@@ -709,15 +746,8 @@ function configuresSince(h: Harness, from: number): { cmd?: string; node?: numbe
     .filter((s) => s.cmd === 'Configure');
 }
 
-/**
- * Boot the real App on the routed socket with `machine_config` answered, inject the label
- * board, select the label on handle 1 with a click on its cell, change its Text so Apply
- * is enabled, and return the harness and Apply's element (found by role and exact name).
- */
-async function bootAndEditLabel(
-  page: Page,
-  errors: string[],
-): Promise<{ h: Harness; apply: ElementHandle<Element> }> {
+/** Boot the real App on the routed socket with `machine_config` answered, and return the harness. */
+async function bootLabel(page: Page, errors: string[]): Promise<Harness> {
   page.on('pageerror', (e) => errors.push(`${e.message}\n${e.stack ?? '(no stack)'}`));
   const h = await mockRenderSocket(page, {
     answerQuery: (verb) => (verb === 'machine_config' ? LABEL_CONFIG : undefined),
@@ -726,17 +756,37 @@ async function bootAndEditLabel(
   await page.goto('/');
   await waitForChrome(page);
   await h.connected;
+  return h;
+}
 
-  h.inject(buildPacket({ tick: 1, nodes: LABEL_BOARD }));
-  // The model counts the Source and not the label (plan 77-04), at this packet's tick 1, which
+/**
+ * Inject the label board as a keyframe at `tick`, which also clears a selection an earlier
+ * step left, and select the label on handle 1 with a click on its cell.
+ */
+async function selectLabel(page: Page, h: Harness, tick: number): Promise<void> {
+  h.inject(buildPacket({ tick, nodes: LABEL_BOARD }));
+  // The model counts the Source and not the label (plan 77-04), at this packet's tick, which
   // carries both nodes; the toolbar's tick says the chrome drew it (plan 91-02).
-  await waitForBoard(page, { machines: 1, tick: 1 });
+  await waitForBoard(page, { machines: 1, tick });
+  await expect
+    .poll(() => selectedNode(page), { message: 'PRECONDITION: nothing is selected on the fresh board' })
+    .toBeNull();
+  await expect(page.locator('#fab-label-text'), 'PRECONDITION: no label panel is mounted').toHaveCount(0);
 
   const at = await screenCellCentre(page, 12, 8);
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
   await page.mouse.up();
   await expect.poll(() => selectedNode(page)).toBe(1);
+}
+
+/**
+ * Select the label on a fresh board injected at `tick` (`selectLabel`), change its Text so
+ * Apply is enabled, and return Apply's element (found by role and exact name).
+ */
+async function editLabel(page: Page, h: Harness, tick: number): Promise<ElementHandle<Element>> {
+  const sentAtEdit = h.sent.length;
+  await selectLabel(page, h, tick);
 
   const text = page.locator('#fab-label-text');
   await expect(text, 'PRECONDITION: the label panel loaded its words').toHaveValue('Before');
@@ -744,67 +794,79 @@ async function bootAndEditLabel(
 
   const locator = page.getByRole('button', { name: 'Apply', exact: true });
   await expect(locator, 'PRECONDITION: the edited Text enables Apply').toBeEnabled();
-  expect(configuresSince(h, 0), 'PRECONDITION: no Configure was sent before Apply').toEqual([]);
+  expect(configuresSince(h, sentAtEdit), 'PRECONDITION: no Configure was sent before Apply').toEqual(
+    [],
+  );
   const apply = await locator.elementHandle();
   if (!apply) throw new Error('Apply has no element');
-  return { h, apply };
+  return apply;
+}
+
+/** Boot, then edit the label on the first board injected at tick 1. */
+async function bootAndEditLabel(
+  page: Page,
+  errors: string[],
+): Promise<{ h: Harness; apply: ElementHandle<Element> }> {
+  const h = await bootLabel(page, errors);
+  return { h, apply: await editLabel(page, h, 1) };
 }
 
 test.describe('a panel Apply clicked between a keyframe and React commit (CR-01, T-76-44)', () => {
-  test('positive control: a label Apply clicked on a diff frame sends one Configure', async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    const { h, apply } = await bootAndEditLabel(page, errors);
-
-    await armInBetween(page, apply);
-    const sentAtArm = h.sent.length;
-    h.inject(buildPacket({ tick: 2, full: false }));
-    const facts = await inBetweenFacts(page);
-
-    expect(facts.connected, 'PRECONDITION: Apply was connected when clicked').toBe(true);
-    expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
-    await expect.poll(() => configuresSince(h, sentAtArm).length).toBe(1);
-    await page.waitForTimeout(500);
-    expect(
-      configuresSince(h, sentAtArm),
-      'POSITIVE CONTROL: a label Apply on a diff frame sends exactly one Configure, naming node 1',
-    ).toEqual([{ cmd: 'Configure', node: 1 }]);
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
-
   test('a label Apply clicked on the keyframe frame sends nothing', async ({ page }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
     const errors: string[] = [];
-    const { h, apply } = await bootAndEditLabel(page, errors);
+    const h = await bootLabel(page, errors);
 
-    await armInBetween(page, apply);
-    const sentAtArm = h.sent.length;
-    h.inject(buildPacket({ tick: 2, full: true, nodes: LABEL_REMINTED }));
-    const facts = await inBetweenFacts(page);
+    await test.step('positive control: a label Apply clicked on a diff frame sends one Configure', async () => {
+      const apply = await editLabel(page, h, 1);
+      await armInBetween(page, apply);
+      const sentAtArm = h.sent.length;
+      h.inject(buildPacket({ tick: 2, full: false }));
+      const facts = await inBetweenFacts(page);
 
-    expect(
-      facts.node1,
-      'PRECONDITION (keyframe applied): inside the listener the scene showed handle 1 as the other label at (4,14)',
-    ).toEqual({
-      kind: LABEL_KIND,
-      cells: [
-        [4, 14],
-        [5, 14],
-        [6, 14],
-      ],
+      expect(facts.connected, 'PRECONDITION: Apply was connected when clicked').toBe(true);
+      expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
+      await expect.poll(() => configuresSince(h, sentAtArm).length).toBe(1);
+      await page.waitForTimeout(500);
+      expect(
+        configuresSince(h, sentAtArm),
+        'POSITIVE CONTROL: a label Apply on a diff frame sends exactly one Configure, naming node 1',
+      ).toEqual([{ cmd: 'Configure', node: 1 }]);
+      expect(errors, 'no uncaught page error').toEqual([]);
     });
-    expect(
-      facts.connected,
-      'PRECONDITION (React not committed): Apply was still connected when clicked',
-    ).toBe(true);
 
-    await expect(page.locator('#fab-label-text')).toHaveCount(0);
-    await page.waitForTimeout(500);
-    expect(
-      configuresSince(h, sentAtArm),
-      'a label Apply clicked on the frame a keyframe reminted the selected handle sends no Configure',
-    ).toEqual([]);
-    expect(errors, 'no uncaught page error').toEqual([]);
+    await test.step('a label Apply clicked on the keyframe frame sends nothing', async () => {
+      const apply = await editLabel(page, h, 3);
+      await armInBetween(page, apply);
+      const sentAtArm = h.sent.length;
+      h.inject(buildPacket({ tick: 4, full: true, nodes: LABEL_REMINTED }));
+      const facts = await inBetweenFacts(page);
+
+      expect(
+        facts.node1,
+        'PRECONDITION (keyframe applied): inside the listener the scene showed handle 1 as the other label at (4,14)',
+      ).toEqual({
+        kind: LABEL_KIND,
+        cells: [
+          [4, 14],
+          [5, 14],
+          [6, 14],
+        ],
+      });
+      expect(
+        facts.connected,
+        'PRECONDITION (React not committed): Apply was still connected when clicked',
+      ).toBe(true);
+
+      await expect(page.locator('#fab-label-text')).toHaveCount(0);
+      await page.waitForTimeout(500);
+      expect(
+        configuresSince(h, sentAtArm),
+        'a label Apply clicked on the frame a keyframe reminted the selected handle sends no Configure',
+      ).toEqual([]);
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
   });
 });
 
@@ -922,9 +984,10 @@ const outlineCells = (
  * RENDER HEALTH on the mock socket: the Pixi ticker is still running. `frame()` is the
  * render clock quantized, and the clock only moves inside the ticker toward the latest sim
  * tick, so each poll injects one more idle diff tick and the frame index must take three
- * distinct values. A dead ticker holds one value whatever is injected.
+ * distinct values. A dead ticker holds one value whatever is injected. Returns the last tick
+ * it injected, so a step that follows on the same boot can inject past it.
  */
-async function expectRenderAlive(page: Page, h: Harness, fromTick: number, context: string): Promise<void> {
+async function expectRenderAlive(page: Page, h: Harness, fromTick: number, context: string): Promise<number> {
   const seen = new Set<number>();
   let tick = fromTick;
   await expect
@@ -942,35 +1005,15 @@ async function expectRenderAlive(page: Page, h: Harness, fromTick: number, conte
       { message: `the Pixi render loop is still advancing ${context}`, timeout: 15_000 },
     )
     .toBeGreaterThanOrEqual(3);
+  return tick;
 }
 
 /**
- * Boot the real App with `machine_config` answered, inject the label board, select the
- * label on handle 1, and return the harness and its Increase width stepper.
+ * Select the label on a fresh board injected at `tick` (`selectLabel`), check no outline is
+ * plotted yet, and return its Increase width stepper.
  */
-async function bootAndHoldWidthStep(
-  page: Page,
-  errors: string[],
-): Promise<{ h: Harness; wider: ElementHandle<Element> }> {
-  page.on('pageerror', (e) => errors.push(`${e.message}\n${e.stack ?? '(no stack)'}`));
-  const h = await mockRenderSocket(page, {
-    answerQuery: (verb) => (verb === 'machine_config' ? LABEL_CONFIG : undefined),
-  });
-  await recordSockets(page);
-  await page.goto('/');
-  await waitForChrome(page);
-  await h.connected;
-
-  h.inject(buildPacket({ tick: 1, nodes: LABEL_BOARD }));
-  // The model counts the Source and not the label (plan 77-04), at this packet's tick 1, which
-  // carries both nodes; the toolbar's tick says the chrome drew it (plan 91-02).
-  await waitForBoard(page, { machines: 1, tick: 1 });
-
-  const at = await screenCellCentre(page, 12, 8);
-  await page.mouse.move(at.x, at.y);
-  await page.mouse.down();
-  await page.mouse.up();
-  await expect.poll(() => selectedNode(page)).toBe(1);
+async function holdWidthStep(page: Page, h: Harness, tick: number): Promise<ElementHandle<Element>> {
+  await selectLabel(page, h, tick);
   await expect(page.locator('#fab-label-text'), 'PRECONDITION: the label panel loaded').toHaveValue(
     'Before',
   );
@@ -985,67 +1028,69 @@ async function bootAndHoldWidthStep(
   await expect(locator, 'PRECONDITION: the width stepper is enabled').toBeEnabled();
   const wider = await locator.elementHandle();
   if (!wider) throw new Error('Increase width has no element');
-  return { h, wider };
+  return wider;
 }
 
 test.describe('a label size step between a keyframe and React commit (CR-01, plan 76-19)', () => {
-  test('positive control: a width step on a diff frame plots the 4 by 1 outline at the selected label', async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    const { h, wider } = await bootAndHoldWidthStep(page, errors);
-
-    await armOutlineWindow(page, wider);
-    h.inject(buildPacket({ tick: 2, full: false }));
-    const facts = await outlineFacts(page);
-
-    expect(facts.connected, 'PRECONDITION: the stepper was connected when clicked').toBe(true);
-    expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
-    expect(
-      facts.frames.map(outlineCells),
-      'POSITIVE CONTROL: the step plots the 4 by 1 outline at the label on (12,8) on the next two frames',
-    ).toEqual([
-      { cx: 12, cy: 8, w: 4, h: 1 },
-      { cx: 12, cy: 8, w: 4, h: 1 },
-    ]);
-    await expectRenderAlive(page, h, 2, 'after the step on a diff frame');
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
-
   test('a width step on the keyframe frame plots no outline on the label the keyframe put on the handle', async ({
     page,
   }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
     const errors: string[] = [];
-    const { h, wider } = await bootAndHoldWidthStep(page, errors);
+    const h = await bootLabel(page, errors);
+    let tick = 1;
 
-    await armOutlineWindow(page, wider);
-    h.inject(buildPacket({ tick: 2, full: true, nodes: LABEL_REMINTED }));
-    const facts = await outlineFacts(page);
+    await test.step('positive control: a width step on a diff frame plots the 4 by 1 outline at the selected label', async () => {
+      const wider = await holdWidthStep(page, h, tick);
+      await armOutlineWindow(page, wider);
+      h.inject(buildPacket({ tick: tick + 1, full: false }));
+      const facts = await outlineFacts(page);
 
-    expect(
-      facts.node1,
-      'PRECONDITION (keyframe applied): inside the listener the scene showed handle 1 as the other label at (4,14)',
-    ).toEqual({
-      kind: LABEL_KIND,
-      cells: [
-        [4, 14],
-        [5, 14],
-        [6, 14],
-      ],
+      expect(facts.connected, 'PRECONDITION: the stepper was connected when clicked').toBe(true);
+      expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
+      expect(
+        facts.frames.map(outlineCells),
+        'POSITIVE CONTROL: the step plots the 4 by 1 outline at the label on (12,8) on the next two frames',
+      ).toEqual([
+        { cx: 12, cy: 8, w: 4, h: 1 },
+        { cx: 12, cy: 8, w: 4, h: 1 },
+      ]);
+      tick = await expectRenderAlive(page, h, tick + 1, 'after the step on a diff frame');
+      expect(errors, 'no uncaught page error').toEqual([]);
     });
-    expect(
-      facts.connected,
-      'PRECONDITION (React not committed): the width stepper was still connected when clicked',
-    ).toBe(true);
-    expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
-    expect(
-      [facts.atOnce, ...facts.frames].map(outlineCells),
-      'OUTLINE: a width step on the frame a keyframe reminted the selected label handle plots no outline, at once or on the next two frames',
-    ).toEqual([null, null, null]);
 
-    await expect(page.locator('#fab-label-text')).toHaveCount(0);
-    await expectRenderAlive(page, h, 2, 'after the step on the keyframe frame');
-    expect(errors, 'no uncaught page error').toEqual([]);
+    await test.step('a width step on the keyframe frame plots no outline on the label the keyframe put on the handle', async () => {
+      const wider = await holdWidthStep(page, h, tick + 1);
+      await armOutlineWindow(page, wider);
+      h.inject(buildPacket({ tick: tick + 2, full: true, nodes: LABEL_REMINTED }));
+      const facts = await outlineFacts(page);
+
+      expect(
+        facts.node1,
+        'PRECONDITION (keyframe applied): inside the listener the scene showed handle 1 as the other label at (4,14)',
+      ).toEqual({
+        kind: LABEL_KIND,
+        cells: [
+          [4, 14],
+          [5, 14],
+          [6, 14],
+        ],
+      });
+      expect(
+        facts.connected,
+        'PRECONDITION (React not committed): the width stepper was still connected when clicked',
+      ).toBe(true);
+      expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
+      expect(
+        [facts.atOnce, ...facts.frames].map(outlineCells),
+        'OUTLINE: a width step on the frame a keyframe reminted the selected label handle plots no outline, at once or on the next two frames',
+      ).toEqual([null, null, null]);
+
+      await expect(page.locator('#fab-label-text')).toHaveCount(0);
+      await expectRenderAlive(page, h, tick + 2, 'after the step on the keyframe frame');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
   });
 });
 
@@ -1122,15 +1167,8 @@ function runPacesSince(h: Harness, from: number): { belts: number[]; ticksPerSlo
     });
 }
 
-/**
- * Boot the real App with `machine_config` answered, inject belt 12, select it with a
- * click on a tile, press the 50 px per second segment so Apply is live, and return the
- * harness and Apply's element.
- */
-async function bootAndPressPace(
-  page: Page,
-  errors: string[],
-): Promise<{ h: Harness; apply: ElementHandle<Element> }> {
+/** Boot the real App with `machine_config` answered for belt 12, and return the harness. */
+async function bootPace(page: Page, errors: string[]): Promise<Harness> {
   page.on('pageerror', (e) => errors.push(`${e.message}\n${e.stack ?? '(no stack)'}`));
   const h = await mockRenderSocket(page, {
     answerQuery: (verb) => (verb === 'machine_config' ? PACE_BELT_CONFIG : undefined),
@@ -1139,8 +1177,23 @@ async function bootAndPressPace(
   await page.goto('/');
   await waitForChrome(page);
   await h.connected;
+  return h;
+}
 
-  h.inject(buildPacket({ tick: 1, belts: [PACE_BELT] }));
+/**
+ * Inject belt 12 as a keyframe at `tick`, which also clears a selection an earlier step
+ * left. Select it with a click on a tile, press the 50 px per second segment so Apply is
+ * live, and return Apply's element.
+ */
+async function pressPace(page: Page, h: Harness, tick: number): Promise<ElementHandle<Element>> {
+  h.inject(buildPacket({ tick, belts: [PACE_BELT] }));
+  await waitForBoard(page, { machines: 0, tick });
+  await expect
+    .poll(() => selectedBelt(page), { message: 'PRECONDITION: no belt is selected on the fresh board' })
+    .toBeNull();
+  await expect(page.locator('#fab-belt-config'), 'PRECONDITION: no belt panel is mounted').toHaveCount(0);
+  const sentAtPress = h.sent.length;
+
   const at = await screenCellCentre(page, 15, 5);
   await page.mouse.move(at.x, at.y);
   await page.mouse.down();
@@ -1155,72 +1208,77 @@ async function bootAndPressPace(
     .click();
   const locator = page.getByRole('button', { name: 'Apply', exact: true });
   await expect(locator, 'PRECONDITION: the pressed pace enables Apply').toBeEnabled();
-  expect(runPacesSince(h, 0), 'PRECONDITION: no run-pace frame was sent before Apply').toEqual([]);
+  expect(
+    runPacesSince(h, sentAtPress),
+    'PRECONDITION: no run-pace frame was sent before Apply',
+  ).toEqual([]);
   const apply = await locator.elementHandle();
   if (!apply) throw new Error('Apply has no element');
-  return { h, apply };
+  return apply;
 }
 
 test.describe('a belt pace Apply clicked between a keyframe and React commit (CR-01)', () => {
-  test('positive control: a pace Apply clicked on a diff frame sends one run-pace frame for belt 12', async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    const { h, apply } = await bootAndPressPace(page, errors);
-
-    await armInBetween(page, apply);
-    const sentAtArm = h.sent.length;
-    h.inject(buildPacket({ tick: 2, full: false }));
-    const facts = await inBetweenFacts(page);
-
-    expect(facts.connected, 'PRECONDITION: Apply was connected when clicked').toBe(true);
-    expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
-    await expect.poll(() => runPacesSince(h, sentAtArm).length).toBe(1);
-    await page.waitForTimeout(500);
-    expect(
-      runPacesSince(h, sentAtArm),
-      'POSITIVE CONTROL: a pace Apply on a diff frame sends exactly one run-pace frame, belt 12 at the pressed pace',
-    ).toEqual([{ belts: [12], ticksPerSlot: PACE_PRESSED_TICKS }]);
-    await expectRenderAlive(page, h, 2, 'after the Apply on a diff frame');
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
-
   test('a pace Apply clicked on the keyframe frame sends nothing', async ({ page }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
     const errors: string[] = [];
-    const { h, apply } = await bootAndPressPace(page, errors);
+    const h = await bootPace(page, errors);
+    let tick = 1;
 
-    await armInBetween(page, apply);
-    const sentAtArm = h.sent.length;
-    h.inject(buildPacket({ tick: 2, full: true, belts: [PACE_BELT_REMINTED] }));
-    const facts = await inBetweenFacts(page);
+    await test.step('positive control: a pace Apply clicked on a diff frame sends one run-pace frame for belt 12', async () => {
+      const apply = await pressPace(page, h, tick);
+      await armInBetween(page, apply);
+      const sentAtArm = h.sent.length;
+      h.inject(buildPacket({ tick: tick + 1, full: false }));
+      const facts = await inBetweenFacts(page);
 
-    expect(
-      facts.belts,
-      'PRECONDITION (keyframe applied): inside the listener the scene showed handle 12 as the belt on row 10',
-    ).toEqual([
-      {
-        id: 12,
-        tiles: [
-          [14, 10],
-          [15, 10],
-          [16, 10],
-        ],
-      },
-    ]);
-    expect(
-      facts.connected,
-      'PRECONDITION (React not committed): Apply was still connected when clicked',
-    ).toBe(true);
-    expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
+      expect(facts.connected, 'PRECONDITION: Apply was connected when clicked').toBe(true);
+      expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
+      await expect.poll(() => runPacesSince(h, sentAtArm).length).toBe(1);
+      await page.waitForTimeout(500);
+      expect(
+        runPacesSince(h, sentAtArm),
+        'POSITIVE CONTROL: a pace Apply on a diff frame sends exactly one run-pace frame, belt 12 at the pressed pace',
+      ).toEqual([{ belts: [12], ticksPerSlot: PACE_PRESSED_TICKS }]);
+      tick = await expectRenderAlive(page, h, tick + 1, 'after the Apply on a diff frame');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
 
-    await expect(page.locator('#fab-belt-config')).toHaveCount(0);
-    await page.waitForTimeout(500);
-    expect(
-      runPacesSince(h, sentAtArm),
-      'a pace Apply clicked on the frame a keyframe reminted the selected belt handle sends no run-pace frame',
-    ).toEqual([]);
-    await expectRenderAlive(page, h, 2, 'after the Apply on the keyframe frame');
-    expect(errors, 'no uncaught page error').toEqual([]);
+    await test.step('a pace Apply clicked on the keyframe frame sends nothing', async () => {
+      const apply = await pressPace(page, h, tick + 1);
+      await armInBetween(page, apply);
+      const sentAtArm = h.sent.length;
+      h.inject(buildPacket({ tick: tick + 2, full: true, belts: [PACE_BELT_REMINTED] }));
+      const facts = await inBetweenFacts(page);
+
+      expect(
+        facts.belts,
+        'PRECONDITION (keyframe applied): inside the listener the scene showed handle 12 as the belt on row 10',
+      ).toEqual([
+        {
+          id: 12,
+          tiles: [
+            [14, 10],
+            [15, 10],
+            [16, 10],
+          ],
+        },
+      ]);
+      expect(
+        facts.connected,
+        'PRECONDITION (React not committed): Apply was still connected when clicked',
+      ).toBe(true);
+      expect(facts.clicked, 'PRECONDITION: the listener reached its click').toBe(true);
+
+      await expect(page.locator('#fab-belt-config')).toHaveCount(0);
+      await page.waitForTimeout(500);
+      expect(
+        runPacesSince(h, sentAtArm),
+        'a pace Apply clicked on the frame a keyframe reminted the selected belt handle sends no run-pace frame',
+      ).toEqual([]);
+      await expectRenderAlive(page, h, tick + 2, 'after the Apply on the keyframe frame');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
   });
 });
 
@@ -1241,8 +1299,8 @@ test.describe('a belt pace Apply clicked between a keyframe and React commit (CR
 //    Configure naming handle 1, which is B now.
 //
 // App now keys both panels on a SELECTION EPOCH (`selectionEpoch.ts`) and gates their
-// sends on it. Each test has a positive control that makes the same moves where the
-// defect cannot happen, so a broken harness cannot pass as a green.
+// sends on it. Each test runs, as its first step, a positive control that makes the same
+// moves where the defect cannot happen, so a broken harness cannot pass as a green.
 
 /** The read-only belt selection hook, next to `selectedNode()`. */
 async function selectedBelt(page: Page): Promise<number | null> {
@@ -1360,33 +1418,43 @@ async function reselectFacts(page: Page): Promise<ReselectFacts> {
 const LABEL_OTHER_CONFIG = { kind: 'Label', text: 'Other', colour: 0, w: 3, h: 1 };
 
 test.describe('a reselect of the reminted handle gets the new node its own panel (CR-01, T-76-44)', () => {
-  for (const onKeyframeFrame of [false, true]) {
-    const title = onKeyframeFrame
-      ? 'a label selected on the keyframe frame, on the handle the edited label had, shows its own words and sends nothing'
-      : 'positive control: the same label selected after React committed shows its own words and sends nothing';
-    test(title, async ({ page }) => {
-      const errors: string[] = [];
-      page.on('pageerror', (e) => errors.push(`${e.message}\n${e.stack ?? '(no stack)'}`));
-      let afterKeyframe = false;
-      const h = await mockRenderSocket(page, {
-        answerQuery: (verb) =>
-          verb === 'machine_config' ? (afterKeyframe ? LABEL_OTHER_CONFIG : LABEL_CONFIG) : undefined,
-      });
-      await recordSockets(page);
-      await page.goto('/');
-      await waitForChrome(page);
-      await h.connected;
-      h.inject(buildPacket({ tick: 1, nodes: LABEL_BOARD }));
-      // The model counts the Source and not the label (plan 77-04), at this packet's tick 1, which
+  test('a label selected on the keyframe frame, on the handle the edited label had, shows its own words and sends nothing', async ({
+    page,
+  }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(`${e.message}\n${e.stack ?? '(no stack)'}`));
+    let afterKeyframe = false;
+    const h = await mockRenderSocket(page, {
+      answerQuery: (verb) =>
+        verb === 'machine_config' ? (afterKeyframe ? LABEL_OTHER_CONFIG : LABEL_CONFIG) : undefined,
+    });
+    await recordSockets(page);
+    await page.goto('/');
+    await waitForChrome(page);
+    await h.connected;
+
+    // One leg on a fresh board injected at `tick`: edit the label, let a keyframe put the
+    // other label on its handle, and select that label after React committed (the control)
+    // or inside the keyframe's dispatch. Returns the last tick it injected.
+    const leg = async (onKeyframeFrame: boolean, tick: number): Promise<number> => {
+      afterKeyframe = false;
+      h.inject(buildPacket({ tick, nodes: LABEL_BOARD }));
+      // The model counts the Source and not the label (plan 77-04), at this packet's tick, which
       // carries both nodes; the toolbar's tick says the chrome drew it (plan 91-02).
-      await waitForBoard(page, { machines: 1, tick: 1 });
+      await waitForBoard(page, { machines: 1, tick });
+      await expect
+        .poll(() => selectedNode(page), { message: 'PRECONDITION: nothing is selected on the fresh board' })
+        .toBeNull();
+      const text = page.locator('#fab-label-text');
+      await expect(text, 'PRECONDITION: no label panel is mounted').toHaveCount(0);
 
       const at = await screenCellCentre(page, 12, 8);
       await page.mouse.move(at.x, at.y);
       await page.mouse.down();
       await page.mouse.up();
       await expect.poll(() => selectedNode(page)).toBe(1);
-      const text = page.locator('#fab-label-text');
       await expect(text, 'PRECONDITION: the label panel loaded its words').toHaveValue('Before');
       await text.fill('After');
       await expect(
@@ -1398,7 +1466,7 @@ test.describe('a reselect of the reminted handle gets the new node its own panel
       const other = await screenCellCentre(page, 5, 14);
       if (onKeyframeFrame) await armCanvasClickInBetween(page, other, '#fab-label-text');
       afterKeyframe = true;
-      h.inject(buildPacket({ tick: 2, full: true, nodes: LABEL_REMINTED }));
+      h.inject(buildPacket({ tick: tick + 1, full: true, nodes: LABEL_REMINTED }));
       if (onKeyframeFrame) {
         const facts = await reselectFacts(page);
         expect(
@@ -1431,18 +1499,33 @@ test.describe('a reselect of the reminted handle gets the new node its own panel
         configuresSince(h, sentAt),
         'no Configure carrying the old label\'s buffer is sent to handle 1',
       ).toEqual([]);
-      await expectRenderAlive(page, h, 2, 'after the reselect');
+      const last = await expectRenderAlive(page, h, tick + 1, 'after the reselect');
       expect(errors, 'no uncaught page error').toEqual([]);
-    });
-  }
+      return last;
+    };
 
-  for (const onKeyframeFrame of [false, true]) {
-    const title = onKeyframeFrame
-      ? 'a belt selected on the keyframe frame, on the handle the edited belt had, shows its own pace and sends nothing'
-      : 'positive control: the same belt selected after React committed shows its own pace and sends nothing';
-    test(title, async ({ page }) => {
-      const errors: string[] = [];
-      const { h } = await bootAndPressPace(page, errors);
+    let tick = 1;
+    await test.step('positive control: the same label selected after React committed shows its own words and sends nothing', async () => {
+      tick = await leg(false, tick);
+    });
+    await test.step('a label selected on the keyframe frame, on the handle the edited label had, shows its own words and sends nothing', async () => {
+      await leg(true, tick + 1);
+    });
+  });
+
+  test('a belt selected on the keyframe frame, on the handle the edited belt had, shows its own pace and sends nothing', async ({
+    page,
+  }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
+    const errors: string[] = [];
+    const h = await bootPace(page, errors);
+
+    // One leg on a fresh board injected at `tick`: press a pace on belt 12, let a keyframe
+    // put the other belt on its handle, and select that belt after React committed (the
+    // control) or inside the keyframe's dispatch. Returns the last tick it injected.
+    const leg = async (onKeyframeFrame: boolean, tick: number): Promise<number> => {
+      await pressPace(page, h, tick);
       const pressed = page
         .getByRole('group', { name: 'Belt pace' })
         .getByRole('button', { name: '50 px per second', exact: true });
@@ -1454,7 +1537,7 @@ test.describe('a reselect of the reminted handle gets the new node its own panel
       // The other belt, which the keyframe puts on handle 12 on row 10.
       const other = await screenCellCentre(page, 15, 10);
       if (onKeyframeFrame) await armCanvasClickInBetween(page, other, '#fab-belt-config');
-      h.inject(buildPacket({ tick: 2, full: true, belts: [PACE_BELT_REMINTED] }));
+      h.inject(buildPacket({ tick: tick + 1, full: true, belts: [PACE_BELT_REMINTED] }));
       if (onKeyframeFrame) {
         const facts = await reselectFacts(page);
         expect(
@@ -1489,10 +1572,19 @@ test.describe('a reselect of the reminted handle gets the new node its own panel
         runPacesSince(h, sentAt),
         'no run-pace frame carrying the old belt\'s pressed pace is sent',
       ).toEqual([]);
-      await expectRenderAlive(page, h, 2, 'after the belt reselect');
+      const last = await expectRenderAlive(page, h, tick + 1, 'after the belt reselect');
       expect(errors, 'no uncaught page error').toEqual([]);
+      return last;
+    };
+
+    let tick = 1;
+    await test.step('positive control: the same belt selected after React committed shows its own pace and sends nothing', async () => {
+      tick = await leg(false, tick);
     });
-  }
+    await test.step('a belt selected on the keyframe frame, on the handle the edited belt had, shows its own pace and sends nothing', async () => {
+      await leg(true, tick + 1);
+    });
+  });
 });
 
 // ---- a Factory Apply whose validate is in flight across a keyframe ---------------------
@@ -1565,11 +1657,10 @@ function factoryConfiguresSince(h: Harness, from: number): { node?: number; carr
 }
 
 /**
- * Boot the real App with `machine_config` answered and `validate_factory_js` HELD, inject
- * Factory A on handle 1 at (10,8) and Factory B on handle 2 at (20,8), select A, append
- * `FACTORY_A_EDIT` to its source and click Apply, so the Apply waits on validate.
+ * Boot the real App with `machine_config` answered and `validate_factory_js` HELD, and
+ * return the harness. The board goes in with `applyFactoryA`.
  */
-async function bootAndApplyFactoryA(page: Page, errors: string[]): Promise<Harness> {
+async function bootFactories(page: Page, errors: string[]): Promise<Harness> {
   page.on('pageerror', (e) => errors.push(`${e.message}\n${e.stack ?? '(no stack)'}`));
   const h = await mockRenderSocket(page, {
     // validate_factory_js is not answered here: the test answers it when it chooses.
@@ -1580,8 +1671,23 @@ async function bootAndApplyFactoryA(page: Page, errors: string[]): Promise<Harne
   await page.goto('/');
   await waitForChrome(page);
   await h.connected;
-  h.inject(buildPacket({ tick: 1, nodes: [factoryAt(1, 10), factoryAt(2, 20)] }));
-  await waitForBoard(page, { machines: 2 });
+  return h;
+}
+
+/**
+ * Inject Factory A on handle 1 at (10,8) and Factory B on handle 2 at (20,8) as a keyframe
+ * at `tick`, which also clears a selection an earlier step left. Select A, append
+ * `FACTORY_A_EDIT` to its source and click Apply, so the Apply waits on validate. Returns
+ * the number of frames sent before the Apply.
+ */
+async function applyFactoryA(page: Page, h: Harness, tick: number): Promise<number> {
+  h.inject(buildPacket({ tick, nodes: [factoryAt(1, 10), factoryAt(2, 20)] }));
+  await waitForBoard(page, { machines: 2, tick });
+  await expect
+    .poll(() => selectedNode(page), { message: 'PRECONDITION: nothing is selected on the fresh board' })
+    .toBeNull();
+  await expect(page.locator('.cm-content'), 'PRECONDITION: no source editor is mounted').toHaveCount(0);
+  const sentAtApply = h.sent.length;
 
   const at = await screenCellCentre(page, 11, 9);
   await page.mouse.move(at.x, at.y);
@@ -1608,55 +1714,59 @@ async function bootAndApplyFactoryA(page: Page, errors: string[]): Promise<Harne
     )
     .toBe(1);
   expect(
-    factoryConfiguresSince(h, 0),
+    factoryConfiguresSince(h, sentAtApply),
     'PRECONDITION: nothing was sent before validate answered',
   ).toEqual([]);
-  return h;
+  return sentAtApply;
 }
 
 test.describe('a Factory Apply whose validate is in flight across a keyframe (CR-01, T-76-44)', () => {
-  test('positive control: validate answers with Factory A still selected, one Configure for handle 1 carrying the edit', async ({
-    page,
-  }) => {
-    const errors: string[] = [];
-    const h = await bootAndApplyFactoryA(page, errors);
-    expect(await answerValidates(page), 'PRECONDITION: one validate was answered').toBe(1);
-    await expect.poll(() => factoryConfiguresSince(h, 0).length).toBe(1);
-    await page.waitForTimeout(500);
-    expect(
-      factoryConfiguresSince(h, 0),
-      'POSITIVE CONTROL: the Apply sends exactly one Configure, naming handle 1, carrying the edit',
-    ).toEqual([{ node: 1, carriesEdit: true }]);
-    await expectRenderAlive(page, h, 1, 'after the Apply');
-    expect(errors, 'no uncaught page error').toEqual([]);
-  });
-
   test('a keyframe remints handle 1 onto Factory B and the user selects B before validate answers: nothing is sent', async ({
     page,
   }) => {
+    // Two parts, 30 s each by default: the positive control, then the check it protects.
+    test.setTimeout(60_000);
     const errors: string[] = [];
-    const h = await bootAndApplyFactoryA(page, errors);
-    // Undo-shaped: handle 1 now names Factory B at (20,8), and A moved to handle 2.
-    h.inject(buildPacket({ tick: 2, full: true, nodes: [factoryAt(1, 20), factoryAt(2, 10)] }));
-    await expect.poll(() => selectedNode(page)).toBeNull();
-    await expect(page.locator('.cm-content'), 'PRECONDITION: Factory A\'s panel unmounted').toHaveCount(0);
+    const h = await bootFactories(page, errors);
+    let tick = 1;
 
-    // The user selects Factory B, which now sits on handle 1.
-    const b = await screenCellCentre(page, 21, 9);
-    await page.mouse.move(b.x, b.y);
-    await page.mouse.down();
-    await page.mouse.up();
-    await expect.poll(() => selectedNode(page), { message: 'PRECONDITION: B is selected on handle 1' }).toBe(1);
-    await expect(page.locator('.cm-content'), 'PRECONDITION: B\'s panel mounted').toBeVisible();
+    await test.step('positive control: validate answers with Factory A still selected, one Configure for handle 1 carrying the edit', async () => {
+      const sentAtApply = await applyFactoryA(page, h, tick);
+      expect(await answerValidates(page), 'PRECONDITION: one validate was answered').toBe(1);
+      await expect.poll(() => factoryConfiguresSince(h, sentAtApply).length).toBe(1);
+      await page.waitForTimeout(500);
+      expect(
+        factoryConfiguresSince(h, sentAtApply),
+        'POSITIVE CONTROL: the Apply sends exactly one Configure, naming handle 1, carrying the edit',
+      ).toEqual([{ node: 1, carriesEdit: true }]);
+      tick = await expectRenderAlive(page, h, tick, 'after the Apply');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
 
-    expect(await answerValidates(page), 'PRECONDITION: the held validate was answered').toBe(1);
-    await page.waitForTimeout(500);
-    expect(
-      factoryConfiguresSince(h, 0),
-      'Factory A\'s Apply, validating when the keyframe landed, sends no Configure onto Factory B on handle 1',
-    ).toEqual([]);
-    await expectRenderAlive(page, h, 2, 'after validate answered');
-    expect(errors, 'no uncaught page error').toEqual([]);
+    await test.step('a keyframe remints handle 1 onto Factory B and the user selects B before validate answers: nothing is sent', async () => {
+      const sentAtApply = await applyFactoryA(page, h, tick + 1);
+      // Undo-shaped: handle 1 now names Factory B at (20,8), and A moved to handle 2.
+      h.inject(buildPacket({ tick: tick + 2, full: true, nodes: [factoryAt(1, 20), factoryAt(2, 10)] }));
+      await expect.poll(() => selectedNode(page)).toBeNull();
+      await expect(page.locator('.cm-content'), 'PRECONDITION: Factory A\'s panel unmounted').toHaveCount(0);
+
+      // The user selects Factory B, which now sits on handle 1.
+      const b = await screenCellCentre(page, 21, 9);
+      await page.mouse.move(b.x, b.y);
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect.poll(() => selectedNode(page), { message: 'PRECONDITION: B is selected on handle 1' }).toBe(1);
+      await expect(page.locator('.cm-content'), 'PRECONDITION: B\'s panel mounted').toBeVisible();
+
+      expect(await answerValidates(page), 'PRECONDITION: the held validate was answered').toBe(1);
+      await page.waitForTimeout(500);
+      expect(
+        factoryConfiguresSince(h, sentAtApply),
+        'Factory A\'s Apply, validating when the keyframe landed, sends no Configure onto Factory B on handle 1',
+      ).toEqual([]);
+      await expectRenderAlive(page, h, tick + 2, 'after validate answered');
+      expect(errors, 'no uncaught page error').toEqual([]);
+    });
   });
 });
 

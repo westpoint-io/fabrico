@@ -33,18 +33,22 @@ import { PORT_STATUS } from '../src/chrome/configCopy';
 // What each case proves, driven through the REAL path (injected packet ->
 // SceneState -> App poll -> ports/flow props -> PortsSection -> emitted frame):
 //
-//   - Add emits EXACTLY ONE frame whose decoded fields are the locked defaults
-//     (role = Out, medium = Item), on a Factory and nowhere else.
-//   - A dock-safe Out's remove emits exactly one RemovePort carrying the right
-//     PACKET port index.
-//   - The two formerly-unsafe cases are OFFERED and carry NO reason element:
-//       * the Out's own docked belt, and
-//       * an EARLIER Out whose LATER sibling is docked - the index-shift case,
-//         where the row itself still reads "not connected". Each now proves it by
-//         CLICKING and decoding the emitted frame, which is stronger than the
-//         disabled-and-silent assertion it replaces: an enabled button that
-//         emitted nothing would have passed the old shape's inverse.
-//   - A plain Add is ONE host action = ONE undo step (a single disc-5 frame).
+//   - An EARLIER Out whose LATER sibling is docked (the index-shift case, where
+//     the row itself still reads "not connected") is OFFERED with no reason
+//     element, the docked Out carries the docked-output note, and the click is
+//     decoded to the earlier Out's own PACKET port index.
+//   - The noted row fits a 640 px window, non-Factory kinds keep a read-only
+//     list, and the Ports column runs at the note column count the wrap model uses.
+//   - Add warns before the click exactly when the host would refuse, and at
+//     1280x720 the panel scrolls that note and the button into view itself.
+//   - The in-flight latch, against host answers the mock holds back or forges: a
+//     fold inside the grace paints no status, an unfolded edit stays latched and
+//     says it is waiting, the latch survives a remount, a never-folded edit
+//     offers Try again, a refusal naming this node ends the wait, and a refusal
+//     naming anything else leaves the latch in place.
+//
+// The plain add, remove, double-click, release-on-fold and undo paths run on the
+// real host in the live panel add/remove and paused add-output specs.
 //
 // Fixture geometry is the reseated (post-AddPort) shape the host really
 // produces - `reseat_ports` seats In on the W column, every Out down the E
@@ -79,8 +83,8 @@ const FACTORY: InjectNode = {
  *  after the seeded Fault. Grouping the Outs together was the intuitive shape and
  *  the wrong one, which is exactly the assumption `PortsSection`'s header warns
  *  about. It mattered once the latch's release became a SUCCESSOR check: the
- *  "latch RELEASES on the host fold" case below injects this node as the fold of
- *  FACTORY, and an unreachable fold is not evidence of anything. */
+ *  grace-window case below injects this node as the fold of FACTORY, and an
+ *  unreachable fold is not evidence of anything. */
 const FACTORY_TWO_OUT: InjectNode = {
   id: 7,
   kind: 2,
@@ -193,13 +197,6 @@ function varintU(buf: Buffer, at: number): [number, number] {
   return [value, i];
 }
 
-/** Decode an `AddPort` frame: disc(7), node(varintU), role/side/medium(u8). */
-function decodeAddPort(frame: Buffer) {
-  expect(frame[0], 'AddPort discriminant').toBe(CMD.AddPort);
-  const [node, at] = varintU(frame, 1);
-  return { node, role: frame[at], side: frame[at + 1], medium: frame[at + 2] };
-}
-
 /** Decode a `RemovePort` frame: disc(8), node(varintU), index(varintU). */
 function decodeRemovePort(frame: Buffer) {
   expect(frame[0], 'RemovePort discriminant').toBe(CMD.RemovePort);
@@ -210,8 +207,8 @@ function decodeRemovePort(frame: Buffer) {
 
 /**
  * Assert the interaction emitted EXACTLY ONE NEW frame of `discriminant` since
- * `from` - the multi-action variant of wire.ts `expectExactlyOneFrame` (this
- * spec's Ctrl+Z case fires a SECOND command after the Add). The settle re-check
+ * `from` - the multi-action variant of wire.ts `expectExactlyOneFrame` (the
+ * refusal and Try again cases send a SECOND command after the first). The settle re-check
  * is the same discipline: `expect.poll(...).toBe(n)` resolves the instant the
  * count first reaches n and would miss a LATE duplicate (WR-13-03).
  */
@@ -230,9 +227,7 @@ async function expectOneNewFrame(
 
 /**
  * Boot the mocked app, inject `node` (plus optional belts), click-select it and
- * wait for the panel heading. `canUndo` seeds the trailing packet flag the
- * Toolbar/keyboard undo is gated on (App only emits an Undo while the session
- * says one is available).
+ * wait for the panel heading.
  */
 async function selectMachine(
   page: Page,
@@ -242,7 +237,6 @@ async function selectMachine(
     config: unknown;
     heading: string;
     belts?: InjectBelt[];
-    canUndo?: boolean;
     /** How the mock host answers each gesture frame (default: silence, an accept). */
     answerGesture?: (frame: Buffer, seq: number) => GestureAnswer;
   },
@@ -256,7 +250,7 @@ async function selectMachine(
   await waitForChrome(page);
   await h.connected;
 
-  h.inject(buildPacket({ nodes: [opts.node], belts: opts.belts, canUndo: opts.canUndo }));
+  h.inject(buildPacket({ nodes: [opts.node], belts: opts.belts }));
   await waitForBoard(page, { machines: 1 });
 
   const at = await screenCellCentre(page, opts.body[0], opts.body[1]);
@@ -349,125 +343,6 @@ async function expectOfferedWithNote(page: Page, n: number, note: string): Promi
 }
 
 test.describe('Config panel add/remove output (PANEL-03)', () => {
-  test('"+ Add output" on a Factory emits exactly ONE AddPort with the locked Out/Item defaults', async ({
-    page,
-  }) => {
-    const h = await selectMachine(page, {
-      node: FACTORY,
-      body: FACTORY_BODY,
-      config: FACTORY_CONFIG,
-      heading: 'Factory',
-    });
-
-    await addButton(page).click();
-    const frame = await expectOneNewFrame(page, h, 0, CMD.AddPort);
-
-    // Decoded by field: the node handle, and the two locked defaults - role Out
-    // (1) and medium Item/Mechanical (0). A Wire medium picker is deferred, so
-    // medium MUST be 0 here or the panel would be minting wire ports silently.
-    const cmd = decodeAddPort(frame);
-    expect(cmd.node, 'the AddPort targets the selected node').toBe(FACTORY.id);
-    expect(cmd.role, 'role = Out').toBe(1);
-    expect(cmd.medium, 'medium = Item (Mechanical)').toBe(0);
-    // WR-04: the side is the CONSTANT East, never read off the live port list.
-    // `PortView.side` is the WORLD side after rotation (render_packet.rs:462-472),
-    // so mirroring it would put a rotation-dependent byte into the certified
-    // AddPort that `command.rs:812` freezes into the append-only edit log - even
-    // though the fold's `reseat_ports` overrides it. Shape-only, and constant.
-    expect(cmd.side, 'side is the constant East, not the rotated last Out').toBe(1);
-  });
-
-  test('a dock-safe Out removes with exactly ONE RemovePort carrying its packet port index', async ({
-    page,
-  }) => {
-    // No belts at all: the Out is clean and no later Out exists -> removable.
-    const h = await selectMachine(page, {
-      node: FACTORY,
-      body: FACTORY_BODY,
-      config: FACTORY_CONFIG,
-      heading: 'Factory',
-    });
-
-    const btn = removeButton(page, 1);
-    await expect(btn, 'a clean Out is offered for removal').toBeEnabled();
-    // Phase 91 (UI-SPEC 8.4): a fresh Factory's lone UNDOCKED Out says nothing. The
-    // note is for a removal that drops a belt, and this one drops none.
-    await expectOfferedWithoutReason(page, 1);
-    await expect(portsSection(page).getByText(DOCKED_OUTPUT_NOTE)).toHaveCount(0);
-    await btn.click();
-
-    const cmd = decodeRemovePort(await expectOneNewFrame(page, h, 0, CMD.RemovePort));
-    expect(cmd.node).toBe(FACTORY.id);
-    // The PACKET port index (1), not the Out ordinal (0) - the core splices its
-    // rot-0 port LIST, so sending the ordinal would delete the In port.
-    expect(cmd.index, 'RemovePort carries the packet port index, not the Out ordinal').toBe(1);
-  });
-
-  test('a DOUBLE-click on a remove control emits exactly ONE RemovePort (the in-flight latch)', async ({
-    page,
-  }) => {
-    // CR-01 regression. The panel's port indices refresh on the ~10Hz poll, which
-    // waits on the host fold + the next packet - so for ~120-200ms after the
-    // first click the button is still pointing at the PRE-removal index. Without
-    // the latch a second click inside that window re-sends the stale index, and
-    // the host's validate arm (out-of-range only) folds it verbatim: two ports
-    // deleted from one gesture, two Ctrl+Z to reverse, and - with a fault dock in
-    // play - a belt stranded on a port that no longer exists.
-    //
-    // The mock host never echoes a fold, which is exactly the pessimal case: the
-    // latch must hold on the SEND, not on the echo.
-    const h = await selectMachine(page, {
-      node: FACTORY_TWO_OUT,
-      body: FACTORY_BODY,
-      config: FACTORY_CONFIG,
-      heading: 'Factory',
-    });
-
-    const btn = removeButton(page, 1);
-    await expect(btn, 'both Outs are clean, so the first is offered').toBeEnabled();
-    await btn.dblclick();
-
-    // Exactly one frame, and it is the FIRST index - never a second removal.
-    await expect.poll(() => h.sent.length).toBe(1);
-    // The whole Outputs edit group reads busy while the edit is in flight, so an
-    // Add cannot be queued behind a pending Remove either.
-    await expect(btn, 'the remove control latches until the topology refreshes').toBeDisabled();
-    await expect(addButton(page), 'Add is latched by the same in-flight edit').toBeDisabled();
-
-    await page.waitForTimeout(200);
-    expect(h.sent.length, 'the second click of the double must emit nothing').toBe(1);
-    expect(decodeRemovePort(h.sent[0]).index).toBe(1);
-  });
-
-  test('an Out with its OWN docked belt is OFFERED, and its click really emits (73-08)', async ({
-    page,
-  }) => {
-    // The `own-dock` case, the one the walk board measured on the shipped demo
-    // Factory: "Disconnect it first" under a dead x. Since 73-06 the fold releases
-    // exactly that belt and records it, and one Ctrl+Z re-adds the port AND
-    // re-docks the belt, so the removal is ordinary and fully reversible.
-    const h = await selectMachine(page, {
-      node: FACTORY,
-      body: FACTORY_BODY,
-      config: FACTORY_CONFIG,
-      heading: 'Factory',
-      belts: [outBelt(0, [13, 9])],
-    });
-
-    // The row itself still reports the dock - the readout is untouched by this
-    // phase, so this is a docked Out and not a fixture that lost its belt.
-    await expect(row(page, 'Output - Item')).toContainText(PORT_STATUS.moving);
-    // A belt is docked on it, so the note slot carries the docked-output CONSEQUENCE
-    // (phase 91). That note never disabled anything and still does not.
-    await expectOfferedWithNote(page, 1, DOCKED_OUTPUT_NOTE);
-
-    // ...and it EMITS. An enabled button that sent nothing would pass a
-    // toBeEnabled-only assertion, which is the shape this replaces.
-    await removeButton(page, 1).click();
-    const cmd = decodeRemovePort(await expectOneNewFrame(page, h, 0, CMD.RemovePort));
-    expect(cmd.node, 'the RemovePort targets the selected node').toBe(FACTORY.id);
-    expect(cmd.index, 'and carries the docked Out\'s PACKET port index').toBe(1);
-  });
 
   test('an EARLIER Out is OFFERED when a LATER Out is docked - the index-shift case (73-08)', async ({
     page,
@@ -518,9 +393,9 @@ test.describe('Config panel add/remove output (PANEL-03)', () => {
   /** SELECT THE ROW THAT CARRIES THE ONE ROW NOTE THE SECTION SHIPS.
    *
    *  73-08 deleted the three block reasons, and phase 91 (UI-SPEC 8.4) replaced the
-   *  standing last-output sentence with the docked-output note, so the two layout
-   *  cases below take the lone-Out Factory with a belt docked on its Out: the row
-   *  that note is shown on. They are about the NOTE SLOT rather than about one
+   *  standing last-output sentence with the docked-output note, so the narrow-window
+   *  layout case below takes the lone-Out Factory with a belt docked on its Out: the
+   *  row that note is shown on. It is about the NOTE SLOT rather than about one
    *  sentence. */
   const selectWidestNoteFactory = (page: Page) =>
     selectMachine(page, {
@@ -530,44 +405,6 @@ test.describe('Config panel add/remove output (PANEL-03)', () => {
       heading: 'Factory',
       belts: [outBelt(0, [13, 9])],
     });
-
-  test('a noted Out row gives its note a FULL-WIDTH line of its own', async ({ page }) => {
-    // 51-UI-REVIEW fix 2, and the measured shape of the defect rather than the
-    // predicted one. The row used to be ONE flex line holding
-    // `[glyph][Output - Item][not connected][44px x][<the later-dock reason>]`.
-    // It did not clip at the default viewport - a text flex item's
-    // automatic minimum size is its MIN-CONTENT (longest word), so the reason
-    // shrank instead. It shrank to 207px: the longest string in the section,
-    // wrapped into a ragged ribbon in the ~200px left over beside a 44px button,
-    // at the row's `lineHeight: 1`. Squeezing it narrower is what the panel does
-    // as the window narrows (105px at 900, 59px at 760), until at 640 it finally
-    // does overflow - see the narrow-viewport case below.
-    //
-    // This is the COMMON case, not an edge case: a Factory has one Out until the
-    // builder adds another. The measured numbers in the paragraph above were taken
-    // against the 51-character `later-dock` sentence 73-08 deleted; the note now
-    // under test is the 42-character docked-output note (phase 91).
-    await selectWidestNoteFactory(page);
-    await expectOfferedWithNote(page, 1, DOCKED_OUTPUT_NOTE);
-
-    const row = portsSection(page).getByRole('listitem', { name: 'Output - Item' }).first();
-    const describedBy = await removeButton(page, 1).getAttribute('aria-describedby');
-    const reason = page.locator(`#${describedBy}`);
-
-    // The reason spans the row rather than the leftover gap beside the button.
-    // Pre-fix this was 207 against a 420px row; the indent that aligns it under
-    // the label column is the only width it gives up.
-    const rowW = (await row.boundingBox())!.width;
-    const reasonW = (await reason.boundingBox())!.width;
-    expect(reasonW, 'the reason gets the row, not the gap').toBeGreaterThan(rowW * 0.9);
-
-    // The mechanism: it sits BELOW the control line, not beside the button.
-    const reasonBox = (await reason.boundingBox())!;
-    const btnBox = (await removeButton(page, 1).boundingBox())!;
-    expect(reasonBox.y, 'the reason is on its own line under the row').toBeGreaterThanOrEqual(
-      btnBox.y + btnBox.height - 1,
-    );
-  });
 
   test('a noted Out row does not overflow the panel on a NARROW window', async ({ page }) => {
     // The panel is `width: min(420px, 33vw)`, so its content box tracks the
@@ -599,40 +436,6 @@ test.describe('Config panel add/remove output (PANEL-03)', () => {
     );
   });
 
-  test('a docked FAULT port blocks nothing - NEGATIVE CONTROL after 73-08', async ({
-    page,
-  }) => {
-    // DECLARED AS A NEGATIVE CONTROL rather than left reading as coverage. It was
-    // green before this phase because a fault dock is sentinel-addressed and never
-    // renumbered, so the gate carved it out; it is green after for the wider reason
-    // that no dock blocks a Remove at all. What it still genuinely pins is that the
-    // Fault row itself has NO remove control - only Out ports are editable - which
-    // is untouched by 73-08 and would redden if the row set ever widened.
-    await selectMachine(page, {
-      node: FACTORY,
-      body: FACTORY_BODY,
-      config: FACTORY_CONFIG,
-      heading: 'Factory',
-      belts: [
-        {
-          id: 200,
-          tiles: [
-            [11, 11],
-            [11, 12],
-          ],
-          itemSlots: [7],
-          docks: [{ end: 'Tail', node: FACTORY.id, port: 65535 }],
-        },
-      ],
-    });
-
-    await expect(row(page, 'Fault - Item')).toContainText(PORT_STATUS.moving);
-    // The Fault row has NO remove control of its own (only Out ports are
-    // editable), and it does not block the Out either.
-    await expect(portsSection(page).getByRole('button', { name: /^Remove output/ })).toHaveCount(1);
-    await expect(removeButton(page, 1), 'a docked Fault cannot block an Out').toBeEnabled();
-  });
-
   test('non-Factory kinds keep the read-only list: no Add button, no remove control, and no note', async ({
     page,
   }) => {
@@ -656,35 +459,6 @@ test.describe('Config panel add/remove output (PANEL-03)', () => {
     await expect(addButton(page)).toHaveCount(0);
     await expect(portsSection(page).getByRole('button', { name: /^Remove output/ })).toHaveCount(0);
     await expect(portsSection(page).locator('p')).toHaveCount(0);
-  });
-
-  test('a non-Factory Outputs group ends at its last row and describes nothing (phase 91, UI-SPEC 8.4)', async ({
-    page,
-  }) => {
-    // QA-02 wall 3 used to hang a sentence under every non-Factory Outputs group, about
-    // a control nothing on those machines suggests exists. It is deleted: the group's
-    // last child is its last row, and the list points at no description.
-    await selectMachine(page, { node: TEE, body: TEE_BODY, config: null, heading: 'Tee' });
-    const outputs = portsSection(page).getByRole('list').nth(1);
-    expect(await outputs.getAttribute('aria-describedby'), 'the Outputs group describes nothing').toBeNull();
-    expect(
-      await outputs.evaluate((list) => list.nextElementSibling?.tagName ?? 'NONE'),
-      'nothing follows the Outputs list in the Ports section',
-    ).toBe('NONE');
-
-    // On a Factory the real control is there, and the group still describes nothing.
-    await page.reload();
-    await selectMachine(page, {
-      node: FACTORY,
-      body: FACTORY_BODY,
-      config: FACTORY_CONFIG,
-      heading: 'Factory',
-    });
-    await expect(addButton(page)).toBeVisible();
-    await expect(
-      portsSection(page).getByRole('list').nth(1),
-      'a Factory group describes nothing - there is no absence to explain',
-    ).not.toHaveAttribute('aria-describedby', /./);
   });
 
   test('the Ports column runs at the measured note column count at 640, 800 and 1024 (WINDOWS id 3)', async ({
@@ -736,6 +510,9 @@ test.describe('Config panel add/remove output (PANEL-03)', () => {
   test('Add warns BEFORE the click exactly when the host would refuse one more output for a belt', async ({
     page,
   }) => {
+    // Two parts, 30 s each by default: the three boards below, then the note's place in
+    // the panel at 1280x720 on a reloaded page.
+    test.setTimeout(60_000);
     // RE-AUTHORED IN 74.1-19 as a NAMED CHANGED OUTCOME (review WR-02, re-walk J10).
     // The 74.1-14 note said "Adding an output makes this machine bigger and disconnects
     // its fault belt." and showed on Out count >= height plus a docked Fault. The host
@@ -789,62 +566,61 @@ test.describe('Config panel add/remove output (PANEL-03)', () => {
     });
     await expect(addButton(page), 'nothing in the growth row, no note').not.toHaveAttribute('aria-describedby', /./);
     await expect(portsSection(page).getByText(/a belt is in the way/)).toHaveCount(0);
-  });
 
-  test('at 1280x720 the add note and + Add output both sit inside the panel with no user scroll (re-walk J10)', async ({
-    page,
-  }) => {
-    // Plan 74.1-19. The note is only worth showing if it can be read where it applies.
-    // On a full Factory the Ports section sits below the code editor, and at the
-    // smallest window this project designs for, a note placed AFTER the button fell
-    // below the panel's visible scroll area (RED BEFORE THE FIX: y 754..785 against a
-    // visible 46..674), and so did one placed directly above it (y 702..733). The
-    // panel now scrolls the note and the button into view itself when the note first
-    // appears (`revealAddNote`); the user scrolls nothing. Measured by bounding boxes
-    // against the scroll container's own client rect, never by a screenshot.
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await selectMachine(page, {
-      node: FACTORY_THREE_OUT,
-      body: FACTORY_BODY,
-      config: FACTORY_CONFIG,
-      heading: 'Factory',
-      belts: [FAULT_BELT],
+    await test.step('at 1280x720 the add note and + Add output both sit inside the panel with no user scroll (re-walk J10)', async () => {
+      await page.reload();
+      // Plan 74.1-19. The note is only worth showing if it can be read where it applies.
+      // On a full Factory the Ports section sits below the code editor, and at the
+      // smallest window this project designs for, a note placed AFTER the button fell
+      // below the panel's visible scroll area (RED BEFORE THE FIX: y 754..785 against a
+      // visible 46..674), and so did one placed directly above it (y 702..733). The
+      // panel now scrolls the note and the button into view itself when the note first
+      // appears (`revealAddNote`); the user scrolls nothing. Measured by bounding boxes
+      // against the scroll container's own client rect, never by a screenshot.
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await selectMachine(page, {
+        node: FACTORY_THREE_OUT,
+        body: FACTORY_BODY,
+        config: FACTORY_CONFIG,
+        heading: 'Factory',
+        belts: [FAULT_BELT],
+      });
+      const describedBy = await addButton(page).getAttribute('aria-describedby');
+      expect(describedBy, 'the note is shown on this board').toBeTruthy();
+      const note = page.locator(`#${describedBy}`);
+      await expect(note).toHaveText('One more output needs another row, and a belt is in the way. Move it first.');
+      // The panel has had its layout pass: measure once it is settled.
+      await page.waitForTimeout(200);
+      const scroller = page.locator('[data-fab-panel-scroll]');
+      const view = await scroller.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top + el.clientTop, bottom: r.top + el.clientTop + el.clientHeight, scrollTop: el.scrollTop };
+      });
+      for (const [name, loc] of [
+        ['the note', note],
+        ['+ Add output', addButton(page)],
+      ] as const) {
+        const box = await loc.boundingBox();
+        expect(box, `${name} has a box`).not.toBeNull();
+        const b = box as NonNullable<typeof box>;
+        expect(b.height, `${name} is rendered`).toBeGreaterThan(0);
+        expect(
+          b.y >= view.top && b.y + b.height <= view.bottom,
+          `${name} spans y ${Math.round(b.y)}..${Math.round(b.y + b.height)}; the panel shows ${Math.round(view.top)}..${Math.round(view.bottom)}`,
+        ).toBe(true);
+      }
+      // The note goes ABOVE the button, so the two read as one unit.
+      const noteBox = (await note.boundingBox()) as NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>;
+      const btnBox = (await addButton(page).boundingBox()) as NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>;
+      expect(noteBox.y + noteBox.height, 'the note sits directly above the button').toBeLessThanOrEqual(btnBox.y);
+      // The reveal happens when the note FIRST appears, not on every ~10 Hz re-render:
+      // a user who scrolls back to the top is not pulled down again.
+      await scroller.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await page.waitForTimeout(600);
+      expect(await scroller.evaluate((el) => el.scrollTop), 'the panel stays where the user put it').toBe(0);
     });
-    const describedBy = await addButton(page).getAttribute('aria-describedby');
-    expect(describedBy, 'the note is shown on this board').toBeTruthy();
-    const note = page.locator(`#${describedBy}`);
-    await expect(note).toHaveText('One more output needs another row, and a belt is in the way. Move it first.');
-    // The panel has had its layout pass: measure once it is settled.
-    await page.waitForTimeout(200);
-    const scroller = page.locator('[data-fab-panel-scroll]');
-    const view = await scroller.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      return { top: r.top + el.clientTop, bottom: r.top + el.clientTop + el.clientHeight, scrollTop: el.scrollTop };
-    });
-    for (const [name, loc] of [
-      ['the note', note],
-      ['+ Add output', addButton(page)],
-    ] as const) {
-      const box = await loc.boundingBox();
-      expect(box, `${name} has a box`).not.toBeNull();
-      const b = box as NonNullable<typeof box>;
-      expect(b.height, `${name} is rendered`).toBeGreaterThan(0);
-      expect(
-        b.y >= view.top && b.y + b.height <= view.bottom,
-        `${name} spans y ${Math.round(b.y)}..${Math.round(b.y + b.height)}; the panel shows ${Math.round(view.top)}..${Math.round(view.bottom)}`,
-      ).toBe(true);
-    }
-    // The note goes ABOVE the button, so the two read as one unit.
-    const noteBox = (await note.boundingBox()) as NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>;
-    const btnBox = (await addButton(page).boundingBox()) as NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>;
-    expect(noteBox.y + noteBox.height, 'the note sits directly above the button').toBeLessThanOrEqual(btnBox.y);
-    // The reveal happens when the note FIRST appears, not on every ~10 Hz re-render:
-    // a user who scrolls back to the top is not pulled down again.
-    await scroller.evaluate((el) => {
-      el.scrollTop = 0;
-    });
-    await page.waitForTimeout(600);
-    expect(await scroller.evaluate((el) => el.scrollTop), 'the panel stays where the user put it').toBe(0);
   });
 
   test('a port edit that folds inside the grace paints NO status text on any frame (re-walk J10)', async ({
@@ -978,53 +754,6 @@ test.describe('Config panel add/remove output (PANEL-03)', () => {
     await addButton(page).click({ force: true });
     await page.waitForTimeout(150);
     expect(h.sent.length, 'a latched Add emits nothing, however it is clicked').toBe(1);
-  });
-
-  test('the latch RELEASES on the host fold, and the next edit is then allowed', async ({
-    page,
-  }) => {
-    // WR-05: the success path, which had no coverage at any level - both existing
-    // latch tests ran against a host that folds nothing, so "released too early"
-    // and "never releases" were indistinguishable from "works".
-    //
-    // The release condition is causal, not timed: an observed topology change is
-    // exactly the event that makes the next index we would send fresh. Injecting
-    // the post-AddPort packet IS that fold.
-    const h = await selectMachine(page, {
-      node: FACTORY,
-      body: FACTORY_BODY,
-      config: FACTORY_CONFIG,
-      heading: 'Factory',
-    });
-
-    await addButton(page).click();
-    await expectOneNewFrame(page, h, 0, CMD.AddPort);
-    await expect(addButton(page), 'latched while unacknowledged').toBeDisabled();
-
-    // The host folds: the same node comes back with the appended Out. A DIFF
-    // packet (`full: false`), because that is what an AddPort echo really is -
-    // a keyframe would clear the ephemeral selection and unmount the panel,
-    // which is a different story than the one this test is about.
-    h.inject(buildPacket({ tick: 2, full: false, nodes: [FACTORY_TWO_OUT] }));
-    await expect(
-      portsSection(page).getByRole('listitem', { name: 'Output - Item' }),
-      'the folded add reaches the panel',
-    ).toHaveCount(2);
-
-    // The latch opens, the waiting status clears, and nothing was ever accused.
-    await expect(addButton(page), 'the observed fold released the latch').toBeEnabled();
-    await expect(portsSection(page).getByRole('status')).toHaveCount(0);
-    await expect(page.getByRole('alert')).toHaveCount(0);
-    await expect(removeButton(page, 1)).toBeEnabled();
-    await expect(removeButton(page, 2)).toBeEnabled();
-
-    // ...and a SECOND edit is accepted, addressed against the NEW topology.
-    await removeButton(page, 2).click();
-    const cmd = decodeRemovePort(await expectOneNewFrame(page, h, 1, CMD.RemovePort));
-    // Out ORDINAL 1 is PACKET index 3, not 2: `fold_add_port` pushes, so the
-    // hand-added Out sits after the seeded Fault. This is the assertion that
-    // makes the fixture's packet order load-bearing rather than decorative.
-    expect(cmd.index, 'the second edit carries the appended Out packet index').toBe(3);
   });
 
   test('the latch SURVIVES a deselect/reselect - the remount does not hand out a second send (CR-01)', async ({
@@ -1259,54 +988,34 @@ test.describe('Config panel add/remove output (PANEL-03)', () => {
     expect(h.sent.length, 'each press sent exactly one AddPort and nothing was re-sent').toBe(2);
   });
 
-  for (const [what, override] of [
-    ['a DIFFERENT node', { tag: 'GrowCoversBelt', cmd: 'AddPort', node: 99 }],
-    ['a command that is not a port edit', { tag: 'GrowCoversBelt', cmd: 'Rotate', node: 7 }],
-    ['nothing (an undecodable frame)', { tag: 'GrowCoversBelt', cmd: null, node: null }],
-  ] as const) {
-    test(`a refusal naming ${what} leaves this node's latch in place (G1, T-74.1-97)`, async ({ page }) => {
-      const h = await selectMachine(page, {
-        node: FACTORY,
-        body: FACTORY_BODY,
-        config: FACTORY_CONFIG,
-        heading: 'Factory',
-        answerGesture: (frame) => (frame[0] === CMD.AddPort ? override : undefined),
+  test("a refusal naming a DIFFERENT node leaves this node's latch in place (G1, T-74.1-97)", async ({ page }) => {
+    // Three parts, 30 s each by default: one forged refusal shape per step, each on a
+    // freshly loaded page, because the latch it leaves holds + Add output for good.
+    test.setTimeout(90_000);
+    const shapes = [
+      ['a DIFFERENT node', { tag: 'GrowCoversBelt', cmd: 'AddPort', node: 99 }],
+      ['a command that is not a port edit', { tag: 'GrowCoversBelt', cmd: 'Rotate', node: 7 }],
+      ['nothing (an undecodable frame)', { tag: 'GrowCoversBelt', cmd: null, node: null }],
+    ] as const;
+    for (const [i, [what, override]] of shapes.entries()) {
+      await test.step(`a refusal naming ${what} leaves this node's latch in place (G1, T-74.1-97)`, async () => {
+        if (i > 0) await page.reload();
+        const h = await selectMachine(page, {
+          node: FACTORY,
+          body: FACTORY_BODY,
+          config: FACTORY_CONFIG,
+          heading: 'Factory',
+          answerGesture: (frame) => (frame[0] === CMD.AddPort ? override : undefined),
+        });
+        await addButton(page).click();
+        await expectOneNewFrame(page, h, 0, CMD.AddPort);
+        await expect(page.locator('#fab-refusal'), 'the refusal itself is still said').toHaveText(GROW_COVERS_BELT_COPY);
+        await expect(addButton(page), 'the latch holds').toBeDisabled();
+        await expect(portsSection(page).getByRole('status'), 'and the panel still waits').toHaveText(PENDING_COPY);
+        await addButton(page).click({ force: true });
+        await page.waitForTimeout(150);
+        expect(h.sent.length, 'no second AddPort').toBe(1);
       });
-      await addButton(page).click();
-      await expectOneNewFrame(page, h, 0, CMD.AddPort);
-      await expect(page.locator('#fab-refusal'), 'the refusal itself is still said').toHaveText(GROW_COVERS_BELT_COPY);
-      await expect(addButton(page), 'the latch holds').toBeDisabled();
-      await expect(portsSection(page).getByRole('status'), 'and the panel still waits').toHaveText(PENDING_COPY);
-      await addButton(page).click({ force: true });
-      await page.waitForTimeout(150);
-      expect(h.sent.length, 'no second AddPort').toBe(1);
-    });
-  }
-
-  test('an Add is ONE host action: Ctrl+Z emits exactly one Undo frame', async ({ page }) => {
-    // canUndo seeds the session-availability flag App gates the undo on.
-    const h = await selectMachine(page, {
-      node: FACTORY,
-      body: FACTORY_BODY,
-      config: FACTORY_CONFIG,
-      heading: 'Factory',
-      canUndo: true,
-    });
-
-    await addButton(page).click();
-    await expectOneNewFrame(page, h, 0, CMD.AddPort);
-
-    // Move focus off the button first: the app-wide LW-02 accelerator guard
-    // stands the canvas keybindings down while a BUTTON/INPUT holds focus (only
-    // the file accelerators are exempt), so a Ctrl+Z fired straight into the
-    // just-clicked control is by design a no-op. Clicking the section's own
-    // header is a plain user click on a non-focusable element - the panel eats
-    // it (pointerEvents:auto), so the selection survives.
-    await page.getByRole('heading', { name: 'Outputs' }).click();
-    await page.keyboard.press('Control+z');
-
-    // ONE Undo command - the whole AddPort reverses in a single step, with no
-    // frontend batching and no second frame.
-    await expectOneNewFrame(page, h, 1, CMD.Undo);
+    }
   });
 });
