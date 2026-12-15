@@ -67,20 +67,22 @@ import {
 //
 // The open inspector moves the card left so its right edge sits 8 px short of the inspector (UI-SPEC
 // "Card placement"). The Source inspector grows to 488 px tall at apply-timer, which reaches past the
-// centred card's top at both sizes, so with the shift taken out the card sits under the inspector there
-// and this spec fails.
+// centred card's top, so with the shift taken out the card sits under the inspector there and this
+// spec fails.
 //
-// Each lesson runs at both sizes with the Legend closed, and again with the Legend opened first. The
-// open Legend is 246 px tall at 1280 wide and 344 px at 1024x768. The card stays 24 px above the
-// window's bottom and goes over it (UI-SPEC "Card placement with the Legend open"), and the free area
-// stops at the Legend's top, so the lesson's spots and Show me keep the rings above it. A card that
-// climbed to sit above the Legend instead would land on the rings.
+// Each lesson runs once, at 1024x768 with the Legend opened first. Of the four windows tried (1280x720
+// and 1024x768, Legend open and closed), that one leaves the card the least room in every lesson: the
+// shortest free area (212 px tall in four lessons, 284 px in lesson 2) and the narrowest (410 to 412 px
+// wide). The open Legend is 344 px tall there. The card stays 24 px above the window's bottom and goes
+// over it (UI-SPEC "Card placement with the Legend open"), and the free area stops at the Legend's top,
+// so the lesson's spots and Show me keep the rings above it. A card that climbed to sit above the Legend
+// instead would land on the rings.
 //
-// Lesson 2 opens its prepared board with the Legend already in the state the test names, because the
-// tutorial frames that board once, at the start, in the free area it reads then. Its carry-on stage's
-// tallest note is the coaching line for the BeltEndTile refusal, a client tag the host never sends, so
-// that refusal is raised by the press the app refuses: a Belt press on the stub's last tile. At that
-// stage the ring cell's square and the Sink's In disc must lie inside the free area with the card up.
+// Lesson 2 opens its prepared board with the Legend already open, because the tutorial frames that
+// board once, at the start, in the free area it reads then. Its carry-on stage's tallest note is the
+// coaching line for the BeltEndTile refusal, a client tag the host never sends, so that refusal is
+// raised by the press the app refuses: a Belt press on the stub's last tile. At that stage the ring
+// cell's square and the Sink's In disc must lie inside the free area with the card up.
 //
 // Lesson 5 runs with the host answering a 1024-byte path's URL, so the send-request card holds a two-line
 // note, the 3-line instruction, the request line at its full three lines, the line under it and the
@@ -88,11 +90,8 @@ import {
 // (the Handler's three rows plus one above and one below, across the 9-cell span) must lie inside the free
 // area and above the card's top, because step 4 is when the user watches the reply come back along it.
 
-const SIZES = [
-  { width: 1280, height: 720 },
-  { width: 1024, height: 768 },
-] as const;
-const LEGEND_STATES = [false, true] as const;
+const SIZES = [{ width: 1024, height: 768 }] as const;
+const LEGEND_STATES = [true] as const;
 const TOLERANCE = 1;
 const GAP = 8;
 const BELT_ID = 4;
