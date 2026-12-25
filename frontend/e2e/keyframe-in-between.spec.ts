@@ -302,6 +302,10 @@ interface HoldWindow {
  * Wrap `window.MessageChannel` so posts on `port2` (how React's scheduler queues work in
  * a browser) can be held while `window.__fabHold` is true and replayed by
  * `window.__fabRelease()`. Changes nothing while not holding.
+ *
+ * A message posted just before the hold is still on its way when the hold starts. On a busy
+ * page the keyframe can overtake it, and React would then commit the keyframe inside the hold.
+ * So `port1`'s handler holds what arrives too.
  */
 async function holdReactWork(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -313,6 +317,21 @@ async function holdReactWork(page: Page): Promise<void> {
     w.MessageChannel = class HeldMessageChannel extends Real {
       constructor() {
         super();
+        const inbox = this.port1;
+        const real = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage')!;
+        let handler: MessagePort['onmessage'] = null;
+        Object.defineProperty(inbox, 'onmessage', {
+          configurable: true,
+          get: () => handler,
+          set: (fn: MessagePort['onmessage']) => {
+            handler = fn;
+            const deliver = (ev: MessageEvent): void => {
+              if (w.__fabHold) held.push(() => handler?.call(inbox, ev));
+              else handler?.call(inbox, ev);
+            };
+            real.set!.call(inbox, fn ? deliver : null);
+          },
+        });
         const port = this.port2;
         const post = port.postMessage.bind(port) as (m: unknown) => void;
         (port as unknown as { postMessage(m: unknown): void }).postMessage = (m: unknown) => {
