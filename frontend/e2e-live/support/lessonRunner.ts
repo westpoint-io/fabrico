@@ -34,12 +34,9 @@ import {
   webhookUrl,
   type SceneFacts,
 } from './oracle';
-// The PNG decoder @playwright/test already bundles (pngjs), as the seam reader uses.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-import { PNG } from 'playwright-core/lib/utilsBundle';
 import { SEAM_BOXES_E_TO_S, SEAM_E_TO_S_AT_1, groundColour, tileInk, type SeamBox } from './seamInk';
 import { decodePngRows } from './pngRows';
-import { changedPixels, sampleFramesInPage, type CaptureRect } from './frameCapture';
+import { changedPixels, sampleFramesInPage, type CaptureRect, type SampledRect } from './frameCapture';
 import { PULSE_PIN_STEPS, pinnedPulseFindings, pinnedPulseSummary, type PinnedStep } from './pulsePin';
 import {
   BOARD_TICKS_PER_S,
@@ -1954,9 +1951,12 @@ const WALK_CI_RATIO = 4.1;
 /** Sim ticks the read waits for the first item on the stub: the board's first rides on tick 55 (106-02). */
 const MOTION_ITEM_TICKS = 120;
 
-/** One sample of the stub's clip with its capture. `stubMotion.ts` grades the rest. */
+/** Canvas reads one sample may take when a read finds a cleared buffer, before it fails by name. */
+const MOTION_READS_MAX = 10;
+
+/** One sample of the stub's clip with its pixels. `stubMotion.ts` grades the rest. */
 interface StubSample extends MotionSample {
-  png: Buffer;
+  rect: SampledRect;
 }
 
 async function tickerTimeNow(page: Page): Promise<number> {
@@ -1967,38 +1967,39 @@ async function tickerTimeNow(page: Page): Promise<number> {
   });
 }
 
-/** Take `count` samples of the stub's clip, `MOTION_SAMPLE_MS` apart where the capture allows. */
-async function sampleStub(page: Page, beltId: number, clip: { x: number; y: number; width: number; height: number }, count: number): Promise<StubSample[]> {
+/** The stub's clip on the frame Pixi just drew, read again when the buffer was cleared. */
+async function readStubFrame(page: Page, rect: CaptureRect): Promise<SampledRect> {
+  for (let read = 0; read < MOTION_READS_MAX; read++) {
+    const [frame] = await sampleFramesInPage(page, { rects: [rect], windowMs: 0, maxFrames: 1 });
+    if (frame !== undefined && !frame.flat) return frame.rects[0]!;
+  }
+  throw new Error(`stub-motion read: ${MOTION_READS_MAX} canvas reads in a row found a cleared buffer`);
+}
+
+/**
+ * Take `count` samples of the stub's clip, `MOTION_SAMPLE_MS` apart where the read allows. The pixels come
+ * off the canvas in the page. A screen capture took about 1.6 s each on a slow CI runner (run 49529498496),
+ * so the 14 samples lasted 23 s and the shown window started after the stub had filled.
+ */
+async function sampleStub(page: Page, beltId: number, rect: CaptureRect, count: number): Promise<StubSample[]> {
   const itemsOn = (scene: SceneFacts) => scene.belts.find((b) => b.id === beltId)?.items ?? 0;
   const out: StubSample[] = [];
   for (let i = 0; i < count; i++) {
     const at = Date.now();
     const before = itemsOn(await readScene(page));
-    const png = await captureClip(page, clip);
+    const read = await readStubFrame(page, rect);
     const after = await readScene(page);
-    out.push({ carrying: before > 0 || itemsOn(after) > 0, tick: after.tick, frameAt: await tickerTimeNow(page), png });
+    out.push({ carrying: before > 0 || itemsOn(after) > 0, tick: after.tick, frameAt: await tickerTimeNow(page), rect: read });
     const rest = MOTION_SAMPLE_MS - (Date.now() - at);
     if (rest > 0) await page.waitForTimeout(rest);
   }
   return out;
 }
 
-/** Pixels where any channel differs between two captures of one clip. */
-function pixelsChanged(a: Buffer, b: Buffer): number {
-  const pa = PNG.sync.read(a);
-  const pb = PNG.sync.read(b);
-  if (pa.width !== pb.width || pa.height !== pb.height) return pa.width * pa.height;
-  let n = 0;
-  for (let i = 0; i < pa.data.length; i += 4) {
-    if (pa.data[i] !== pb.data[i] || pa.data[i + 1] !== pb.data[i + 1] || pa.data[i + 2] !== pb.data[i + 2]) n++;
-  }
-  return n;
-}
-
 /** The pixels that changed between each sample and the next, the counts `gradeWindow` reads. */
 function changedBetween(samples: readonly StubSample[]): number[] {
   const out: number[] = [];
-  for (let i = 1; i < samples.length; i++) out.push(pixelsChanged(samples[i - 1]!.png, samples[i]!.png));
+  for (let i = 1; i < samples.length; i++) out.push(changedPixels(samples[i - 1]!.rect, samples[i]!.rect, 0));
   return out;
 }
 
@@ -2024,8 +2025,12 @@ async function readStubMotion(page: Page, lesson: Lesson, state: WalkState, step
   const stub = scene.belts[0]!;
   const cam = await cameraOf(page);
   const size = CELL * cam.scale;
-  const xs = stub.tiles.map((t) => t.cell_x);
-  const ys = stub.tiles.map((t) => t.cell_y);
+  // The first tile is left out: the machine's Out nub reaches about 7 px into it and turns green for a
+  // moment each time the machine emits, which changes pixels with no item drawn.
+  const graded = stub.tiles.slice(1);
+  expect(graded.length, `${label}: the stub is longer than the tile beside its machine`).toBeGreaterThan(0);
+  const xs = graded.map((t) => t.cell_x);
+  const ys = graded.map((t) => t.cell_y);
   const inset = 2;
   const clip = {
     x: Math.min(...xs) * size + cam.x + inset,
@@ -2049,13 +2054,14 @@ async function readStubMotion(page: Page, lesson: Lesson, state: WalkState, step
     (MOTION_CONTROL_SAMPLES + MOTION_SAMPLES) * MOTION_SAMPLE_MS,
     `${label}: a control of ${MOTION_CONTROL_SAMPLES} samples and a window of ${MOTION_SAMPLES}, ${MOTION_SAMPLE_MS} ms apart`,
   );
+  const rect: CaptureRect = { x0: clip.x, y0: clip.y, x1: clip.x + clip.width, y1: clip.y + clip.height };
   let shown: StubSample[] = [];
   let hidden: StubSample[] = [];
   await holdTheFrame(page, 0, false);
   try {
-    hidden = await sampleStub(page, stub.id, clip, MOTION_CONTROL_SAMPLES);
+    hidden = await sampleStub(page, stub.id, rect, MOTION_CONTROL_SAMPLES);
     await holdTheFrame(page, 0, true);
-    shown = await sampleStub(page, stub.id, clip, MOTION_SAMPLES);
+    shown = await sampleStub(page, stub.id, rect, MOTION_SAMPLES);
   } finally {
     await holdTheFrame(page, null, true);
   }
