@@ -112,6 +112,7 @@ test.describe('LINK-02: a belt end handle joins two belt runs', () => {
     await page.mouse.move(ring.x, ring.y);
     await page.mouse.down();
     await page.mouse.move(empty.x, empty.y, { steps: 4 });
+    await latchRejectFlash(page);
     await page.mouse.up();
 
     // Nothing is emitted - there was no port to name - and the flash fires, which is
@@ -119,7 +120,7 @@ test.describe('LINK-02: a belt end handle joins two belt runs', () => {
     await page.waitForTimeout(150);
     expect(h.sent, 'a release on nothing addresses no port and emits nothing').toHaveLength(0);
     expect(
-      await rejectFlashActive(page),
+      await rejectFlashSeen(page),
       'a ring-sourced near-miss says WHERE it landed rather than nothing at all',
     ).toBe(true);
   });
@@ -149,12 +150,13 @@ test.describe('LINK-02: a belt end handle joins two belt runs', () => {
     await page.mouse.move(head.x, head.y);
     await page.mouse.down();
     await page.mouse.move(empty.x, empty.y, { steps: 4 });
+    await latchRejectFlash(page);
     await page.mouse.up();
 
     await page.waitForTimeout(150);
     expect(h.sent, 'the documented cancel emits nothing').toHaveLength(0);
     expect(
-      await rejectFlashActive(page),
+      await rejectFlashSeen(page),
       'a deliberate cancel is not argued with',
     ).toBe(false);
   });
@@ -185,23 +187,42 @@ async function beltDockCount(page: Page, id: number): Promise<number> {
 }
 
 /**
- * Whether the overlay's reject-flash Graphics currently holds geometry.
+ * Record, on every animation frame from now on, whether the reject flash is painted. Call it
+ * before the release: the flash clears itself after 180 ms, so a single read after a fixed wait
+ * can come too late on a busy machine. That would fail the test that expects a flash, and pass the
+ * one that expects none.
  *
- * READ AS AN INSTRUCTION COUNT, NOT AS A CALL LATCH. This project shipped
- * `alertRingsPainted` as a latch on a non-null field in phase 73, so a build whose
- * ring drew NOTHING passed the entire user-visible claim. The flash is a rounded rect
- * plotted into its own Graphics, so its geometry instruction count is the honest
- * observable: zero means nothing was painted, whatever was called.
+ * It reads the flash Graphics' instruction count, not whether the flash function was called: zero
+ * means nothing was painted, whatever was called.
  */
-async function rejectFlashActive(page: Page): Promise<boolean> {
-  return page.evaluate(() => {
-    const hook = window.__fabrico;
-    if (!hook) {
-      throw new Error('window.__fabrico not installed');
-    }
-    if (typeof hook.rejectFlashInstructions !== 'function') {
+async function latchRejectFlash(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __fabrico?: { rejectFlashInstructions?(): number };
+      __flashSeen?: boolean;
+    };
+    const read = w.__fabrico?.rejectFlashInstructions;
+    if (typeof read !== 'function') {
       throw new Error('window.__fabrico.rejectFlashInstructions() not installed');
     }
-    return hook.rejectFlashInstructions() > 0;
+    w.__flashSeen = false;
+    const tick = (): void => {
+      if (read() > 0) {
+        w.__flashSeen = true;
+        return;
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+/** What {@link latchRejectFlash} has seen, read two frames on so the release has had a frame. */
+async function rejectFlashSeen(page: Page): Promise<boolean> {
+  return page.evaluate(async () => {
+    for (let i = 0; i < 2; i++) {
+      await new Promise<void>((done) => requestAnimationFrame(() => done()));
+    }
+    return (window as unknown as { __flashSeen?: boolean }).__flashSeen === true;
   });
 }
